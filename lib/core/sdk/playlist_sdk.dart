@@ -38,6 +38,8 @@ class PlaylistSdk {
         return MgPlaylistAdapter.parse(target.id, maxTracks: maxTracks);
       case MusicSource.all:
         throw Exception('无法识别歌单来源');
+      case MusicSource.nas:
+        throw Exception('NAS 音乐库不需要解析歌单链接');
     }
   }
 

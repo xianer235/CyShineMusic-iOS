@@ -89,6 +89,8 @@ int toolbarIndexFor(String location) {
   if (isDiscoveryLocation(location)) return 0;
   if (isSongsLibraryLocation(location) ||
       location == '/downloads' ||
+      // NAS 音乐库和本机歌曲同属"歌曲"tab，切 tab 时高亮不能跑到发现页。
+      location == '/nas' ||
       isPlaylistLocation(location)) {
     return 1;
   }

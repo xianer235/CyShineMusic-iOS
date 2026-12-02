@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../gateway/gateway_client.dart';
+import '../gateway/gateway_models.dart';
 import '../models/enums.dart';
 import '../models/music_info.dart';
 import '../models/music_url.dart';
@@ -11,6 +13,30 @@ import 'music_source_store.dart';
 
 typedef MusicSourceUrlConsumer<T> =
     Future<T> Function(MusicSourceRecord source, MusicUrl url);
+
+/// 内置 NAS 音源的记录 id。用户导入的脚本 id 由脚本自己声明，
+/// 用这个固定值避免撞车。
+const String kNasSourceRecordId = 'nas-gateway';
+
+/// 播放器把 NAS 库当作一个"内置音源"来看待。
+///
+/// 它不是用户导入的 JS 脚本，但播放链路（`_playRemoteMusic`）要求有个
+/// 来源记录来回答"支持哪些音质"，所以这里造一条常驻记录。这样换源、
+/// 来源徽标、音质选择等既有能力都不需要为 NAS 写特例。
+final MusicSourceRecord _nasSourceRecord = MusicSourceRecord(
+  id: kNasSourceRecordId,
+  name: 'NAS 音乐库',
+  description: '经网关直连 music-dl 的本地文件',
+  author: 'musicdl-gateway',
+  homepage: '',
+  version: '',
+  origin: 'builtin',
+  importedAt: DateTime.fromMillisecondsSinceEpoch(0),
+  updatedAt: DateTime.fromMillisecondsSinceEpoch(0),
+  capabilities: const {
+    MusicSource.nas: [Quality.flac, Quality.k320, Quality.k128],
+  },
+);
 
 abstract interface class MusicUrlResolver {
   Future<MusicUrl> resolve({
@@ -50,6 +76,9 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
 
   @override
   Future<Quality> highestQualityFor(MusicInfo music) async {
+    // NAS 曲目的音质由源文件本身决定（网关不转码），直接取元信息里的。
+    if (music.source == MusicSource.nas) return music.bestQuality;
+
     final sourceState = await _ref.read(musicSourceControllerProvider.future);
     final enabled = sourceState.enabledRecords;
     if (enabled.isEmpty) {
@@ -76,6 +105,17 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
     bool Function()? isCancelled,
     bool Function(Object error)? shouldFallbackOnConsumerError,
   }) async {
+    // NAS 库不经过 JS 音源：播放地址由网关直接签发，一次 HTTP 就够，
+    // 没有"换源"可言，所以不走下面的脚本循环。
+    if (music.source == MusicSource.nas) {
+      return _useNasGateway(
+        music: music,
+        quality: quality,
+        use: use,
+        isCancelled: isCancelled,
+      );
+    }
+
     final sourceState = await _ref.read(musicSourceControllerProvider.future);
     if (sourceState.enabledRecords.isEmpty) {
       throw const MusicSourceRuntimeException('请先在设置中导入并启用音源');
@@ -171,6 +211,55 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
       }
     }
     throw MusicSourceFallbackException(failures);
+  }
+
+  /// NAS 曲目：向网关换一个带签名、10 分钟有效的播放地址。
+  ///
+  /// 本地文件必然可播（就在 NAS 上），所以没有"预检—换源"的过程；
+  /// 失败只可能是网关不可用或令牌失效，如实报出来即可。
+  Future<MusicSourceFallbackResult<T>> _useNasGateway<T>({
+    required MusicInfo music,
+    required Quality quality,
+    required MusicSourceUrlConsumer<T> use,
+    bool Function()? isCancelled,
+  }) async {
+    final client = _ref.read(gatewayClientProvider);
+    if (client == null) {
+      throw const MusicSourceRuntimeException(
+        '还没配置 NAS 网关，请到「设置 → 音乐库网关」填写地址和令牌',
+      );
+    }
+
+    final NasPlayInfo info;
+    try {
+      info = await client.playUrl(music.id);
+    } on GatewayException catch (error) {
+      await AppLogger.write(
+        'music-source',
+        'nas resolve failed kind=${error.kind.name} song=${music.name}: '
+            '${error.message}',
+      );
+      throw MusicSourceRuntimeException(error.displayMessage);
+    }
+
+    if (isCancelled?.call() ?? false) {
+      throw const MusicSourceFallbackCancelledException();
+    }
+
+    final uri = client.streamUri(info);
+    if (uri.trim().isEmpty) {
+      throw const MusicSourceRuntimeException('网关没有返回播放地址');
+    }
+
+    final value = await use(
+      _nasSourceRecord,
+      MusicUrl(url: uri, type: quality),
+    );
+    return MusicSourceFallbackResult(
+      source: _nasSourceRecord,
+      value: value,
+      attemptedSourceIds: const [kNasSourceRecordId],
+    );
   }
 }
 

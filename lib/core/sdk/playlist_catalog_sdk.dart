@@ -28,7 +28,7 @@ class PlaylistCatalogSdk {
     String? categoryId,
     SdkJsonLoader? jsonLoader,
   }) async {
-    if (source == MusicSource.all) {
+    if (source == MusicSource.all || source == MusicSource.nas) {
       throw ArgumentError.value(source, 'source', '必须指定发现页平台');
     }
     final requestedPage = page < 1 ? 1 : page;
@@ -67,6 +67,7 @@ class PlaylistCatalogSdk {
         load,
       ),
       MusicSource.all => const <PlaylistSummary>[],
+      MusicSource.nas => const <PlaylistSummary>[],
     };
     final seen = <String>{};
     return [

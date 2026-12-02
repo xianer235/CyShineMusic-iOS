@@ -31,6 +31,9 @@ class MusicSdkAggregator {
         return WySdk.search(keyword, page: page, limit: limit);
       case MusicSource.all:
         throw ArgumentError('use search() for source=all');
+      case MusicSource.nas:
+        // NAS 音乐库由网关提供数据，不经过任何平台 SDK。
+        throw ArgumentError('NAS 音乐库请使用 GatewayClient');
     }
   }
 
@@ -48,6 +51,8 @@ class MusicSdkAggregator {
         return WySdk.tip(keyword);
       case MusicSource.all:
         throw ArgumentError('use tip() for source=all');
+      case MusicSource.nas:
+        throw ArgumentError('NAS 音乐库没有平台搜索建议');
     }
   }
 
@@ -193,6 +198,10 @@ class MusicSdkAggregator {
         return WySdk.getLyric(info);
       case MusicSource.all:
         throw ArgumentError('lyric requires a concrete source');
+      case MusicSource.nas:
+        // music-dl 尚未提供歌词接口；抛出让播放器走"无歌词"分支，
+        // 由调用方记一条日志即可，界面不会空白。
+        throw ArgumentError('NAS 音乐库暂无歌词接口');
     }
   }
 
@@ -226,6 +235,10 @@ class MusicSdkAggregator {
           return await WySdk.getPicUrl(info);
         case MusicSource.all:
           return null;
+        case MusicSource.nas:
+          // 封面已经由 NasTrack.coverPath 带到 meta.picUrl（上面走的是
+          // preferCached 快路径），这里没有额外的平台封面接口可查。
+          return cached;
       }
     } catch (_) {
       return null;

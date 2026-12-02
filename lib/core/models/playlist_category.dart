@@ -42,6 +42,8 @@ List<PlaylistCatalogCategory> playlistCatalogCategoriesFor(
   MusicSource.wy => _neteasePlaylistCategories,
   MusicSource.mg => _miguPlaylistCategories,
   MusicSource.all => const <PlaylistCatalogCategory>[],
+  // NAS 库没有平台意义上的歌单分类，由网关的库接口直接给出曲目。
+  MusicSource.nas => const <PlaylistCatalogCategory>[],
 };
 
 PlaylistCatalogCategory defaultPlaylistCatalogCategoryFor(MusicSource source) {

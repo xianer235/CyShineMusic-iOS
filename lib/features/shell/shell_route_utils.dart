@@ -56,8 +56,10 @@ bool isPlayerReturnLocation(String location) {
     '/downloads' ||
     '/songs' ||
     '/songs/search' ||
+    '/nas' ||
     '/settings' ||
     '/settings/sources' ||
+    '/settings/gateway' ||
     '/settings/webdav' ||
     '/settings/equalizer' ||
     '/debug' => true,

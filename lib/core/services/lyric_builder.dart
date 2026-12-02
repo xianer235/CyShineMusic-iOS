@@ -105,6 +105,7 @@ class LyricBuilder {
       case MusicSource.all:
       case MusicSource.wy:
       case MusicSource.mg:
+      case MusicSource.nas:
       case null:
         return false;
     }

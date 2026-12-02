@@ -19,6 +19,8 @@ import 'features/search/search_page.dart';
 import 'features/settings/settings_page.dart';
 import 'features/settings/webdav_sync_page.dart';
 import 'features/music_sources/music_source_page.dart';
+import 'features/nas/nas_library_page.dart';
+import 'features/settings/gateway_settings_page.dart';
 import 'features/shell/app_shell.dart';
 import 'features/shell/player_pull_scope.dart';
 import 'features/shell/shell_navigation.dart';
@@ -188,6 +190,16 @@ GoRouter createAppRouter({
                       ),
                     ),
                   ),
+                  // NAS 音乐库：读网关，和本机扫描的 /songs 并列同一个 tab。
+                  GoRoute(
+                    path: '/nas',
+                    pageBuilder: (context, state) => NoTransitionPage(
+                      child: _shellPageContent(
+                        state,
+                        child: const NasLibraryPage(),
+                      ),
+                    ),
+                  ),
                   GoRoute(
                     path: '/playlists',
                     pageBuilder: (context, state) => NoTransitionPage(
@@ -238,6 +250,15 @@ GoRouter createAppRouter({
                       child: _shellPageContent(
                         state,
                         child: const MusicSourcePage(),
+                      ),
+                    ),
+                  ),
+                  GoRoute(
+                    path: '/settings/gateway',
+                    pageBuilder: (context, state) => NoTransitionPage(
+                      child: _shellPageContent(
+                        state,
+                        child: const GatewaySettingsPage(),
                       ),
                     ),
                   ),

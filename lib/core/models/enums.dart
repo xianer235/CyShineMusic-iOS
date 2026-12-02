@@ -4,11 +4,21 @@ enum MusicSource {
   kg('kg', '酷狗'),
   tx('tx', 'QQ'),
   wy('wy', '网易云'),
-  mg('mg', '咪咕');
+  mg('mg', '咪咕'),
+
+  /// 自建 NAS 音乐库（经 musicdl-gateway 读取 music-dl 的本地文件）。
+  ///
+  /// 它不是第三方平台：不走 JS 音源脚本，也没有榜单/歌单首页，
+  /// 播放地址由网关直接签发。放在这里是为了复用播放器的
+  /// 「来源徽标 / 换源 / 预检」等既有能力。
+  nas('nas', 'NAS');
 
   const MusicSource(this.code, this.label);
   final String code;
   final String label;
+
+  /// 需要联网搜索的第三方平台。NAS 库由网关提供，不能混进平台搜索。
+  bool get isPlatform => this != all && this != nas;
 
   static MusicSource fromCode(String code) =>
       MusicSource.values.firstWhere((s) => s.code == code, orElse: () => all);
@@ -21,7 +31,16 @@ enum MusicSource {
   }
 }
 
-const List<MusicSource> kSearchSources = MusicSource.values;
+// 显式列出平台，而不是 MusicSource.values —— 后者会把 nas 也算进来，
+// 让搜索页多出一个走不通的平台。
+const List<MusicSource> kSearchSources = [
+  MusicSource.all,
+  MusicSource.kw,
+  MusicSource.kg,
+  MusicSource.tx,
+  MusicSource.wy,
+  MusicSource.mg,
+];
 const List<MusicSource> kManageableSearchSources = [
   MusicSource.kw,
   MusicSource.kg,

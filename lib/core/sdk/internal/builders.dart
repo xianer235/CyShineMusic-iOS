@@ -71,6 +71,7 @@ MusicInfo buildMusicInfo({
     case MusicSource.kw:
     case MusicSource.wy:
     case MusicSource.all:
+    case MusicSource.nas:
       id = '${source.code}_$songId';
   }
 

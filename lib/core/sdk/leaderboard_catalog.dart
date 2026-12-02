@@ -17,5 +17,6 @@ List<LeaderboardSummary> leaderboardCatalogFor(MusicSource source) {
     MusicSource.wy => wyLeaderboards,
     MusicSource.mg => mgLeaderboards,
     MusicSource.all => const <LeaderboardSummary>[],
+    MusicSource.nas => const <LeaderboardSummary>[],
   };
 }

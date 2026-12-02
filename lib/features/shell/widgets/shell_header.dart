@@ -78,7 +78,9 @@ class ShellHeader extends ConsumerWidget {
     if (location == '/playlists/import') return '导入歌单';
     if (location.startsWith('/playlists/')) return '歌单详情';
     if (location == '/songs/search') return '搜索本地歌曲';
+    if (location == '/nas') return 'NAS 音乐库';
     if (location == '/settings/sources') return '音源管理';
+    if (location == '/settings/gateway') return '音乐库网关';
     if (location == '/settings/webdav') return 'WebDAV 同步';
     if (location == '/settings/equalizer') return '均衡器';
     switch (location) {

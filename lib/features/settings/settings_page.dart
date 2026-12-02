@@ -10,6 +10,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/app_info.dart';
 import '../../core/api/dio_factory.dart';
+import '../../core/gateway/gateway_config.dart';
 import '../../core/models/enums.dart';
 import '../../core/music_sources/music_source_controller.dart';
 import '../../core/services/permission_service.dart';
@@ -119,6 +120,22 @@ class SettingsPage extends ConsumerWidget {
                         SettingsCard(
                           title: '音源与网络',
                           children: [
+                            SettingsAction(
+                              key: const ValueKey('gateway-setting'),
+                              icon: Symbols.cloud_rounded,
+                              title: '音乐库网关',
+                              subtitle: ref
+                                  .watch(gatewayConfigProvider)
+                                  .when(
+                                    data: (config) => config.isConfigured
+                                        ? config.baseUrl
+                                        : '未配置，NAS 音乐库不可用',
+                                    loading: () => '正在读取配置',
+                                    error: (_, _) => '配置读取失败',
+                                  ),
+                              trailing: Symbols.chevron_right,
+                              onTap: () => context.go('/settings/gateway'),
+                            ),
                             SettingsAction(
                               icon: Symbols.audio_file,
                               title: '音源管理',
