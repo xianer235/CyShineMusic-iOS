@@ -7,10 +7,13 @@ class FileNaming {
   // Mirrors filterFileName / buildFileName in lx-music-server.
   // Strips characters that would break common Android filesystems and joins
   // "{artist - title}.{ext}".
+  //
+  // 歌名缺失时用「未知歌曲」占位，不能留出 "歌手 - .mp3" 这种空标题：
+  // 那会让文件在 NAS / 极影视里按「只有歌手」显示，看起来就像标题丢了。
   static String build(MusicInfo info, String extension) {
-    final base = info.singer.isEmpty
-        ? info.name
-        : '${info.singer} - ${info.name}';
+    final title = info.name.trim().isEmpty ? '未知歌曲' : info.name.trim();
+    final artist = info.singer.trim();
+    final base = artist.isEmpty ? title : '$artist - $title';
     final safe = sanitize(base);
     final trimmed = safe.length > 200 ? safe.substring(0, 200) : safe;
     return '$trimmed.$extension';

@@ -89,3 +89,49 @@ MusicInfo? gatewayTrackToMusicInfo(GatewayTrack track, {String? artworkUrl}) {
     },
   );
 }
+
+/// [MusicInfo] → 网关曲目，用于把播放中的歌「存到 NAS」。
+///
+/// 与 [gatewayTrackToMusicInfo] 严格互逆：extra 和封面代理路径都从
+/// `raw` 里取回来，否则入队后上游会因为缺 extra 找不到这首歌。
+///
+/// 本地文件（以及拿不到平台 id 的曲目）返回 null —— 它们不在任何平台库里，
+/// 提交给上游只会得到一首失败任务。
+GatewayTrack? musicInfoToGatewayTrack(MusicInfo music) {
+  if (!music.source.isPlatform) return null;
+  final id = music.id.trim();
+  if (id.isEmpty) return null;
+
+  final rawExtra = music.raw['extra'];
+  final extra = switch (rawExtra) {
+    final Map<String, dynamic> value => value,
+    final Map value => Map<String, dynamic>.from(value),
+    _ => const <String, dynamic>{},
+  };
+  final rawCover = music.raw['coverPath'];
+
+  return GatewayTrack(
+    id: id,
+    source: gatewaySourceCode(music.source),
+    title: music.name,
+    artist: music.singer,
+    album: music.albumName,
+    duration: gatewayDurationSeconds(music.interval),
+    coverPath: rawCover is String && rawCover.trim().isNotEmpty
+        ? rawCover.trim()
+        : null,
+    extra: extra,
+  );
+}
+
+/// "m:ss" → 秒。上游用它算码率，缺了也不影响入队。
+int gatewayDurationSeconds(String? interval) {
+  final value = interval?.trim();
+  if (value == null || value.isEmpty) return 0;
+  final parts = value.split(':');
+  if (parts.length != 2) return 0;
+  final minutes = int.tryParse(parts[0]);
+  final seconds = int.tryParse(parts[1]);
+  if (minutes == null || seconds == null) return 0;
+  return minutes * 60 + seconds;
+}

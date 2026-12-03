@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +13,7 @@ import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
 import '../player/player_controller.dart';
 import '../player/queue_item.dart';
+import '../shell/shell_bottom_area.dart';
 import '../shell/shell_navigation.dart';
 import 'gateway_media.dart';
 import 'gateway_widgets.dart';
@@ -54,6 +56,14 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
   bool _savingAll = false;
   String? _error;
   final Set<String> _saving = <String>{};
+
+  /// 多选模式：长按任意一首进入，之后点行是勾选而不是播放。
+  ///
+  /// 之前这里只有「单曲存」和「整单存」，想存中间几首只能一首首点；
+  /// 歌单一两百首时这不现实。多选解决了「只存一部分」这个最常遇到的场景。
+  bool _selectionMode = false;
+  final Set<String> _selected = <String>{};
+  bool _batchSaving = false;
 
   @override
   void initState() {
@@ -167,6 +177,94 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
   }
 
   String get _kindPath => _isToplist ? 'toplist' : 'playlist';
+
+  // ---- 多选 ----
+
+  void _clearSelectionState() {
+    _selectionMode = false;
+    _selected.clear();
+    _batchSaving = false;
+  }
+
+  void _enterSelection(GatewayTrack track) {
+    if (_selectionMode) return;
+    setState(() {
+      _selectionMode = true;
+      _selected
+        ..clear()
+        ..add(_key(track));
+    });
+  }
+
+  void _toggleSelection(GatewayTrack track) {
+    if (_batchSaving) return;
+    setState(() {
+      final key = _key(track);
+      if (!_selected.remove(key)) _selected.add(key);
+      // 取消最后一首时自动退出，避免停在「已选 0 首」的死状态。
+      if (_selected.isEmpty) _selectionMode = false;
+    });
+  }
+
+  bool get _allVisibleSelected =>
+      _songs.isNotEmpty && _songs.every((t) => _selected.contains(_key(t)));
+
+  void _toggleSelectAll() {
+    if (_batchSaving) return;
+    setState(() {
+      if (_allVisibleSelected) {
+        _selected.clear();
+      } else {
+        _selected
+          ..clear()
+          ..addAll(_songs.map(_key));
+      }
+    });
+  }
+
+  void _exitSelection() {
+    if (!_selectionMode && _selected.isEmpty) return;
+    setState(_clearSelectionState);
+  }
+
+  /// 批量存选中的曲目。网关单批上限 100，超过就拆开发。
+  Future<void> _saveSelected() async {
+    final client = ref.read(gatewayClientProvider);
+    if (client == null) return;
+    final tracks = [
+      for (final track in _songs)
+        if (_selected.contains(_key(track))) track,
+    ];
+    if (tracks.isEmpty) return;
+
+    setState(() => _batchSaving = true);
+    var accepted = 0;
+    var skipped = 0;
+    try {
+      for (var start = 0; start < tracks.length; start += _saveBatch) {
+        final end = math.min(start + _saveBatch, tracks.length);
+        final result = await client.saveToNas(tracks.sublist(start, end));
+        accepted += result.accepted;
+        skipped += result.skipped;
+      }
+      if (!mounted) return;
+      showAppToast(
+        context,
+        '已加入队列 $accepted 首，跳过 $skipped 首',
+        type: accepted > 0 ? AppToastType.success : AppToastType.info,
+      );
+      setState(_clearSelectionState);
+    } on GatewayException catch (error) {
+      if (!mounted) return;
+      setState(() => _batchSaving = false);
+      final prefix = accepted > 0 ? '已加入队列 $accepted 首，之后失败：' : '';
+      showAppToast(
+        context,
+        '$prefix${error.displayMessage}',
+        type: AppToastType.error,
+      );
+    }
+  }
 
   Future<void> _saveOne(GatewayTrack track) async {
     final client = ref.read(gatewayClientProvider);
@@ -316,9 +414,68 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
 
     return Column(
       children: [
-        _buildHeader(),
+        _selectionMode ? _buildSelectionHeader() : _buildHeader(),
         Expanded(child: _buildBody(client, currentId)),
+        if (_selectionMode) _buildSelectionActionBar(),
       ],
+    );
+  }
+
+  /// 多选模式下的顶部条：取消 / 已选 N 首 / 全选。
+  Widget _buildSelectionHeader() {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 2, 8, 2),
+      child: Row(
+        children: [
+          TextButton(
+            onPressed: _batchSaving ? null : _exitSelection,
+            child: const Text('取消'),
+          ),
+          Expanded(
+            child: Text(
+              '已选 ${_selected.length} 首',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurface,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: _batchSaving || _songs.isEmpty ? null : _toggleSelectAll,
+            child: Text(_allVisibleSelected ? '取消全选' : '全选'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 底部批量操作条。抬到 shell 悬浮工具条上方，否则会被导航栏盖住。
+  Widget _buildSelectionActionBar() {
+    final bottomGap = ShellBottomArea.contentPadding(context, 84);
+    return Container(
+      padding: EdgeInsets.fromLTRB(16, 8, 16, bottomGap),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        border: Border(
+          top: BorderSide(
+            color: Theme.of(
+              context,
+            ).colorScheme.outlineVariant.withValues(alpha: 0.3),
+          ),
+        ),
+      ),
+      child: FilledButton.icon(
+        onPressed: _batchSaving || _selected.isEmpty ? null : _saveSelected,
+        icon: _batchSaving
+            ? const SizedBox.square(
+                dimension: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.download_for_offline_outlined, size: 19),
+        label: Text(_batchSaving ? '正在加入队列…' : '存 ${_selected.length} 首到 NAS'),
+      ),
     );
   }
 
@@ -356,15 +513,24 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
               ],
             ),
           ),
-          TextButton.icon(
+          IconButton(
+            key: const ValueKey('gateway-collection-select'),
+            tooltip: '多选',
+            onPressed: _songs.isEmpty || _savingAll
+                ? null
+                : () => setState(() => _selectionMode = true),
+            icon: const Icon(Icons.checklist_rounded, size: 21),
+          ),
+          IconButton(
+            key: const ValueKey('gateway-collection-save-all'),
+            tooltip: '全部存到 NAS',
             onPressed: _songs.isEmpty || _savingAll ? null : _saveAll,
             icon: _savingAll
                 ? const SizedBox.square(
                     dimension: 16,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Icon(Icons.playlist_add_check_rounded, size: 19),
-            label: Text(_savingAll ? '提交中' : '全部存到 NAS'),
+                : const Icon(Icons.playlist_add_check_rounded, size: 21),
           ),
         ],
       ),
@@ -426,7 +592,12 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
               coverHeaders: client.imageHeaders,
               playing: playing,
               saving: _saving.contains(_key(track)),
-              onTap: () => _play(track),
+              selectionMode: _selectionMode,
+              selected: _selected.contains(_key(track)),
+              onTap: _selectionMode
+                  ? () => _toggleSelection(track)
+                  : () => _play(track),
+              onLongPress: () => _enterSelection(track),
               onSave: () => _saveOne(track),
             );
           },

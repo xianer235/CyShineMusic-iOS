@@ -811,38 +811,20 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
             final playing =
                 source != null &&
                 currentId == '${source.code}:${track.id}:remote';
-            final tile = GatewayTrackTile(
+            return GatewayTrackTile(
               track: track,
               coverUrl: client?.coverUrl(track.coverPath),
               coverHeaders: client?.imageHeaders,
               playing: playing,
               saving: _saving.contains(_key(track)),
-              onTap: () => _play(track),
-              onSave: () => _save(track),
-            );
-            if (_selectionMode) {
-              return InkWell(
-                onTap: () => _toggleSelection(track),
-                child: Row(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(left: 6),
-                      child: Checkbox(
-                        value: _selected.contains(_key(track)),
-                        onChanged: (_) => _toggleSelection(track),
-                      ),
-                    ),
-                    // 多选时曲目行只负责展示：整行点击交给外层切换勾选，
-                    // 右侧「存到 NAS」不会再单独触发。
-                    Expanded(child: IgnorePointer(child: tile)),
-                  ],
-                ),
-              );
-            }
-            // 长按进入多选；单击仍然播放，不改变原来的主交互。
-            return GestureDetector(
+              selectionMode: _selectionMode,
+              selected: _selected.contains(_key(track)),
+              // 多选时整行点击是勾选；单击仍然播放，长按进入多选。
+              onTap: _selectionMode
+                  ? () => _toggleSelection(track)
+                  : () => _play(track),
               onLongPress: () => _enterSelection(track),
-              child: tile,
+              onSave: () => _save(track),
             );
           },
         ),

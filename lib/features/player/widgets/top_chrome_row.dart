@@ -8,6 +8,7 @@ import '../../../core/storage/favorite_store.dart';
 import '../../../core/ui/app_toast.dart';
 import '../player_controller.dart';
 import '../sleep_timer_controller.dart';
+import 'player_download_sheet.dart';
 import 'player_palette.dart';
 import 'player_sleep_timer_sheet.dart';
 import 'track_change_switcher.dart';
@@ -80,6 +81,8 @@ class TopChromeRow extends ConsumerWidget {
               ),
             ),
             const SizedBox(width: 12),
+            const _PlayerDownloadButton(),
+            const SizedBox(width: 8),
             const _PlayerFavoriteButton(),
             const SizedBox(width: 8),
             const _SleepTimerButton(),
@@ -93,6 +96,31 @@ class TopChromeRow extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 播放页顶部的下载入口。
+///
+/// 放在这里而不是只塞进封面「⋮」菜单：用户找不到的入口等于没有。
+/// 点击后自己选「存到 NAS」还是「存到手机」（见 [showPlayerDownloadSheet]）。
+/// 本地文件已在手机上，没有可下载的东西，直接置灰。
+class _PlayerDownloadButton extends ConsumerWidget {
+  const _PlayerDownloadButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final canDownload = ref.watch(
+      playerControllerProvider.select(
+        (state) => state.track != null && !state.track!.isLocal,
+      ),
+    );
+    return _ChromeIconButton(
+      key: const ValueKey('player-download-button'),
+      icon: Icons.download_for_offline_outlined,
+      tooltip: canDownload ? '下载当前歌曲' : '本地歌曲无需下载',
+      enabled: canDownload,
+      onPressed: () => showPlayerDownloadSheet(context, ref),
     );
   }
 }
@@ -218,15 +246,18 @@ class _ChromeIconButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     this.badge = false,
+    this.enabled = true,
   });
 
   final IconData icon;
   final String tooltip;
   final VoidCallback onPressed;
   final bool badge;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
+    final ink = playerInk(context);
     return Tooltip(
       message: tooltip,
       child: Material(
@@ -234,14 +265,18 @@ class _ChromeIconButton extends StatelessWidget {
         shape: const CircleBorder(),
         child: InkWell(
           customBorder: const CircleBorder(),
-          onTap: onPressed,
+          onTap: enabled ? onPressed : null,
           child: SizedBox(
             width: 36,
             height: 36,
             child: Stack(
               alignment: Alignment.center,
               children: [
-                Icon(icon, color: playerInk(context), size: 20),
+                Icon(
+                  icon,
+                  color: enabled ? ink : ink.withValues(alpha: 0.32),
+                  size: 20,
+                ),
                 if (badge)
                   Positioned(
                     top: 6,

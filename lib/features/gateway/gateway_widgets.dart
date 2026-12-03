@@ -85,6 +85,9 @@ class GatewayTrackTile extends StatelessWidget {
     required this.onTap,
     required this.onSave,
     this.indexLabel,
+    this.selectionMode = false,
+    this.selected = false,
+    this.onLongPress,
   });
 
   final GatewayTrack track;
@@ -94,9 +97,15 @@ class GatewayTrackTile extends StatelessWidget {
   final bool saving;
   final VoidCallback onTap;
   final VoidCallback onSave;
+  final VoidCallback? onLongPress;
 
   /// 榜单里显示的名次。普通搜索结果不传。
   final String? indexLabel;
+
+  /// 多选模式：行首换成勾选圈，右侧的收藏/下载按钮收起来，
+  /// 避免「想勾选却点到下载」。点击行为由调用方改成切换选中。
+  final bool selectionMode;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -105,93 +114,115 @@ class GatewayTrackTile extends StatelessWidget {
       track.displayArtist,
       if (track.album.isNotEmpty) track.album,
     ].join(' · ');
+    final highlight = selected
+        ? scheme.primaryContainer.withValues(alpha: 0.24)
+        : (playing ? scheme.primaryContainer.withValues(alpha: 0.12) : null);
 
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-        child: Row(
-          children: [
-            if (indexLabel != null) ...[
-              SizedBox(
-                width: 26,
-                child: Text(
-                  indexLabel!,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+    return Material(
+      color: highlight ?? Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+          child: Row(
+            children: [
+              if (selectionMode) ...[
+                Icon(
+                  selected
+                      ? Icons.check_circle_rounded
+                      : Icons.radio_button_unchecked_rounded,
+                  size: 22,
+                  color: selected ? scheme.primary : scheme.outlineVariant,
+                ),
+                const SizedBox(width: 8),
+              ],
+              if (indexLabel != null) ...[
+                SizedBox(
+                  width: 26,
+                  child: Text(
+                    indexLabel!,
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
+                const SizedBox(width: 4),
+              ],
+              GatewayCover(
+                url: coverUrl,
+                headers: coverHeaders,
+                playing: playing,
               ),
-              const SizedBox(width: 4),
-            ],
-            GatewayCover(
-              url: coverUrl,
-              headers: coverHeaders,
-              playing: playing,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          track.title.isEmpty ? '(无标题)' : track.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodyLarge
-                              ?.copyWith(
-                                color: playing
-                                    ? scheme.primary
-                                    : scheme.onSurface,
-                                fontWeight: playing
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            track.title.isEmpty ? '(无标题)' : track.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodyLarge
+                                ?.copyWith(
+                                  color: playing
+                                      ? scheme.primary
+                                      : scheme.onSurface,
+                                  fontWeight: playing
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                ),
+                          ),
                         ),
-                      ),
-                      if (track.previewOnly) ...[
-                        const SizedBox(width: 6),
-                        _PreviewBadge(),
+                        if (track.previewOnly) ...[
+                          const SizedBox(width: 6),
+                          _PreviewBadge(),
+                        ],
                       ],
-                    ],
-                  ),
-                  const SizedBox(height: 2),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              if (!selectionMode) ...[
+                FavoriteIconButton(track: favoriteFromGatewayTrack(track)),
+                if (track.intervalLabel != null)
                   Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    track.intervalLabel!,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 6),
-            FavoriteIconButton(track: favoriteFromGatewayTrack(track)),
-            if (track.intervalLabel != null)
-              Text(
-                track.intervalLabel!,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
+                IconButton(
+                  tooltip: '存到 NAS',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: saving ? null : onSave,
+                  icon: saving
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(
+                          Icons.download_for_offline_outlined,
+                          size: 21,
+                        ),
                 ),
-              ),
-            IconButton(
-              tooltip: '存到 NAS',
-              visualDensity: VisualDensity.compact,
-              onPressed: saving ? null : onSave,
-              icon: saving
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.download_for_offline_outlined, size: 21),
-            ),
-          ],
+              ],
+            ],
+          ),
         ),
       ),
     );

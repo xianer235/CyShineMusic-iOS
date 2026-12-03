@@ -403,7 +403,9 @@ class GatewayClient {
               (s) => {
                 'id': s.id,
                 'source': s.source,
-                'title': s.title,
+                // 入队契约字段叫 name（不是 title）。上游按 name 生成文件名，
+                // 传错字段名会让文件变成「Unknown - 歌手」，歌名丢掉。
+                'name': s.title,
                 'artist': s.artist,
                 'album': s.album,
                 'cover': s.coverPath ?? '',
