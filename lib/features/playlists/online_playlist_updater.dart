@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/music_api.dart';
+import '../../core/api/music_backend.dart';
 import 'playlist_models.dart';
 import 'playlist_store.dart';
 
@@ -21,7 +22,7 @@ class OnlinePlaylistUpdateResult {
 class OnlinePlaylistUpdater {
   const OnlinePlaylistUpdater(this._api);
 
-  final MusicApi _api;
+  final MusicBackend _api;
 
   Future<OnlinePlaylistUpdateResult> update({
     required LocalPlaylist playlist,

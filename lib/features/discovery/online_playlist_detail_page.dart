@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/music_api.dart';
+import '../../core/api/music_backend.dart';
 import '../shell/shell_bottom_area.dart';
 import '../../core/models/enums.dart';
 import '../../core/models/music_info.dart';
@@ -1085,7 +1086,7 @@ DownloadHistoryEntry? _matchingQueueEntry(
 }
 
 Future<void> _expandOnlinePlaylistQueue({
-  required MusicApi api,
+  required MusicBackend api,
   required PlayerController player,
   required PlaylistInfo playlist,
   required OnlineCollectionKind kind,

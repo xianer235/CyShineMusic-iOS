@@ -4,6 +4,7 @@ import 'dart:collection';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/music_api.dart';
+import '../../core/api/music_backend.dart';
 import '../../core/models/enums.dart';
 import '../../core/models/music_info.dart';
 import '../../core/ui/cover_image_source.dart';
@@ -15,7 +16,7 @@ class PlaylistCoverResolver {
   PlaylistCoverResolver(this._api, {this.maxConcurrent = 3})
     : assert(maxConcurrent > 0);
 
-  final MusicApi _api;
+  final MusicBackend _api;
   final int maxConcurrent;
   final Queue<_CoverLookup> _queue = Queue<_CoverLookup>();
   final Map<_CoverLookupKey, Future<String?>> _inflight = {};

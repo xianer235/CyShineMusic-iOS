@@ -248,6 +248,64 @@ class GatewayTrack {
   }
 }
 
+/// `/api/search`、歌单/榜单/专辑详情共用的曲目分页。
+///
+/// `name` / `cover` / `creator` 是详情页的头部信息：老版本网关不返回，
+/// 解析成空值，界面用已有摘要或 id 兜底；网关后续补上后 App 无需再改。
+class GatewayTrackPage {
+  const GatewayTrackPage({
+    required this.songs,
+    required this.total,
+    required this.page,
+    required this.pageSize,
+    required this.totalPages,
+    this.name = '',
+    this.coverPath,
+    this.creator = '',
+  });
+
+  final List<GatewayTrack> songs;
+  final int total;
+  final int page;
+  final int pageSize;
+  final int totalPages;
+  final String name;
+  final String? coverPath;
+  final String creator;
+
+  bool get hasMore => totalPages > page;
+
+  factory GatewayTrackPage.fromJson(Map<String, dynamic> json) {
+    final raw = json['songs'];
+    final songs = <GatewayTrack>[];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map<String, dynamic>) {
+          songs.add(GatewayTrack.fromJson(item));
+        } else if (item is Map) {
+          songs.add(GatewayTrack.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+    final cover = (json['cover'] as String?)?.trim();
+    final total = (json['total'] as num?)?.toInt() ?? songs.length;
+    final pageSize = (json['pageSize'] as num?)?.toInt() ?? songs.length;
+    final totalPages =
+        (json['totalPages'] as num?)?.toInt() ??
+        (pageSize > 0 ? (total + pageSize - 1) ~/ pageSize : 1);
+    return GatewayTrackPage(
+      songs: songs,
+      total: total,
+      page: (json['page'] as num?)?.toInt() ?? 1,
+      pageSize: pageSize <= 0 ? songs.length : pageSize,
+      totalPages: totalPages <= 0 ? 1 : totalPages,
+      name: ((json['name'] as String?) ?? '').trim(),
+      coverPath: (cover == null || cover.isEmpty) ? null : cover,
+      creator: ((json['creator'] as String?) ?? '').trim(),
+    );
+  }
+}
+
 /// 网关歌单卡片。
 class GatewayCollection {
   const GatewayCollection({

@@ -116,6 +116,44 @@ class GatewayClient {
 
   /// 搜索。sources 是 music-dl 平台代码（netease/qq/kugou/kuwo/migu）。
   ///
+  /// 搜索（带完整分页）。数据层用它，页面用它下面的 [search]。
+  ///
+  /// `sources` 是 music-dl 平台代码（netease/qq/kugou/kuwo/migu）；
+  /// 传空表示交给上游按默认范围并发。
+  Future<GatewayTrackPage> searchPage({
+    required String query,
+    String type = 'song',
+    List<String> sources = const [],
+    int page = 1,
+    int? pageSize,
+  }) async {
+    final json = await _searchJson(
+      query: query,
+      type: type,
+      sources: sources,
+      page: page,
+      pageSize: pageSize,
+    );
+    return GatewayTrackPage.fromJson(json);
+  }
+
+  Future<Map<String, dynamic>> _searchJson({
+    required String query,
+    required String type,
+    required List<String> sources,
+    required int page,
+    int? pageSize,
+  }) async {
+    final params = <String, dynamic>{'q': query, 'type': type, 'page': page};
+    if (pageSize != null && pageSize > 0) params['page_size'] = pageSize;
+    for (final s in sources) {
+      params.update('sources', (v) => '$v,$s', ifAbsent: () => s);
+    }
+    return _getJson('/api/search', query: params);
+  }
+
+  /// 页面用的老形状：曲目 + 歌单卡片一起返回。
+  ///
   /// `type` 只能是单值：网关一次只解析一种页面（单曲或歌单），
   /// 想要两类结果就得发两次请求，由界面决定要不要。
   Future<
@@ -132,41 +170,72 @@ class GatewayClient {
     List<String> sources = const [],
     int page = 1,
   }) async {
-    final params = <String, dynamic>{'q': query, 'type': type, 'page': page};
-    for (final s in sources) {
-      params.update('sources', (v) => '$v,$s', ifAbsent: () => s);
-    }
-    final json = await _getJson('/api/search', query: params);
-    final songs = <GatewayTrack>[];
-    final rawSongs = json['songs'];
-    if (rawSongs is List) {
-      for (final item in rawSongs) {
-        if (item is Map<String, dynamic>) {
-          songs.add(GatewayTrack.fromJson(item));
-        } else if (item is Map) {
-          songs.add(GatewayTrack.fromJson(Map<String, dynamic>.from(item)));
-        }
-      }
-    }
-    final collections = <GatewayCollection>[];
-    final rawCols = json['collections'];
-    if (rawCols is List) {
-      for (final item in rawCols) {
-        if (item is Map<String, dynamic>) {
-          collections.add(GatewayCollection.fromJson(item));
-        } else if (item is Map) {
-          collections.add(
-            GatewayCollection.fromJson(Map<String, dynamic>.from(item)),
-          );
-        }
-      }
-    }
+    final json = await _searchJson(
+      query: query,
+      type: type,
+      sources: sources,
+      page: page,
+    );
     return (
-      songs: songs,
-      collections: collections,
+      songs: _tracksFromJson(json),
+      collections: _collectionsFromJson(json['collections']),
       total: (json['total'] as num?)?.toInt() ?? 0,
       hasMore: json['hasMore'] == true,
     );
+  }
+
+  /// 歌单详情（含分页与可选的头部信息）。
+  Future<GatewayTrackPage> playlistDetail({
+    required String source,
+    required String id,
+    String? name,
+    int page = 1,
+    int? pageSize,
+  }) async {
+    final params = <String, dynamic>{'page': page};
+    if (name != null && name.trim().isNotEmpty) params['name'] = name.trim();
+    if (pageSize != null && pageSize > 0) params['page_size'] = pageSize;
+    final json = await _getJson(
+      '/api/playlists/${Uri.encodeComponent(source)}/${Uri.encodeComponent(id)}',
+      query: params,
+    );
+    return GatewayTrackPage.fromJson(json);
+  }
+
+  /// 榜单详情。
+  Future<GatewayTrackPage> toplistDetail({
+    required String source,
+    required String id,
+    String? name,
+    int page = 1,
+    int? pageSize,
+  }) async {
+    final params = <String, dynamic>{'page': page};
+    if (name != null && name.trim().isNotEmpty) params['name'] = name.trim();
+    if (pageSize != null && pageSize > 0) params['page_size'] = pageSize;
+    final json = await _getJson(
+      '/api/toplists/${Uri.encodeComponent(source)}/${Uri.encodeComponent(id)}',
+      query: params,
+    );
+    return GatewayTrackPage.fromJson(json);
+  }
+
+  /// 专辑详情（上游较慢，网关给到 90 秒）。
+  Future<GatewayTrackPage> albumDetail({
+    required String source,
+    required String id,
+    String? name,
+    int page = 1,
+    int? pageSize,
+  }) async {
+    final params = <String, dynamic>{'page': page};
+    if (name != null && name.trim().isNotEmpty) params['name'] = name.trim();
+    if (pageSize != null && pageSize > 0) params['page_size'] = pageSize;
+    final json = await _getJson(
+      '/api/albums/${Uri.encodeComponent(source)}/${Uri.encodeComponent(id)}',
+      query: params,
+    );
+    return GatewayTrackPage.fromJson(json);
   }
 
   /// 歌单/榜单详情的曲目（支持分页）。
@@ -176,11 +245,12 @@ class GatewayClient {
     required String id,
     int page = 1,
   }) async {
-    final json = await _getJson(
-      '/api/playlists/${Uri.encodeComponent(source)}/${Uri.encodeComponent(id)}',
-      query: {'page': page},
+    final result = await playlistDetail(source: source, id: id, page: page);
+    return (
+      songs: result.songs,
+      total: result.total,
+      totalPages: result.totalPages,
     );
-    return _parseTrackPage(json);
   }
 
   Future<({List<GatewayTrack> songs, int total, int totalPages})>
@@ -189,11 +259,12 @@ class GatewayClient {
     required String id,
     int page = 1,
   }) async {
-    final json = await _getJson(
-      '/api/toplists/${Uri.encodeComponent(source)}/${Uri.encodeComponent(id)}',
-      query: {'page': page},
+    final result = await toplistDetail(source: source, id: id, page: page);
+    return (
+      songs: result.songs,
+      total: result.total,
+      totalPages: result.totalPages,
     );
-    return _parseTrackPage(json);
   }
 
   Future<List<GatewayToplistGroup>> toplists() async {
@@ -221,18 +292,38 @@ class GatewayClient {
 
   Future<List<GatewayCollection>> _collections(String path) async {
     final json = await _getJson(path);
-    final raw = json['collections'];
-    final out = <GatewayCollection>[];
-    if (raw is List) {
-      for (final item in raw) {
-        if (item is Map<String, dynamic>) {
-          out.add(GatewayCollection.fromJson(item));
-        } else if (item is Map) {
-          out.add(GatewayCollection.fromJson(Map<String, dynamic>.from(item)));
-        }
-      }
+    return _collectionsFromJson(json['collections']);
+  }
+
+  /// 歌单分类（A6）。上游页面结构与歌单卡片一致，网关按 `categories` 返回。
+  Future<List<GatewayCollection>> playlistCategories({
+    List<String> sources = const [],
+  }) async {
+    final params = <String, dynamic>{};
+    for (final s in sources) {
+      params.update('sources', (v) => '$v,$s', ifAbsent: () => s);
     }
-    return out;
+    final json = await _getJson('/api/playlist-categories', query: params);
+    return _collectionsFromJson(json['categories']);
+  }
+
+  /// 某个分类下的歌单。
+  Future<List<GatewayCollection>> categoryPlaylists({
+    required String source,
+    required String categoryId,
+    String? categoryName,
+    int page = 1,
+  }) async {
+    final params = <String, dynamic>{
+      'source': source,
+      'categoryId': categoryId,
+      'page': page,
+    };
+    if (categoryName != null && categoryName.trim().isNotEmpty) {
+      params['categoryName'] = categoryName.trim();
+    }
+    final json = await _getJson('/api/category-playlists', query: params);
+    return _collectionsFromJson(json['collections']);
   }
 
   // ---- B 播放 / 歌词 ----
@@ -267,10 +358,18 @@ class GatewayClient {
     required String id,
     String? name,
     String? artist,
+    String? album,
+    int? duration,
+    Map<String, dynamic>? extra,
   }) async {
     final params = <String, dynamic>{};
     if (name != null) params['name'] = name;
     if (artist != null) params['artist'] = artist;
+    if (album != null && album.isNotEmpty) params['album'] = album;
+    if (duration != null && duration > 0) params['duration'] = duration;
+    if (extra != null && extra.isNotEmpty) {
+      params['extra'] = Uri.encodeComponent(_jsonEncode(extra));
+    }
     final json = await _getJson(
       '/api/lyric/${Uri.encodeComponent(source)}/${Uri.encodeComponent(id)}',
       query: params,
@@ -403,9 +502,7 @@ class GatewayClient {
 
   // ---- 内部工具 ----
 
-  ({List<GatewayTrack> songs, int total, int totalPages}) _parseTrackPage(
-    Map<String, dynamic> json,
-  ) {
+  List<GatewayTrack> _tracksFromJson(Map<String, dynamic> json) {
     final songs = <GatewayTrack>[];
     final raw = json['songs'];
     if (raw is List) {
@@ -417,11 +514,21 @@ class GatewayClient {
         }
       }
     }
-    return (
-      songs: songs,
-      total: (json['total'] as num?)?.toInt() ?? songs.length,
-      totalPages: (json['totalPages'] as num?)?.toInt() ?? 1,
-    );
+    return songs;
+  }
+
+  List<GatewayCollection> _collectionsFromJson(Object? raw) {
+    final out = <GatewayCollection>[];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map<String, dynamic>) {
+          out.add(GatewayCollection.fromJson(item));
+        } else if (item is Map) {
+          out.add(GatewayCollection.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+    return out;
   }
 
   String _jsonEncode(Map<String, dynamic> value) =>

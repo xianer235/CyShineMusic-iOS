@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../gateway/gateway_client.dart';
 import '../models/enums.dart';
 import '../models/leaderboard_info.dart';
 import '../models/lyric_info.dart';
@@ -13,8 +14,14 @@ import '../sdk/music_sdk.dart' as sdk;
 import '../sdk/playlist_catalog_sdk.dart';
 import '../sdk/playlist_sdk.dart';
 import '../storage/settings_store.dart';
+import 'gateway_music_backend.dart';
+import 'music_backend.dart';
 
-class MusicApi {
+/// 底座自带的本地实现：直接请求五个平台的 SDK。
+///
+/// 没配置网关时用它；配置了网关后由 [GatewayMusicBackend] 接管，
+/// 两者对前端暴露同一套 [MusicBackend] 方法。
+class MusicApi implements MusicBackend {
   MusicApi({
     Iterable<MusicSource> enabledSearchSources = kDefaultEnabledSearchSources,
     Iterable<MusicSource> searchSourceOrder = kDefaultDiscoverySourceOrder,
@@ -30,6 +37,7 @@ class MusicApi {
   // the aggregator and 5 platform SDKs don't thread it through to SdkHttp, so
   // accepting one at this layer would be misleading. Callers that need
   // "discard stale response" semantics should track requests by identity.
+  @override
   Future<SearchResponse> searchMusic({
     required String keyword,
     required MusicSource source,
@@ -55,6 +63,7 @@ class MusicApi {
   }
 
   // Local: parallel tip from each platform with round-robin merge.
+  @override
   Future<List<String>> searchTip({
     required String keyword,
     required MusicSource source,
@@ -71,6 +80,7 @@ class MusicApi {
 
   // Local: parses public playlists from all five platforms on-device.
   // Playback and download URL resolution are handled by MusicUrlResolver.
+  @override
   Future<PlaylistInfo> parsePlaylist({
     required String input,
     MusicSource source = MusicSource.all,
@@ -83,6 +93,7 @@ class MusicApi {
     );
   }
 
+  @override
   Future<List<PlaylistSummary>> featuredPlaylists({
     required MusicSource source,
     int page = 1,
@@ -97,10 +108,12 @@ class MusicApi {
     );
   }
 
+  @override
   Future<List<LeaderboardSummary>> getLeaderboards(MusicSource source) async {
     return LeaderboardSdk.boards(source);
   }
 
+  @override
   Future<LeaderboardSummary> getLeaderboardPreview(
     LeaderboardSummary board, {
     int limit = 3,
@@ -108,6 +121,7 @@ class MusicApi {
     return LeaderboardSdk.preview(board, limit: limit);
   }
 
+  @override
   Future<PlaylistInfo> getLeaderboard({
     required MusicSource source,
     required String boardId,
@@ -121,12 +135,14 @@ class MusicApi {
   }
 
   // Local: direct call to the platform lyric API for each source.
+  @override
   Future<LyricInfo> getLyric({required MusicInfo musicInfo}) {
     return sdk.MusicSdkAggregator.getLyric(musicInfo);
   }
 
   // Local: returns the picUrl already on the MusicInfo (faster path), or
   // hits the source-specific cover endpoint.
+  @override
   Future<String?> getPicUrl({
     required MusicInfo musicInfo,
     bool preferCached = true,
@@ -138,13 +154,23 @@ class MusicApi {
   }
 }
 
-final musicApiProvider = Provider<MusicApi>((ref) {
+/// 探索数据入口。配了网关就全走网关（数据源统一为 music-dl），
+/// 没配网关时保留底座原有的平台 SDK，避免没部署网关时 App 直接不可用。
+final musicApiProvider = Provider<MusicBackend>((ref) {
   final enabledSearchSources = ref.watch(
     settingsProvider.select((settings) => settings.enabledSearchSources),
   );
   final searchSourceOrder = ref.watch(
     settingsProvider.select((settings) => settings.discoverySourceOrder),
   );
+  final gateway = ref.watch(gatewayClientProvider);
+  if (gateway != null) {
+    return GatewayMusicBackend(
+      client: gateway,
+      enabledSearchSources: enabledSearchSources,
+      searchSourceOrder: searchSourceOrder,
+    );
+  }
   return MusicApi(
     enabledSearchSources: enabledSearchSources,
     searchSourceOrder: searchSourceOrder,

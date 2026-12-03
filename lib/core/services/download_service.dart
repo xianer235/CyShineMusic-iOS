@@ -11,6 +11,7 @@ import '../../features/downloads/download_history_store.dart';
 import '../../features/playlists/playlist_store.dart';
 import '../api/api_client.dart';
 import '../api/music_api.dart';
+import '../api/music_backend.dart';
 import '../models/enums.dart';
 import '../models/lyric_format.dart';
 import '../models/music_info.dart';
@@ -413,7 +414,7 @@ class DownloadService {
   }
 
   Future<Uint8List?> _fetchCoverBytes(
-    MusicApi api,
+    MusicBackend api,
     Dio dio,
     MusicInfo music,
     void Function(String) log,
