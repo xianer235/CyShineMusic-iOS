@@ -1,0 +1,41 @@
+PODS:
+  - bass_player (0.1.0):
+    - Flutter
+  - cupertino_http (0.0.1):
+    - Flutter
+    - FlutterMacOS
+  - Flutter (1.0.0)
+  - music_home_widget (0.1.0):
+    - Flutter
+  - music_source_runtime (0.1.0):
+    - Flutter
+
+DEPENDENCIES:
+  - bass_player (from `.symlinks/plugins/bass_player/ios`)
+  - cupertino_http (from `.symlinks/plugins/cupertino_http/darwin`)
+  - Flutter (from `Flutter`)
+  - music_home_widget (from `.symlinks/plugins/music_home_widget/ios`)
+  - music_source_runtime (from `.symlinks/plugins/music_source_runtime/ios`)
+
+EXTERNAL SOURCES:
+  bass_player:
+    :path: ".symlinks/plugins/bass_player/ios"
+  cupertino_http:
+    :path: ".symlinks/plugins/cupertino_http/darwin"
+  Flutter:
+    :path: Flutter
+  music_home_widget:
+    :path: ".symlinks/plugins/music_home_widget/ios"
+  music_source_runtime:
+    :path: ".symlinks/plugins/music_source_runtime/ios"
+
+SPEC CHECKSUMS:
+  bass_player: 93a142475ae0347bd78dc28c868bf3c17e4b1293
+  cupertino_http: 94ac07f5ff090b8effa6c5e2c47871d48ab7c86c
+  Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
+  music_home_widget: ea91dfe5eb720321bcb43ddb12363f62ce6890e1
+  music_source_runtime: a3397fb3e0ed02b50305109505d55a1acba1d1ca
+
+PODFILE CHECKSUM: 3ba3a73b1b12adcf321a227a745625fe0888cc82
+
+COCOAPODS: 1.17.0
