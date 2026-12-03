@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,10 +9,12 @@ import '../../core/gateway/gateway_client.dart';
 import '../../core/gateway/gateway_config.dart';
 import '../../core/gateway/gateway_models.dart';
 import '../../core/models/enums.dart';
+import '../../core/storage/search_history_store.dart';
 import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
 import '../player/player_controller.dart';
+import '../shell/shell_bottom_area.dart';
 import '../shell/shell_navigation.dart';
 import 'gateway_media.dart';
 import 'gateway_widgets.dart';
@@ -34,6 +37,10 @@ enum _SearchKind { song, playlist }
 
 class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
   static const Duration _debounce = Duration(milliseconds: 400);
+
+  /// 网关单次存歌接口的上限；多选超过这个数就拆批，避免整批被拒。
+  static const int _saveBatchSize = 100;
+
   static const List<MusicSource> _sources = [
     MusicSource.all,
     MusicSource.wy,
@@ -44,6 +51,7 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
   ];
 
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
   final ScrollController _scrollController = ScrollController();
   Timer? _debounceTimer;
 
@@ -60,6 +68,7 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
   bool _loading = false;
   bool _loadingMore = false;
   String? _error;
+  String? _errorTitle;
 
   // 首页（无关键词时）
   List<GatewayToplistGroup> _toplists = const <GatewayToplistGroup>[];
@@ -71,13 +80,24 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
   /// 正在提交「存到 NAS」的曲目（source:id），避免重复点击。
   final Set<String> _saving = <String>{};
 
+  /// 多选模式：进入后行点击改为勾选，底部出现批量操作栏。
+  bool _selectionMode = false;
+  final Set<String> _selected = <String>{};
+  bool _batchSaving = false;
+
   /// 已因播放结束自动续播过的曲目，避免同一首反复触发。
   String? _autoAdvancedId;
 
   @override
   void initState() {
     super.initState();
+    // 历史 chips 只在「有焦点且没输入」时出现，焦点变化要触发重建。
+    _searchFocus.addListener(_handleSearchFocusChanged);
     unawaited(_bootstrap());
+  }
+
+  void _handleSearchFocusChanged() {
+    if (mounted) setState(() {});
   }
 
   /// 配置是异步读出来的，initState 那一刻 provider 多半还是 null。
@@ -91,6 +111,9 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
   @override
   void dispose() {
     _debounceTimer?.cancel();
+    _searchFocus
+      ..removeListener(_handleSearchFocusChanged)
+      ..dispose();
     _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
@@ -105,19 +128,139 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
     _debounceTimer = Timer(_debounce, () {
       final next = value.trim();
       if (next == _query) return;
-      _query = next;
       if (next.isEmpty) {
         setState(() {
+          _query = '';
+          _clearSelectionState();
           _songs.clear();
           _collections.clear();
           _total = 0;
           _hasMore = false;
           _error = null;
+          _errorTitle = null;
         });
         return;
       }
+      setState(() {
+        _clearSelectionState();
+        _query = next;
+      });
+      // 防抖后关键词真的变了才算一次搜索，这时才落历史，避免把
+      // 输入过程中的每个半截词都记下来。
+      unawaited(ref.read(searchHistoryProvider.notifier).record(next));
       unawaited(_search(reset: true));
     });
+  }
+
+  /// 回车或点历史 chip 的路径：立即搜，并把这个词提到历史最前。
+  void _submitQuery(String raw) {
+    _debounceTimer?.cancel();
+    final next = raw.trim();
+    if (_searchController.text != next) {
+      _searchController.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: next.length),
+      );
+    }
+    _searchFocus.unfocus();
+    if (next.isEmpty) {
+      setState(() {
+        _query = '';
+        _clearSelectionState();
+        _songs.clear();
+        _collections.clear();
+        _total = 0;
+        _hasMore = false;
+        _error = null;
+        _errorTitle = null;
+      });
+      return;
+    }
+    setState(() {
+      _clearSelectionState();
+      _query = next;
+    });
+    unawaited(ref.read(searchHistoryProvider.notifier).record(next));
+    unawaited(_search(reset: true));
+  }
+
+  void _clearSelectionState() {
+    _selectionMode = false;
+    _selected.clear();
+    _batchSaving = false;
+  }
+
+  void _enterSelection(GatewayTrack track) {
+    if (_selectionMode) return;
+    setState(() {
+      _selectionMode = true;
+      _selected
+        ..clear()
+        ..add(_key(track));
+    });
+  }
+
+  void _toggleSelection(GatewayTrack track) {
+    setState(() {
+      final key = _key(track);
+      if (!_selected.remove(key)) _selected.add(key);
+      // 取消最后一首时自动退出，避免停在「已选 0 首」的死状态。
+      if (_selected.isEmpty) _selectionMode = false;
+    });
+  }
+
+  void _exitSelection() {
+    if (!_selectionMode && _selected.isEmpty) return;
+    setState(_clearSelectionState);
+  }
+
+  /// 424 是网关明确告知「上游页面没解析出来」，跟网络/令牌无关，
+  /// 笼统说「搜索失败」会让用户白折腾，这里直接给出该做的事。
+  String _describeSearchError(GatewayException error) {
+    if (error.statusCode == 424) {
+      final suffix = error.requestId == null ? '' : '（请求号 ${error.requestId}）';
+      return '音乐源页面结构变了，需要更新网关。把网关镜像更新到最新版后再试。$suffix';
+    }
+    return error.displayMessage;
+  }
+
+  /// 批量存选中的曲目。网关单批上限 100，超过就拆开发，
+  /// 累加每批的 accepted / skipped 后一次性汇报。
+  Future<void> _saveSelected() async {
+    final client = ref.read(gatewayClientProvider);
+    if (client == null) return;
+    final tracks = [
+      for (final track in _songs)
+        if (_selected.contains(_key(track))) track,
+    ];
+    if (tracks.isEmpty) return;
+    setState(() => _batchSaving = true);
+    var accepted = 0;
+    var skipped = 0;
+    try {
+      for (var start = 0; start < tracks.length; start += _saveBatchSize) {
+        final end = math.min(start + _saveBatchSize, tracks.length);
+        final result = await client.saveToNas(tracks.sublist(start, end));
+        accepted += result.accepted;
+        skipped += result.skipped;
+      }
+      if (!mounted) return;
+      showAppToast(
+        context,
+        '已加入队列 $accepted 首，跳过 $skipped 首',
+        type: accepted > 0 ? AppToastType.success : AppToastType.info,
+      );
+      setState(_clearSelectionState);
+    } on GatewayException catch (error) {
+      if (!mounted) return;
+      setState(() => _batchSaving = false);
+      final prefix = accepted > 0 ? '已加入队列 $accepted 首，之后失败：' : '';
+      showAppToast(
+        context,
+        '$prefix${error.displayMessage}',
+        type: AppToastType.error,
+      );
+    }
   }
 
   Future<void> _loadHome() async {
@@ -158,6 +301,7 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
       if (reset) {
         _loading = true;
         _error = null;
+        _errorTitle = null;
         _songs.clear();
         _collections.clear();
         _total = 0;
@@ -191,7 +335,8 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
       setState(() {
         _loading = false;
         _loadingMore = false;
-        _error = error.displayMessage;
+        _errorTitle = error.statusCode == 424 ? '需要更新网关' : '搜索失败';
+        _error = _describeSearchError(error);
       });
     }
   }
@@ -296,13 +441,145 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
       );
     }
 
+    final history = ref.watch(searchHistoryProvider);
     return Column(
       children: [
-        _buildSearchBar(),
-        _buildFilterRow(),
-        if (_searching) _buildSearchSummary(),
+        if (_selectionMode)
+          _buildSelectionHeader()
+        else ...[
+          _buildSearchBar(),
+          if (history.isNotEmpty) _buildHistoryArea(history),
+          _buildFilterRow(),
+        ],
+        if (!_selectionMode && _searching) _buildSearchSummary(),
         Expanded(child: _searching ? _buildSearchBody() : _buildHomeBody()),
+        if (_selectionMode) _buildSelectionActionBar(),
       ],
+    );
+  }
+
+  /// 多选模式下顶部的「取消 / 已选 N 首」条，替代搜索栏。
+  /// 标题栏本身归 shell 所有，这里用页面内的条来表达同样的信息。
+  Widget _buildSelectionHeader() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 6, 16, 6),
+      child: Row(
+        children: [
+          TextButton(
+            onPressed: _batchSaving ? null : _exitSelection,
+            child: const Text('取消'),
+          ),
+          Expanded(
+            child: Text(
+              '已选 ${_selected.length} 首',
+              textAlign: TextAlign.center,
+              style: Theme.of(
+                context,
+              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+          // 与左侧「取消」等宽，让标题保持在视觉正中。
+          const SizedBox(width: 64),
+        ],
+      ),
+    );
+  }
+
+  /// 底部批量操作栏。要抬到 shell 悬浮工具条上方，否则会被导航栏盖住。
+  Widget _buildSelectionActionBar() {
+    final bottomGap = ShellBottomArea.contentPadding(context, 84);
+    return Container(
+      padding: EdgeInsets.fromLTRB(16, 8, 16, bottomGap),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        border: Border(
+          top: BorderSide(
+            color: Theme.of(
+              context,
+            ).colorScheme.outlineVariant.withValues(alpha: 0.3),
+          ),
+        ),
+      ),
+      child: FilledButton.icon(
+        onPressed: _batchSaving || _selected.isEmpty ? null : _saveSelected,
+        icon: _batchSaving
+            ? const SizedBox.square(
+                dimension: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.download_for_offline_outlined, size: 19),
+        label: Text(_batchSaving ? '正在加入队列…' : '存 ${_selected.length} 首到 NAS'),
+      ),
+    );
+  }
+
+  /// 只在「输入框有焦点且内容为空」时露出历史。用 ValueListenableBuilder
+  /// 单独跟随输入内容，避免为了几枚 chips 在每次击键时重建整个列表。
+  Widget _buildHistoryArea(List<String> history) {
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _searchController,
+      builder: (context, value, _) {
+        if (!_searchFocus.hasFocus || value.text.trim().isNotEmpty) {
+          return const SizedBox.shrink();
+        }
+        return _buildHistoryPanel(history);
+      },
+    );
+  }
+
+  /// 搜索框下方的最近搜索。删除和清空都直接生效，不弹确认——
+  /// 历史不是重要数据，多一步确认反而碍事。
+  Widget _buildHistoryPanel(List<String> history) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 8, 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '最近搜索',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () =>
+                    unawaited(ref.read(searchHistoryProvider.notifier).clear()),
+                child: const Text('清空'),
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final keyword in history)
+                GestureDetector(
+                  key: ValueKey('search-history-$keyword'),
+                  // 小叉之外再给一个长按删除，单手操作更容易。
+                  onLongPress: () => unawaited(
+                    ref.read(searchHistoryProvider.notifier).remove(keyword),
+                  ),
+                  child: InputChip(
+                    label: Text(keyword),
+                    visualDensity: VisualDensity.compact,
+                    labelStyle: Theme.of(context).textTheme.labelMedium,
+                    onPressed: () => _submitQuery(keyword),
+                    onDeleted: () => unawaited(
+                      ref.read(searchHistoryProvider.notifier).remove(keyword),
+                    ),
+                    deleteButtonTooltipMessage: '删除这条记录',
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+        ],
+      ),
     );
   }
 
@@ -315,13 +592,9 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
           Expanded(
             child: TextField(
               controller: _searchController,
+              focusNode: _searchFocus,
               onChanged: _handleQueryChanged,
-              onSubmitted: (value) {
-                final next = value.trim();
-                if (next == _query) return;
-                _query = next;
-                unawaited(_search(reset: true));
-              },
+              onSubmitted: _submitQuery,
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
                 hintText: _kind == _SearchKind.song ? '搜歌名、歌手、专辑' : '搜歌单',
@@ -361,7 +634,10 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
             initialValue: _kind,
             onSelected: (value) {
               if (value == _kind) return;
-              setState(() => _kind = value);
+              setState(() {
+                _kind = value;
+                _clearSelectionState();
+              });
               if (_query.isNotEmpty) unawaited(_search(reset: true));
             },
             itemBuilder: (context) => const [
@@ -414,7 +690,10 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
                 labelStyle: Theme.of(context).textTheme.labelMedium,
                 onSelected: (_) {
                   if (_source == source) return;
-                  setState(() => _source = source);
+                  setState(() {
+                    _source = source;
+                    _clearSelectionState();
+                  });
                   if (_query.isNotEmpty) unawaited(_search(reset: true));
                 },
               ),
@@ -428,7 +707,14 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
     final scheme = Theme.of(context).colorScheme;
     final buffer = StringBuffer();
     if (_total > 0) buffer.write('共 $_total 条');
-    if (_loading) buffer.write(' · 搜索中');
+    if (_loading) {
+      if (buffer.isNotEmpty) buffer.write(' · ');
+      buffer.write('搜索中');
+      // 歌单要等上游渲染整页，比单曲慢一个量级，先说清楚免得用户以为卡死。
+      if (_kind == _SearchKind.playlist) {
+        buffer.write('，歌单搜索较慢，可能要十几秒');
+      }
+    }
     if (buffer.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.fromLTRB(18, 0, 18, 4),
@@ -445,11 +731,30 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
   }
 
   Widget _buildSearchBody() {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) {
+      if (_kind == _SearchKind.playlist) {
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: 16),
+              Text(
+                '歌单搜索比较慢，可能要十几秒',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+      return const Center(child: CircularProgressIndicator());
+    }
     if (_error != null) {
       return GatewayNoticeCard(
         icon: Icons.cloud_off_rounded,
-        title: '搜索失败',
+        title: _errorTitle ?? '搜索失败',
         message: _error!,
         actionLabel: '重试',
         onAction: () => _search(reset: true),
@@ -513,7 +818,7 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
             final playing =
                 source != null &&
                 currentId == '${source.code}:${track.id}:remote';
-            return GatewayTrackTile(
+            final tile = GatewayTrackTile(
               track: track,
               coverUrl: client?.coverUrl(track.coverPath),
               coverHeaders: client?.imageHeaders,
@@ -521,6 +826,30 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
               saving: _saving.contains(_key(track)),
               onTap: () => _play(track),
               onSave: () => _save(track),
+            );
+            if (_selectionMode) {
+              return InkWell(
+                onTap: () => _toggleSelection(track),
+                child: Row(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: Checkbox(
+                        value: _selected.contains(_key(track)),
+                        onChanged: (_) => _toggleSelection(track),
+                      ),
+                    ),
+                    // 多选时曲目行只负责展示：整行点击交给外层切换勾选，
+                    // 右侧「存到 NAS」不会再单独触发。
+                    Expanded(child: IgnorePointer(child: tile)),
+                  ],
+                ),
+              );
+            }
+            // 长按进入多选；单击仍然播放，不改变原来的主交互。
+            return GestureDetector(
+              onLongPress: () => _enterSelection(track),
+              child: tile,
             );
           },
         ),
@@ -611,7 +940,7 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
               child: Text(
-                '长按/点右侧按钮把单曲存到 NAS；歌单详情里可以整单入库。',
+                '点右侧按钮把单曲存到 NAS；搜索结果里长按曲目可多选批量存；歌单详情里能整单入库。',
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),

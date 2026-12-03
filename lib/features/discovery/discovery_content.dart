@@ -14,6 +14,7 @@ import 'discovery_controller.dart';
 import 'widgets/discovery_helpers.dart';
 import 'widgets/discovery_placeholders.dart';
 import 'widgets/discovery_source_selector.dart';
+import 'widgets/gateway_entry_card.dart';
 import 'widgets/leaderboard_spotlight.dart';
 import 'widgets/masonry_playlist_grid.dart';
 
@@ -314,6 +315,18 @@ class _DiscoveryListState extends State<_DiscoveryList> {
           ShellBottomArea.contentPadding(context, 156),
         ),
         children: [
+          // 入口卡放在最上面、随内容一起滚走：它是发现页的另一条找歌路径，
+          // 但没必要长期占据固定高度，避免挤压下面的榜单和歌单。
+          Center(
+            child: ConstrainedBox(
+              constraints: CarDisplayLayout.contentConstraints(
+                context,
+                maxWidth: 960,
+              ),
+              child: const GatewayEntryCard(),
+            ),
+          ),
+          const SizedBox(height: 16),
           Center(
             child: ConstrainedBox(
               constraints: CarDisplayLayout.contentConstraints(
