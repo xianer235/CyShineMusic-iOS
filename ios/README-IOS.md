@@ -81,8 +81,9 @@ python3 tool/patch_xcodeproj.py
 flutter pub get
 cd ios && pod install && cd ..
 
-# 真机调试（需要 Apple 账号签名）
-flutter run --release -d <你的设备名>
+# 真机调试（需要 Apple 账号签名）。脚本会自动从 tool/ios_version.txt 注入版本号，
+# 手机上显示的就是发版号，不用手动传 --build-name
+bash tool/run-ios.sh --full
 
 # 只出未签名产物
 VER="$(tr -d '[:space:]' < tool/ios_version.txt)"
@@ -96,6 +97,11 @@ IOS_BUILD_NAME="$VER" IOS_BUILD_NUMBER="$(date +%y%m%d%H%M)" \
 
 `--build-name` / `IOS_BUILD_NAME` 取 `tool/ios_version.txt`；
 `--build-number` / `IOS_BUILD_NUMBER` 只是给 iOS 看的内部构建号，保证单调递增即可。
+
+`pubspec.yaml` 的 `version` 是**上游 Android 的版本**，不决定 iOS 显示什么。iOS 的真机
+调试、CI 出包都只认 `tool/ios_version.txt`（`tool/run-ios.sh` 与 workflow 都从这里读）。
+**改版本只改这一个文件**，别两边各改各的——出过「pubspec 停在 1.0.8、实际发到 2.0.9」的对不上。
+版本号一旦用过不再回收，下一个号往上加（`2.0.9` → `2.0.10`，不是 `2.1.0` 也不是复用）。
 **扩展与主 App 的 `CFBundleVersion` 必须一致**，否则 iOS 会拒绝加载扩展
 （表现是灵动岛怎么都不出现，且不报错）。
 
