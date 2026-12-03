@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/gateway/gateway_client.dart';
+import '../../core/gateway/gateway_config.dart';
 import '../../core/gateway/gateway_models.dart';
 import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/app_scrollbar.dart';
@@ -47,7 +48,7 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
   int _page = 1;
   int _totalPages = 1;
   int _total = 0;
-  bool _loading = false;
+  bool _loading = true;
   bool _loadingMore = false;
   bool _savingAll = false;
   String? _error;
@@ -56,7 +57,14 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
   @override
   void initState() {
     super.initState();
-    unawaited(_load(reset: true));
+    unawaited(_bootstrap());
+  }
+
+  /// 等配置读盘完成再请求，理由同探索页。
+  Future<void> _bootstrap() async {
+    await ref.read(gatewayConfigProvider.future);
+    if (!mounted) return;
+    await _load(reset: true);
   }
 
   @override

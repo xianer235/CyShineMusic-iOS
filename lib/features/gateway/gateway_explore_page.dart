@@ -64,7 +64,8 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
   // 首页（无关键词时）
   List<GatewayToplistGroup> _toplists = const <GatewayToplistGroup>[];
   List<GatewayCollection> _recommend = const <GatewayCollection>[];
-  bool _homeLoading = false;
+  // 首帧就是加载态：配置读盘期间不该闪一下「没有推荐内容」。
+  bool _homeLoading = true;
   String? _homeError;
 
   /// 正在提交「存到 NAS」的曲目（source:id），避免重复点击。
@@ -76,7 +77,15 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
   @override
   void initState() {
     super.initState();
-    unawaited(_loadHome());
+    unawaited(_bootstrap());
+  }
+
+  /// 配置是异步读出来的，initState 那一刻 provider 多半还是 null。
+  /// 等配置落定再拉首页，否则会白跑一次、页面停在"没有推荐内容"。
+  Future<void> _bootstrap() async {
+    await ref.read(gatewayConfigProvider.future);
+    if (!mounted) return;
+    await _loadHome();
   }
 
   @override

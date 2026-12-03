@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/gateway/gateway_client.dart';
+import '../../core/gateway/gateway_config.dart';
 import '../../core/gateway/gateway_models.dart';
 import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/app_scrollbar.dart';
@@ -32,14 +33,23 @@ class _GatewayDownloadsPageState extends ConsumerState<GatewayDownloadsPage> {
   final ScrollController _scrollController = ScrollController();
   Timer? _pollTimer;
   GatewayDownloadQueue? _queue;
-  bool _loading = false;
+  bool _loading = true;
   String? _error;
   final Set<String> _acting = <String>{};
 
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    unawaited(_bootstrap());
+  }
+
+  /// 等配置读盘完成再拉队列；轮询也在这之后启动，
+  /// 避免配置没好时每 5 秒空转一次。
+  Future<void> _bootstrap() async {
+    await ref.read(gatewayConfigProvider.future);
+    if (!mounted) return;
+    await _load();
+    if (!mounted) return;
     _pollTimer = Timer.periodic(_pollInterval, (_) {
       // 静默刷新：不显示 loading，避免每 5 秒闪一下。
       unawaited(_load(silent: true));
