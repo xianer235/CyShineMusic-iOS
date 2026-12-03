@@ -1,0 +1,63 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
+import 'gateway_client.dart';
+
+/// 网关封面签名用的固定派生标签，必须与网关代码里的常量一致。
+///
+/// 签名密钥不是直接用 `GATEWAY_TOKEN`，而是再派生一层：
+/// 这样即使某个接口的签名被算法分析，也拿不到网关令牌本身。
+const _coverKeyLabel = 'musicdl-gateway/cover/v1';
+
+/// 给网关返回的封面代理路径补上查询参数签名，得到不带请求头也能访问的地址。
+///
+/// 播放页和系统锁屏卡片取图时都带不了 `Authorization`
+/// （`Image.network` / `MPMediaItemArtwork` 没有放请求头的地方），
+/// 所以网关对 `/api/cover` 也支持 `tk` 查询参数签名，和音频流的
+/// `/api/stream/{token}` 是同一个思路。
+///
+/// [coverPath] 是网关列表/播放接口里的 `cover` 字段，形如：
+///   - `/api/cover?url=https%3A%2F%2Fimg.example.com%2Fa.jpg`
+///   - `/api/cover?id=<曲目id>`（NAS 本地曲目）
+///
+/// 网关没配置、路径为空、或不是封面接口时返回 null，调用方继续用占位图。
+String? signedCoverUrl(GatewayClient? client, String? coverPath) {
+  if (client == null) return null;
+  final path = coverPath?.trim();
+  if (path == null || path.isEmpty) return null;
+
+  final uri = Uri.tryParse(path);
+  // 只处理网关自己的相对路径；已经带域名的绝对地址不签，
+  // 否则会拼成 `https://网关/https://别的域名/...` 这种无效串。
+  if (uri == null || uri.hasScheme || uri.hasAuthority) return null;
+  if (uri.path != '/api/cover') return null;
+
+  // 注意：这里必须用**解码后**的原始地址/曲目 id 参与签名。
+  // 网关拼路径时做过 QueryEscape，直接拿编码串去算 HMAC 会对不上。
+  final rawUrl = uri.queryParameters['url']?.trim();
+  final rawId = uri.queryParameters['id']?.trim();
+  final message = switch ((rawUrl, rawId)) {
+    (final String url, _) when url.isNotEmpty => 'url:$url',
+    (_, final String id) when id.isNotEmpty => 'id:$id',
+    _ => null,
+  };
+  if (message == null) return null;
+
+  final tk = _coverToken(client.config.token, message);
+  // 路径是网关自己编码好的，直接接 `&tk=` 就行；重编码一次没有好处。
+  return '${client.baseUrl}$path&tk=$tk';
+}
+
+/// tk = base64url( HMAC-SHA256(coverKey, message) )，去掉末尾 `=` 填充。
+///
+/// 网关用的是 Go 的 `base64.RawURLEncoding`，标准 base64url 多出来的
+/// 一个或两个 `=` 会让签名对不上。
+String _coverToken(String gatewayToken, String message) {
+  final coverKey = Hmac(
+    sha256,
+    utf8.encode(_coverKeyLabel),
+  ).convert(utf8.encode(gatewayToken)).bytes;
+  final digest = Hmac(sha256, coverKey).convert(utf8.encode(message)).bytes;
+  return base64Url.encode(digest).replaceAll('=', '');
+}

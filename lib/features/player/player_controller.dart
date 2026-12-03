@@ -10,6 +10,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/music_api.dart';
+import '../../core/gateway/gateway_client.dart';
+import '../../core/gateway/gateway_cover.dart';
 import '../../core/models/enums.dart';
 import '../../core/models/lyric_info.dart';
 import '../../core/models/music_info.dart';
@@ -20,6 +22,7 @@ import '../../core/storage/settings_store.dart';
 import '../../core/ui/cover_image_source.dart';
 import '../downloads/download_history_store.dart';
 import '../equalizer/equalizer_store.dart';
+import '../gateway/gateway_media.dart';
 import 'bluetooth_lyric_metadata.dart';
 import 'lyric_parser.dart';
 import 'player_audio_handler.dart';
@@ -220,11 +223,13 @@ class PlayerController extends StateNotifier<PlayerState>
     if (excludedSourceIds.isEmpty) {
       _attemptedRemoteSourceIds = <String>{};
     }
+    // 封面优先用无头也能取的签名地址：播放页和锁屏卡片都带不了令牌。
+    final artworkUrl = _preferredArtworkUrl(music) ?? restoredTrack?.coverUrl;
     final transitionTrack = PlayerTrack.fromMusic(
       music: music,
       quality: selectedQuality,
       url: '',
-      coverUrl: music.meta.picUrl,
+      coverUrl: artworkUrl,
     );
     if (preservePresentation) {
       state = state.copyWith(
@@ -269,10 +274,12 @@ class PlayerController extends StateNotifier<PlayerState>
     try {
       final api = _ref.read(musicApiProvider);
       Future<String?> fetchCover() async {
+        if (artworkUrl != null) return artworkUrl;
         try {
-          return await api.getPicUrl(musicInfo: music);
+          return await api.getPicUrl(musicInfo: music) ??
+              restoredTrack?.coverUrl;
         } catch (_) {
-          return music.meta.picUrl;
+          return restoredTrack?.coverUrl;
         }
       }
 
@@ -1334,6 +1341,20 @@ class PlayerController extends StateNotifier<PlayerState>
     }
   }
 
+  /// 播放页 / 锁屏卡片能直接用的封面地址。
+  ///
+  /// 优先级：MusicInfo 里已有的封面 → 用网关令牌现签的封面代理地址。
+  /// 网关的 `/api/cover` 默认要 Bearer 头，而这两处都放不了请求头，
+  /// 所以必须换成带 `tk` 查询参数的签名地址。
+  String? _preferredArtworkUrl(MusicInfo music) {
+    final cached = music.meta.picUrl?.trim();
+    if (cached != null && cached.isNotEmpty) return cached;
+
+    final coverPath = music.raw['coverPath'];
+    if (coverPath is! String || coverPath.trim().isEmpty) return null;
+    return signedCoverUrl(_ref.read(gatewayClientProvider), coverPath);
+  }
+
   Uri? _networkArtworkUri(String? value) {
     final normalized = CoverImageSource.normalizeUrl(value, size: 500)?.trim();
     if (normalized == null || normalized.isEmpty) return null;
@@ -1652,6 +1673,10 @@ class PlayerController extends StateNotifier<PlayerState>
     Object token, {
     required String logPrefix,
   }) async {
+    // 配了网关就一律问网关要歌词：网关同时懂五个在线平台和 NAS 本地曲目，
+    // 而底座原有的平台 SDK 链路对 NAS 曲目没有实现（会直接抛异常）。
+    if (await _tryLoadGatewayLyric(music, token, logPrefix)) return;
+
     try {
       final lyricInfo = await _ref
           .read(musicApiProvider)
@@ -1675,6 +1700,61 @@ class PlayerController extends StateNotifier<PlayerState>
       if (!identical(_requestToken, token)) return;
       state = state.copyWith(lyricLoading: false);
     }
+  }
+
+  /// 走网关取歌词。返回 true 表示「已经处理完」（包括网关明确说没有歌词），
+  /// 调用方不要再走平台 SDK；返回 false 只会发生在没配网关或网关出错时。
+  ///
+  /// 失败一律只记日志：歌词取不到不能影响播放，也不弹提示。
+  Future<bool> _tryLoadGatewayLyric(
+    MusicInfo music,
+    Object token,
+    String logPrefix,
+  ) async {
+    final client = _ref.read(gatewayClientProvider);
+    if (client == null) return false;
+
+    String? lrc;
+    try {
+      lrc = await client
+          .lyric(
+            source: gatewaySourceCode(music.source),
+            id: music.id,
+            name: music.name,
+            artist: music.singer,
+          )
+          .timeout(_lyricLoadTimeout);
+    } catch (e) {
+      await AppLogger.write('player', '$logPrefix gateway failed: $e');
+      if (!identical(_requestToken, token)) return true;
+      return false;
+    }
+    if (!identical(_requestToken, token)) return true;
+    _applyLyricText(lrc);
+    return true;
+  }
+
+  /// 把网关给的歌词文本塞进播放器状态。
+  ///
+  /// 时间轴 LRC 会被解析成滚动歌词；只有纯文本（没有 `[mm:ss]` 行首）时
+  /// 解析结果为空，但原文仍留在 `lyricInfo` 里，歌词页会整段展示。
+  /// 空串/null 表示这首歌确实没有歌词，明确清空，避免停在上一首的歌词上。
+  void _applyLyricText(String? lrc) {
+    final text = lrc?.trim() ?? '';
+    if (text.isEmpty) {
+      state = state.copyWith(
+        lyricInfo: null,
+        lyrics: const KaraokeLyrics([]),
+        lyricLoading: false,
+      );
+      return;
+    }
+    final info = LyricInfo(lyric: text);
+    state = state.withLoadedLyrics(
+      info: info,
+      parsed: KaraokeLyricsParser.parse(info),
+    );
+    _syncBluetoothMetadata(force: true);
   }
 
   Future<void> _beginAudioTransition(Object token, MediaItem item) async {

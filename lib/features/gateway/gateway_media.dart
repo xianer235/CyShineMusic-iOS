@@ -50,7 +50,14 @@ Quality qualityFromGatewayBitrate(String? bitrate) {
 ///
 /// 平台不在已知五个之内时返回 null，由界面提示「暂不支持」——
 /// 宁可少播一首，也不要把酷狗的歌当成网易云去请求播放地址。
-MusicInfo? gatewayTrackToMusicInfo(GatewayTrack track) {
+///
+/// [artworkUrl] 是已经签好名的封面地址（见 `core/gateway/gateway_cover.dart`）。
+/// 播放页和系统锁屏卡片带不了请求头，只能拿无头 URL，所以这里把签名图写进
+/// `meta.picUrl`；不传时保持旧行为（封面由列表自己带请求头显示）。
+///
+/// 原始封面路径也会放进 `raw['coverPath']`：播放器知道网关令牌，可以在真正
+/// 播放时再签名，这样列表页不需要为了封面专门传一次参数。
+MusicInfo? gatewayTrackToMusicInfo(GatewayTrack track, {String? artworkUrl}) {
   final source = musicSourceFromGateway(track.source);
   if (source == null) return null;
 
@@ -64,13 +71,18 @@ MusicInfo? gatewayTrackToMusicInfo(GatewayTrack track) {
     meta: MusicMeta(
       songId: track.id,
       albumName: track.album,
+      picUrl: artworkUrl,
       qualitys: [QualityOption(type: quality)],
-      // 封面走网关代理，需要令牌，播放器拿不到；列表自己带请求头显示。
       raw: <String, dynamic>{
         if (track.bitrate != null) 'bitrate': track.bitrate,
       },
     ),
     // 播放地址由网关签发时要用到 extra（部分平台的播放必须带它）。
-    raw: <String, dynamic>{'extra': track.extra, 'album': track.album},
+    raw: <String, dynamic>{
+      'extra': track.extra,
+      'album': track.album,
+      if (track.coverPath != null && track.coverPath!.isNotEmpty)
+        'coverPath': track.coverPath,
+    },
   );
 }

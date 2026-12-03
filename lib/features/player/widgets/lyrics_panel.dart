@@ -34,11 +34,14 @@ class _LyricsPanelState extends ConsumerState<LyricsPanel> {
         (s) => (
           lyricLoading: s.lyricLoading,
           lyrics: s.lyrics,
+          // 没有时间轴的纯文本歌词解析不出行，但原文要整段展示出来。
+          lyricText: s.lyricInfo?.lyric ?? '',
           localWithoutLyrics: s.track?.isLocal ?? false,
         ),
       ),
     );
     final localWithoutLyrics = vm.localWithoutLyrics;
+    final plainLyric = vm.lyricText.trim();
     final hasTranslation = vm.lyrics.lines.any((line) {
       final translation = line.translation?.trim();
       return translation != null && translation.isNotEmpty;
@@ -56,13 +59,19 @@ class _LyricsPanelState extends ConsumerState<LyricsPanel> {
         icon: Icons.graphic_eq_rounded,
         title: '歌词加载中',
       );
+    } else if (vm.lyrics.isEmpty && plainLyric.isNotEmpty) {
+      transitionKey = 'lyric-plain';
+      child = _PlainLyricsView(
+        text: plainLyric,
+        horizontalPadding: widget.horizontalPadding,
+      );
     } else if (vm.lyrics.isEmpty) {
       transitionKey = 'lyric-empty';
       child = _LyricStatus(
         icon: localWithoutLyrics
             ? Icons.library_music_rounded
             : Icons.lyrics_outlined,
-        title: localWithoutLyrics ? '本地播放' : '暂无歌词',
+        title: localWithoutLyrics ? '本地播放' : '这首歌没有歌词',
         subtitle: localWithoutLyrics ? '未找到歌词' : null,
       );
     } else {
@@ -218,6 +227,39 @@ class _LyricsTranslationToggle extends StatelessWidget {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 没有时间轴的纯文本歌词：整段可滚动展示，不做逐行高亮。
+///
+/// 网关偶尔只拿得到纯文本（没有 `[mm:ss]` 行首），逐行歌词组件解析不出内容，
+/// 但直接显示「没有歌词」又等于把已有信息丢了，所以单独留一个整段视图。
+class _PlainLyricsView extends StatelessWidget {
+  const _PlainLyricsView({required this.text, required this.horizontalPadding});
+
+  final String text;
+  final double horizontalPadding;
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        horizontalPadding,
+        24,
+        horizontalPadding,
+        32,
+      ),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: playerInk(context).withValues(alpha: 0.82),
+          fontSize: 15,
+          height: 1.7,
+          fontWeight: FontWeight.w400,
         ),
       ),
     );
