@@ -91,6 +91,8 @@ int toolbarIndexFor(String location) {
       location == '/downloads' ||
       // NAS 音乐库和本机歌曲同属"歌曲"tab，切 tab 时高亮不能跑到发现页。
       location == '/nas' ||
+      // 探索全网 / 存歌队列也挂在"歌曲"tab 下。
+      location.startsWith('/gateway') ||
       isPlaylistLocation(location)) {
     return 1;
   }

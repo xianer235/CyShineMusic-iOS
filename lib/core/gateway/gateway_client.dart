@@ -115,17 +115,24 @@ class GatewayClient {
   // ---- A 探索接口 ----
 
   /// 搜索。sources 是 music-dl 平台代码（netease/qq/kugou/kuwo/migu）。
-  Future<({List<GatewayTrack> songs, List<GatewayCollection> collections, int total})> search({
+  ///
+  /// `type` 只能是单值：网关一次只解析一种页面（单曲或歌单），
+  /// 想要两类结果就得发两次请求，由界面决定要不要。
+  Future<
+    ({
+      List<GatewayTrack> songs,
+      List<GatewayCollection> collections,
+      int total,
+      bool hasMore,
+    })
+  >
+  search({
     required String query,
     String type = 'song',
     List<String> sources = const [],
     int page = 1,
   }) async {
-    final params = <String, dynamic>{
-      'q': query,
-      'type': type,
-      'page': page,
-    };
+    final params = <String, dynamic>{'q': query, 'type': type, 'page': page};
     for (final s in sources) {
       params.update('sources', (v) => '$v,$s', ifAbsent: () => s);
     }
@@ -148,15 +155,23 @@ class GatewayClient {
         if (item is Map<String, dynamic>) {
           collections.add(GatewayCollection.fromJson(item));
         } else if (item is Map) {
-          collections.add(GatewayCollection.fromJson(Map<String, dynamic>.from(item)));
+          collections.add(
+            GatewayCollection.fromJson(Map<String, dynamic>.from(item)),
+          );
         }
       }
     }
-    return (songs: songs, collections: collections, total: (json['total'] as num?)?.toInt() ?? 0);
+    return (
+      songs: songs,
+      collections: collections,
+      total: (json['total'] as num?)?.toInt() ?? 0,
+      hasMore: json['hasMore'] == true,
+    );
   }
 
   /// 歌单/榜单详情的曲目（支持分页）。
-  Future<({List<GatewayTrack> songs, int total, int totalPages})> playlistTracks({
+  Future<({List<GatewayTrack> songs, int total, int totalPages})>
+  playlistTracks({
     required String source,
     required String id,
     int page = 1,
@@ -168,7 +183,8 @@ class GatewayClient {
     return _parseTrackPage(json);
   }
 
-  Future<({List<GatewayTrack> songs, int total, int totalPages})> toplistTracks({
+  Future<({List<GatewayTrack> songs, int total, int totalPages})>
+  toplistTracks({
     required String source,
     required String id,
     int page = 1,
@@ -189,15 +205,19 @@ class GatewayClient {
         if (item is Map<String, dynamic>) {
           out.add(GatewayToplistGroup.fromJson(item));
         } else if (item is Map) {
-          out.add(GatewayToplistGroup.fromJson(Map<String, dynamic>.from(item)));
+          out.add(
+            GatewayToplistGroup.fromJson(Map<String, dynamic>.from(item)),
+          );
         }
       }
     }
     return out;
   }
 
-  Future<List<GatewayCollection>> recommend() async => _collections('/api/recommend');
-  Future<List<GatewayCollection>> userPlaylists() async => _collections('/api/user-playlists');
+  Future<List<GatewayCollection>> recommend() async =>
+      _collections('/api/recommend');
+  Future<List<GatewayCollection>> userPlaylists() async =>
+      _collections('/api/user-playlists');
 
   Future<List<GatewayCollection>> _collections(String path) async {
     final json = await _getJson(path);
@@ -258,7 +278,11 @@ class GatewayClient {
     return json['lrc'] as String?;
   }
 
-  Future<void> reportPlayFailure(String source, String id, String reason) async {
+  Future<void> reportPlayFailure(
+    String source,
+    String id,
+    String reason,
+  ) async {
     try {
       await _postJson(
         '/api/play-feedback',
@@ -272,9 +296,12 @@ class GatewayClient {
   // ---- C 存到 NAS ----
 
   Future<GatewayDownloadResult> saveToNas(List<GatewayTrack> songs) async {
-    final json = await _postJson('/api/downloads', body: {
-      'songs': songs
-          .map((s) => {
+    final json = await _postJson(
+      '/api/downloads',
+      body: {
+        'songs': songs
+            .map(
+              (s) => {
                 'id': s.id,
                 'source': s.source,
                 'title': s.title,
@@ -282,13 +309,18 @@ class GatewayClient {
                 'album': s.album,
                 'cover': s.coverPath ?? '',
                 'extra': _jsonEncode(s.extra),
-              })
-          .toList(),
-    });
+              },
+            )
+            .toList(),
+      },
+    );
     return GatewayDownloadResult.fromJson(json);
   }
 
-  Future<GatewayDownloadQueue> downloadQueue({String? status, int page = 1}) async {
+  Future<GatewayDownloadQueue> downloadQueue({
+    String? status,
+    int page = 1,
+  }) async {
     final params = <String, dynamic>{'page': page};
     if (status != null && status.isNotEmpty) params['status'] = status;
     final json = await _getJson('/api/downloads', query: params);
@@ -349,10 +381,18 @@ class GatewayClient {
     final status = response.statusCode ?? 0;
     final data = response.data;
     if (status == 401) {
-      throw const GatewayException(GatewayErrorKind.unauthorized, '令牌不正确', statusCode: 401);
+      throw const GatewayException(
+        GatewayErrorKind.unauthorized,
+        '令牌不正确',
+        statusCode: 401,
+      );
     }
     if (status == 404) {
-      throw const GatewayException(GatewayErrorKind.notFound, '网关镜像版本过旧，请升级到 0.3.0 以上', statusCode: 404);
+      throw const GatewayException(
+        GatewayErrorKind.notFound,
+        '网关镜像版本过旧，请升级到 0.3.0 以上',
+        statusCode: 404,
+      );
     }
     if (status < 200 || status >= 300) {
       throw _mapErrorBody(status, data);

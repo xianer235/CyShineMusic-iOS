@@ -1,0 +1,359 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/material.dart';
+
+import '../../core/gateway/gateway_models.dart';
+import '../../core/ui/cover_placeholder.dart';
+
+/// 网关相关页面共用的小部件。
+///
+/// 探索 / 歌单详情 / 存歌队列三处都要显示「封面 + 两行文字 + 右侧动作」，
+/// 抽出来是为了三处的头像尺寸、圆角、颜色与 NAS 音乐库保持一致。
+
+/// 封面图。网关封面接口要 Bearer 令牌，[headers] 必须带上，
+/// 否则 `<img>` 会拿到 401 而显示成占位图。
+class GatewayCover extends StatelessWidget {
+  const GatewayCover({
+    super.key,
+    required this.url,
+    required this.headers,
+    this.size = 44,
+    this.radius = 10,
+    this.playing = false,
+  });
+
+  final String? url;
+  final Map<String, String>? headers;
+  final double size;
+  final double radius;
+  final bool playing;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final borderRadius = BorderRadius.circular(radius);
+
+    final placeholder = Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
+        borderRadius: borderRadius,
+      ),
+      alignment: Alignment.center,
+      child: playing
+          ? Icon(
+              Icons.graphic_eq_rounded,
+              size: size * 0.45,
+              color: scheme.primary,
+            )
+          : CoverUnavailablePlaceholder(iconSize: size * 0.4),
+    );
+
+    if (url == null || url!.isEmpty) return placeholder;
+
+    return ClipRRect(
+      borderRadius: borderRadius,
+      child: CachedNetworkImage(
+        imageUrl: url!,
+        httpHeaders: headers,
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        memCacheWidth: (size * 3).round(),
+        memCacheHeight: (size * 3).round(),
+        placeholder: (_, _) => placeholder,
+        errorWidget: (_, _, _) => placeholder,
+      ),
+    );
+  }
+}
+
+/// 一首在线曲目的行。
+///
+/// 右侧放「存到 NAS」而不是长按菜单：这是本 App 最核心的动作，
+/// 藏在长按里没人找得到。试听曲目额外挂一个角标，避免用户误以为存下来是整首。
+class GatewayTrackTile extends StatelessWidget {
+  const GatewayTrackTile({
+    super.key,
+    required this.track,
+    required this.coverUrl,
+    required this.coverHeaders,
+    required this.playing,
+    required this.saving,
+    required this.onTap,
+    required this.onSave,
+    this.indexLabel,
+  });
+
+  final GatewayTrack track;
+  final String? coverUrl;
+  final Map<String, String>? coverHeaders;
+  final bool playing;
+  final bool saving;
+  final VoidCallback onTap;
+  final VoidCallback onSave;
+
+  /// 榜单里显示的名次。普通搜索结果不传。
+  final String? indexLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final subtitle = [
+      track.displayArtist,
+      if (track.album.isNotEmpty) track.album,
+    ].join(' · ');
+
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+        child: Row(
+          children: [
+            if (indexLabel != null) ...[
+              SizedBox(
+                width: 26,
+                child: Text(
+                  indexLabel!,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+            ],
+            GatewayCover(
+              url: coverUrl,
+              headers: coverHeaders,
+              playing: playing,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          track.title.isEmpty ? '(无标题)' : track.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodyLarge
+                              ?.copyWith(
+                                color: playing
+                                    ? scheme.primary
+                                    : scheme.onSurface,
+                                fontWeight: playing
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                        ),
+                      ),
+                      if (track.previewOnly) ...[
+                        const SizedBox(width: 6),
+                        _PreviewBadge(),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            if (track.intervalLabel != null)
+              Text(
+                track.intervalLabel!,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            IconButton(
+              tooltip: '存到 NAS',
+              visualDensity: VisualDensity.compact,
+              onPressed: saving ? null : onSave,
+              icon: saving
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.download_for_offline_outlined, size: 21),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PreviewBadge extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: scheme.tertiaryContainer,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        '试听',
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: scheme.onTertiaryContainer,
+          fontSize: 10,
+          height: 1.2,
+        ),
+      ),
+    );
+  }
+}
+
+/// 歌单 / 榜单卡片（两列网格里的一个）。
+class GatewayCollectionCard extends StatelessWidget {
+  const GatewayCollectionCard({
+    super.key,
+    required this.name,
+    required this.coverUrl,
+    required this.coverHeaders,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final String name;
+  final String? coverUrl;
+  final Map<String, String>? coverHeaders;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AspectRatio(
+            aspectRatio: 1,
+            child: LayoutBuilder(
+              builder: (context, constraints) => GatewayCover(
+                url: coverUrl,
+                headers: coverHeaders,
+                size: constraints.maxWidth,
+                radius: 12,
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            name.isEmpty ? '(未命名歌单)' : name,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(
+              context,
+            ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 居中提示卡（未配置网关 / 空结果 / 出错），与 NAS 音乐库的空态样式一致。
+class GatewayNoticeCard extends StatelessWidget {
+  const GatewayNoticeCard({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.message,
+    this.actionLabel,
+    this.onAction,
+    this.secondaryLabel,
+    this.onSecondary,
+  });
+
+  final IconData icon;
+  final String title;
+  final String message;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+  final String? secondaryLabel;
+  final VoidCallback? onSecondary;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 44, color: scheme.onSurfaceVariant),
+            const SizedBox(height: 16),
+            Text(
+              title,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: Text(
+                message,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  height: 1.5,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
+            if (actionLabel != null) ...[
+              const SizedBox(height: 20),
+              FilledButton(onPressed: onAction, child: Text(actionLabel!)),
+            ],
+            if (secondaryLabel != null) ...[
+              const SizedBox(height: 8),
+              TextButton(onPressed: onSecondary, child: Text(secondaryLabel!)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 平台中文名（用于列表上方的筛选条与歌单卡副标题）。
+String gatewaySourceLabel(String source) {
+  return switch (source.trim().toLowerCase()) {
+    'netease' => '网易云',
+    'qq' => 'QQ',
+    'kugou' => '酷狗',
+    'kuwo' => '酷我',
+    'migu' => '咪咕',
+    'local' || 'nas' => 'NAS',
+    _ => source.isEmpty ? '未知平台' : source,
+  };
+}

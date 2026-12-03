@@ -51,6 +51,8 @@ bool isPlayerReturnLocation(String location) {
   final path = uri.path;
   if (isDiscoveryLocation(path)) return true;
   if (isPlaylistLocation(path)) return true;
+  // 探索 / 歌单详情 / 存歌队列：从播放页返回时要回到音乐所在的页面。
+  if (path == '/gateway' || path.startsWith('/gateway/')) return true;
   return switch (path) {
     '/' ||
     '/downloads' ||

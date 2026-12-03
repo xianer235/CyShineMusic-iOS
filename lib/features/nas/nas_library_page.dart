@@ -265,8 +265,10 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
         icon: Icons.library_music_outlined,
         title: _query.isEmpty ? 'NAS 上还没有歌' : '没搜到',
         message: _query.isEmpty
-            ? '在搜索页找到喜欢的歌，点「存到 NAS」之后就会出现在这里。'
+            ? '在「探索全网」里搜到喜欢的歌，点右侧的下载图标就会存到 NAS，存好后出现在这里。'
             : '换个关键词试试，比如只填歌名或只填歌手。',
+        actionLabel: _query.isEmpty ? '去探索全网' : null,
+        onAction: _query.isEmpty ? () => context.go('/gateway') : null,
       );
     }
 
@@ -354,6 +356,11 @@ class _SearchBar extends StatelessWidget {
             tooltip: '刷新曲库',
             onPressed: () => onRefresh(),
             icon: const Icon(Icons.refresh_rounded),
+          ),
+          IconButton(
+            tooltip: '探索全网',
+            onPressed: () => context.go('/gateway'),
+            icon: const Icon(Icons.travel_explore_rounded),
           ),
           IconButton(
             tooltip: '本机歌曲',

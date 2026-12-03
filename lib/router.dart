@@ -6,6 +6,9 @@ import 'features/discovery/leaderboards_page.dart';
 import 'features/discovery/online_playlist_detail_page.dart';
 import 'features/downloads/download_history_page.dart';
 import 'features/equalizer/equalizer_page.dart';
+import 'features/gateway/gateway_collection_page.dart';
+import 'features/gateway/gateway_downloads_page.dart';
+import 'features/gateway/gateway_explore_page.dart';
 import 'core/models/enums.dart';
 import 'core/models/leaderboard_info.dart';
 import 'core/models/online_collection_kind.dart';
@@ -200,6 +203,43 @@ GoRouter createAppRouter({
                       ),
                     ),
                   ),
+                  // 探索全网：搜索/榜单都经网关查 music-dl，不需要 JS 音源。
+                  GoRoute(
+                    path: '/gateway',
+                    pageBuilder: (context, state) => NoTransitionPage(
+                      child: _shellPageContent(
+                        state,
+                        child: const GatewayExplorePage(),
+                      ),
+                    ),
+                  ),
+                  GoRoute(
+                    path: '/gateway/downloads',
+                    pageBuilder: (context, state) => NoTransitionPage(
+                      child: _shellPageContent(
+                        state,
+                        child: const GatewayDownloadsPage(),
+                      ),
+                    ),
+                  ),
+                  GoRoute(
+                    path: '/gateway/playlist',
+                    pageBuilder: (context, state) => NoTransitionPage(
+                      child: _shellPageContent(
+                        state,
+                        child: _gatewayCollectionPage(state, 'playlist'),
+                      ),
+                    ),
+                  ),
+                  GoRoute(
+                    path: '/gateway/toplist',
+                    pageBuilder: (context, state) => NoTransitionPage(
+                      child: _shellPageContent(
+                        state,
+                        child: _gatewayCollectionPage(state, 'toplist'),
+                      ),
+                    ),
+                  ),
                   GoRoute(
                     path: '/playlists',
                     pageBuilder: (context, state) => NoTransitionPage(
@@ -316,6 +356,18 @@ Widget _shellPageContent(GoRouterState state, {required Widget child}) {
     location: state.matchedLocation,
     playlistBackLocation: _playlistBackLocationFromUri(state.uri),
     child: ShellPageStorage(child: child),
+  );
+}
+
+/// 歌单 / 榜单详情共用一页，参数走 query（歌单 id 里常带 `:` `/`，
+/// 放 query 比放 path 少一层转义，深链也更好手写）。
+Widget _gatewayCollectionPage(GoRouterState state, String kind) {
+  final query = state.uri.queryParameters;
+  return GatewayCollectionPage(
+    kind: kind,
+    source: query['source'] ?? '',
+    id: query['id'] ?? '',
+    name: query['name'] ?? '',
   );
 }
 

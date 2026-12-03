@@ -1,0 +1,76 @@
+import '../../core/gateway/gateway_models.dart';
+import '../../core/models/enums.dart';
+import '../../core/models/music_info.dart';
+
+/// 网关（music-dl）的平台代码与 App 的平台枚举互相翻译。
+///
+/// 两套代码不同名（`netease` / `wy`），网关和 App 各自保留自己的叫法，
+/// 只在边界上翻译一次，避免任何一侧为了对齐而改名。
+
+MusicSource? musicSourceFromGateway(String source) {
+  return switch (source.trim().toLowerCase()) {
+    'netease' => MusicSource.wy,
+    'qq' => MusicSource.tx,
+    'kugou' => MusicSource.kg,
+    'kuwo' => MusicSource.kw,
+    'migu' => MusicSource.mg,
+    'local' || 'nas' => MusicSource.nas,
+    _ => null,
+  };
+}
+
+String gatewaySourceCode(MusicSource source) {
+  return switch (source) {
+    MusicSource.wy => 'netease',
+    MusicSource.tx => 'qq',
+    MusicSource.kg => 'kugou',
+    MusicSource.kw => 'kuwo',
+    MusicSource.mg => 'migu',
+    MusicSource.nas => 'local',
+    _ => source.code,
+  };
+}
+
+/// 网关只给码率数字（`320` / `128`）或格式名，音质按它推断。
+///
+/// 这里不做降级判断：真实可用音质由网关播放时预检决定，
+/// 这只是给播放器的「音质」标签一个合理初值。
+Quality qualityFromGatewayBitrate(String? bitrate) {
+  final value = (bitrate ?? '').toLowerCase();
+  if (value.contains('flac') || value.contains('lossless')) return Quality.flac;
+  if (value.contains('ape')) return Quality.ape;
+  if (value.contains('wav')) return Quality.wav;
+  if (value.contains('192')) return Quality.k192;
+  if (value.contains('128')) return Quality.k128;
+  // 缺省按 320 处理：主流平台搜索页给出的多半是最高音质。
+  return Quality.k320;
+}
+
+/// 网关搜索结果 / 榜单曲目 → 播放器认识的 [MusicInfo]。
+///
+/// 平台不在已知五个之内时返回 null，由界面提示「暂不支持」——
+/// 宁可少播一首，也不要把酷狗的歌当成网易云去请求播放地址。
+MusicInfo? gatewayTrackToMusicInfo(GatewayTrack track) {
+  final source = musicSourceFromGateway(track.source);
+  if (source == null) return null;
+
+  final quality = qualityFromGatewayBitrate(track.bitrate);
+  return MusicInfo(
+    id: track.id,
+    name: track.title,
+    singer: track.artist,
+    source: source,
+    interval: track.intervalLabel,
+    meta: MusicMeta(
+      songId: track.id,
+      albumName: track.album,
+      qualitys: [QualityOption(type: quality)],
+      // 封面走网关代理，需要令牌，播放器拿不到；列表自己带请求头显示。
+      raw: <String, dynamic>{
+        if (track.bitrate != null) 'bitrate': track.bitrate,
+      },
+    ),
+    // 播放地址由网关签发时要用到 extra（部分平台的播放必须带它）。
+    raw: <String, dynamic>{'extra': track.extra, 'album': track.album},
+  );
+}

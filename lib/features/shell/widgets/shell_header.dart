@@ -48,24 +48,37 @@ class ShellHeader extends ConsumerWidget {
       title: headerTitle,
       compact: compact,
       fontSize: onlineCollectionDetail ? 18 : (compact ? 22 : null),
-      leading: location == '/playlists/import'
-          ? IconButton(
-              tooltip: '返回上一页',
-              onPressed: () {
-                if (context.canPop()) {
-                  context.pop();
-                } else {
-                  context.go(playlistBackLocation);
-                }
-              },
-              icon: Icon(
-                Icons.arrow_back_ios_new_rounded,
-                color: scheme.onSurface,
-                size: 21,
-              ),
-            )
-          : null,
+      leading: switch (_backLocationFor(location)) {
+        final back? => IconButton(
+          tooltip: '返回上一页',
+          onPressed: () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go(back);
+            }
+          },
+          icon: Icon(
+            Icons.arrow_back_ios_new_rounded,
+            color: scheme.onSurface,
+            size: 21,
+          ),
+        ),
+        null => null,
+      },
     );
+  }
+
+  /// 需要左上角返回箭头的页面。返回目标写死不靠 pop：这些页面能被
+  /// 深链直接打开，栈里没有上一页时 pop 会退出 App。
+  String? _backLocationFor(String location) {
+    if (location == '/playlists/import') return playlistBackLocation;
+    if (location == '/gateway/downloads' ||
+        location == '/gateway/playlist' ||
+        location == '/gateway/toplist') {
+      return '/gateway';
+    }
+    return null;
   }
 
   String _titleFor(String location) {
@@ -79,6 +92,10 @@ class ShellHeader extends ConsumerWidget {
     if (location.startsWith('/playlists/')) return '歌单详情';
     if (location == '/songs/search') return '搜索本地歌曲';
     if (location == '/nas') return 'NAS 音乐库';
+    if (location == '/gateway') return '探索全网';
+    if (location == '/gateway/downloads') return '存歌队列';
+    if (location == '/gateway/playlist') return '歌单详情';
+    if (location == '/gateway/toplist') return '榜单详情';
     if (location == '/settings/sources') return '音源管理';
     if (location == '/settings/gateway') return '音乐库网关';
     if (location == '/settings/webdav') return 'WebDAV 同步';
@@ -379,6 +396,17 @@ class _LibraryOverflowMenu extends StatelessWidget {
           leadingIcon: const Icon(Icons.lan_outlined, size: 20),
           onPressed: () => context.go('/nas'),
           child: const Text('NAS 音乐库'),
+        ),
+        // 探索全网只走网关，不依赖 JS 音源脚本。
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.travel_explore_rounded, size: 20),
+          onPressed: () => context.go('/gateway'),
+          child: const Text('探索全网'),
+        ),
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.downloading_rounded, size: 20),
+          onPressed: () => context.go('/gateway/downloads'),
+          child: const Text('存歌队列'),
         ),
       ],
       builder: (context, controller, child) => SizedBox.square(
