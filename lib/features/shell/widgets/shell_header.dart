@@ -373,6 +373,13 @@ class _LibraryOverflowMenu extends StatelessWidget {
           onPressed: onOpenHistory ?? () => context.go('/downloads'),
           child: const Text('下载历史'),
         ),
+        // 本机扫描的歌曲和 NAS 库是两个数据源，用同一个 tab 承载，
+        // 从歌曲页的溢出菜单切换过去，返回同理。
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.lan_outlined, size: 20),
+          onPressed: () => context.go('/nas'),
+          child: const Text('NAS 音乐库'),
+        ),
       ],
       builder: (context, controller, child) => SizedBox.square(
         dimension: 44,

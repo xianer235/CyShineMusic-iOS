@@ -355,6 +355,11 @@ class _SearchBar extends StatelessWidget {
             onPressed: () => onRefresh(),
             icon: const Icon(Icons.refresh_rounded),
           ),
+          IconButton(
+            tooltip: '本机歌曲',
+            onPressed: () => context.go('/songs'),
+            icon: const Icon(Icons.smartphone_rounded),
+          ),
         ],
       ),
     );
