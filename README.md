@@ -151,6 +151,8 @@ lib/
 └── theme/                       # Material 3 主题与动效
 ```
 
+设计与方案文档放在 [`docs/`](docs/README.md)，当前实现进度见 [`docs/04-开发进度.md`](docs/04-开发进度.md)。
+
 ## 贡献
 
 欢迎通过 [Issues](https://github.com/KevinllBin/CyShineMusic/issues) 提交问题或建议，也可以直接发起 Pull Request。提交前请至少运行：

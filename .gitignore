@@ -12,7 +12,6 @@
 .buildlog/
 .history
 .svn/
-docs/
 .swiftpm/
 migrate_working_dir/
 
