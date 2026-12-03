@@ -82,8 +82,9 @@ python3 tool/patch_xcodeproj.py
 flutter pub get
 cd ios && pod install && cd ..
 
-# 真机调试（需要 Apple 账号签名）。脚本会自动从 tool/ios_version.txt 注入版本号，
-# 手机上显示的就是发版号，不用手动传 --build-name
+# 真机调试（需要 Apple 账号签名）。脚本会把 pubspec 的版本名对齐到 tool/ios_version.txt，
+# 手机上显示的就是发版号。`flutter run` 没有 --build-name 参数（只有 flutter build 有），
+# 它读的是 pubspec，所以只能这样同步。
 bash tool/run-ios.sh --full
 
 # 只出未签名产物
