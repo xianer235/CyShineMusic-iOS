@@ -18,6 +18,7 @@ import '../../theme/app_motion.dart';
 import '../downloads/download_history_store.dart';
 import '../music_sources/music_source_action_guard.dart';
 import '../player/player_controller.dart';
+import '../player/queue_item.dart';
 import '../playlists/playlist_browser_sheet.dart';
 import '../playlists/playlist_models.dart';
 import '../playlists/online_playlist_updater.dart';
@@ -517,16 +518,37 @@ class _SongsPageState extends ConsumerState<SongsPage> {
       _searchFocusNode.unfocus();
       _restoreToolbarAfterSearchFocus();
     }
+    // 把当前可见的整个列表写进队列，过滤掉不可播项后按原位置重算起点。
+    // 本地曲库的条目来自刚刚完成扫描的文件，路径必然存在，
+    // 用 trustSavedPath 避免对上千首歌做同步 stat；歌单条目可能指向
+    // 已删除的文件，仍走真实存在性检查。
+    final clickedIndex = queue.indexOf(entry);
+    final items = <QueueItem>[];
+    int? startIndex;
+    for (var index = 0; index < queue.length; index++) {
+      final item = QueueItem.fromHistory(
+        queue[index],
+        trustSavedPath: !playlistMode,
+      );
+      if (item == null) continue;
+      if (index == clickedIndex) startIndex = items.length;
+      items.add(item);
+    }
+    if (startIndex == null || items.isEmpty) {
+      showAppToast(context, '这首歌曲暂时无法播放', type: AppToastType.warning);
+      return;
+    }
     openPlayer(
       context,
       returnLocation: widget.searchMode ? '/songs/search' : '/songs',
     );
-    final player = ref.read(playerControllerProvider.notifier);
-    if (playlistMode) {
-      await player.playFromPlaylistQueue(entry, queue);
-    } else {
-      await player.playFromHistoryQueue(entry, queue);
-    }
+    await ref
+        .read(playerControllerProvider.notifier)
+        .playQueue(
+          items,
+          startIndex: startIndex,
+          origin: playlistMode ? '本地歌单' : '本地歌曲',
+        );
   }
 
   Future<void> _playRandom(List<DownloadHistoryEntry> songs) async {
@@ -1242,12 +1264,13 @@ String _pathKey(String path) {
 
 bool _matchesPlayingEntry(
   DownloadHistoryEntry entry,
-  DownloadHistoryEntry? queueEntry,
+  QueueItem? queueEntry,
   String? playerLocalPath,
 ) {
   if (queueEntry != null) {
-    if (queueEntry.id == entry.id) return true;
-    final queuedPath = queueEntry.savedPath?.trim();
+    // 队列项 id 规则：本地 '<下载记录 id>:local'，远程 '<来源>:<歌曲 id>:remote'。
+    if (queueEntry.id == '${entry.id}:local') return true;
+    final queuedPath = queueEntry.localPath?.trim();
     final entryPath = entry.savedPath?.trim();
     if (queuedPath != null &&
         queuedPath.isNotEmpty &&
@@ -1256,9 +1279,8 @@ bool _matchesPlayingEntry(
         _pathKey(queuedPath) == _pathKey(entryPath)) {
       return true;
     }
-    if (queueEntry.sourceCode == entry.sourceCode &&
-        queueEntry.musicId.isNotEmpty &&
-        queueEntry.musicId == entry.musicId) {
+    if (entry.musicId.isNotEmpty &&
+        queueEntry.id == '${entry.sourceCode}:${entry.musicId}:remote') {
       return true;
     }
   }

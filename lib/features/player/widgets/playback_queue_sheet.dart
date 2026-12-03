@@ -5,12 +5,13 @@ import 'dart:typed_data';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_symbols_icons/symbols.dart';
 
 import '../../../core/services/tagger.dart';
 import '../../../core/ui/cover_image_source.dart';
 import '../../../theme/app_motion.dart';
-import '../../downloads/download_history_store.dart';
 import '../player_controller.dart';
+import '../queue_item.dart';
 import 'player_palette.dart';
 
 const _queueEntryHeight = 66.0;
@@ -228,7 +229,7 @@ class _PlaybackQueueList extends StatefulWidget {
     required this.onSelect,
   });
 
-  final List<DownloadHistoryEntry> queue;
+  final List<QueueItem> queue;
   final int queueIndex;
   final PlayerTrack? track;
   final bool playing;
@@ -278,7 +279,7 @@ class _PlaybackQueueListState extends State<_PlaybackQueueList> {
               padding: const EdgeInsets.only(bottom: _queueEntrySpacing),
               child: _PlaybackQueueEntryTile(
                 key: ValueKey('playback-queue-entry-$index'),
-                entry: widget.queue[index],
+                item: widget.queue[index],
                 active: active,
                 playing: active && widget.playing,
                 currentTrack: active ? widget.track : null,
@@ -295,14 +296,14 @@ class _PlaybackQueueListState extends State<_PlaybackQueueList> {
 class _PlaybackQueueEntryTile extends StatelessWidget {
   const _PlaybackQueueEntryTile({
     super.key,
-    required this.entry,
+    required this.item,
     required this.active,
     required this.playing,
     required this.currentTrack,
     required this.onTap,
   });
 
-  final DownloadHistoryEntry entry;
+  final QueueItem item;
   final bool active;
   final bool playing;
   final PlayerTrack? currentTrack;
@@ -310,15 +311,20 @@ class _PlaybackQueueEntryTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final title = active ? currentTrack?.title ?? entry.name : entry.name;
-    final artist = active ? currentTrack?.artist ?? entry.singer : entry.singer;
-    final album = active
-        ? currentTrack?.album ?? entry.albumName
-        : entry.albumName;
+    final title = active
+        ? currentTrack?.title ?? item.displayTitle
+        : item.displayTitle;
+    final artist = active
+        ? currentTrack?.artist ?? item.displayArtist
+        : item.displayArtist;
+    final album = active ? currentTrack?.album ?? item.album : item.album;
+    final sourceLabel = item.sourceLabel.trim();
     final subtitle = [
       artist.trim().isEmpty ? '未知歌手' : artist.trim(),
       if (album.trim().isNotEmpty) album.trim(),
+      if (sourceLabel.isNotEmpty) sourceLabel,
     ].join(' · ');
+    final quality = item.qualityCode?.trim().toUpperCase() ?? '';
 
     return AnimatedContainer(
       duration: MediaQuery.disableAnimationsOf(context)
@@ -342,8 +348,8 @@ class _PlaybackQueueEntryTile extends StatelessWidget {
             child: Row(
               children: [
                 _QueueArtwork(
-                  path: entry.savedPath,
-                  url: entry.picUrl,
+                  path: item.isLocal ? item.localPath : null,
+                  url: item.coverUrl,
                   bytes: active ? currentTrack?.coverBytes : null,
                 ),
                 const SizedBox(width: 12),
@@ -382,11 +388,13 @@ class _PlaybackQueueEntryTile extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
+                _QueueSourceBadge(isLocal: item.isLocal, label: sourceLabel),
+                const SizedBox(width: 6),
                 if (active)
                   _PlaybackStateIcon(playing: playing)
-                else
+                else if (quality.isNotEmpty)
                   Text(
-                    entry.qualityCode.toUpperCase(),
+                    quality,
                     style: TextStyle(
                       color: playerMuted(context).withValues(alpha: 0.78),
                       fontSize: 9.5,
@@ -397,6 +405,27 @@ class _PlaybackQueueEntryTile extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 队列项来源标识：本地文件与云端在线用不同图标区分，避免远程项看起来和本地项一样。
+class _QueueSourceBadge extends StatelessWidget {
+  const _QueueSourceBadge({required this.isLocal, required this.label});
+
+  final bool isLocal;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final kind = isLocal ? '本地' : '云端';
+    return Tooltip(
+      message: label.isEmpty ? kind : '$kind · $label',
+      child: Icon(
+        isLocal ? Symbols.smartphone_rounded : Symbols.cloud_rounded,
+        size: 15,
+        color: playerMuted(context).withValues(alpha: 0.72),
       ),
     );
   }

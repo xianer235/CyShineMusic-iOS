@@ -16,6 +16,7 @@ import 'package:cy_shine_music/features/downloads/download_history_entry.dart';
 import 'package:cy_shine_music/features/player/player_audio_handler.dart';
 import 'package:cy_shine_music/features/player/lyric_parser.dart';
 import 'package:cy_shine_music/features/player/player_controller.dart';
+import 'package:cy_shine_music/features/player/queue_item.dart';
 import 'package:cy_shine_music/features/player/player_page.dart';
 import 'package:cy_shine_music/features/player/flowing_light_background.dart';
 import 'package:cy_shine_music/features/playlists/playlist_detail_page.dart';
@@ -798,30 +799,30 @@ class _TestPlayerController extends PlayerController {
   }
 
   void seedPlayingQueue({required int count, required int currentIndex}) {
-    final queue = List<DownloadHistoryEntry>.generate(
+    final queue = List<QueueItem>.generate(
       count,
-      (index) => DownloadHistoryEntry(
-        id: 'queue-$index',
-        musicId: 'queue-$index',
-        name: '队列歌曲 ${index + 1}',
-        singer: '测试歌手',
-        albumName: '测试专辑',
-        sourceCode: 'wy',
+      (index) => QueueItem(
+        id: 'queue-$index:local',
+        kind: QueueItemKind.localFile,
+        title: '队列歌曲 ${index + 1}',
+        artist: '测试歌手',
+        album: '测试专辑',
+        sourceLabel: '本地',
         qualityCode: 'flac',
-        status: DownloadHistoryStatus.completed,
-        createdAt: DateTime.utc(2026, 8, 10),
+        localPath: '/tmp/queue-$index.flac',
       ),
     );
     final current = queue[currentIndex];
     state = PlayerState(
       track: PlayerTrack(
         id: current.id,
-        kind: PlayerTrackKind.remote,
-        title: current.name,
-        artist: current.singer,
-        album: current.albumName,
-        sourceLabel: '网易云音乐',
-        qualityLabel: 'FLAC',
+        kind: PlayerTrackKind.localFile,
+        title: current.title,
+        artist: current.artist,
+        album: current.album,
+        sourceLabel: current.sourceLabel,
+        qualityLabel: current.qualityCode ?? 'FLAC',
+        localPath: current.localPath,
       ),
       playing: true,
       duration: const Duration(minutes: 3),

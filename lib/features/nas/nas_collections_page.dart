@@ -13,6 +13,7 @@ import '../../core/ui/app_toast.dart';
 import '../gateway/gateway_media.dart';
 import '../gateway/gateway_widgets.dart';
 import '../player/player_controller.dart';
+import '../player/queue_item.dart';
 import '../shell/shell_navigation.dart';
 
 /// music-dl 的"集合"列表（网关 `/api/library/collections`）。
@@ -154,7 +155,7 @@ class _NasCollectionsPageState extends ConsumerState<NasCollectionsPage> {
 /// 某个集合里的曲目。
 ///
 /// 集合里的歌可能来自在线平台（导入时带来源），也可能已经落在本地；
-/// 播放统一交给 `playFromMusic`，由音源解析按 `source` 选网关接口。
+/// 播放时整个集合作为队列交给 controller，由音源解析按 `source` 选网关接口。
 class NasCollectionSongsPage extends ConsumerStatefulWidget {
   const NasCollectionSongsPage({
     super.key,
@@ -176,9 +177,6 @@ class _NasCollectionSongsPageState
   List<GatewayTrack> _songs = const <GatewayTrack>[];
   bool _loading = true;
   String? _error;
-
-  /// 已经因播放结束自动续播过的曲目，避免同一首反复触发。
-  String? _autoAdvancedId;
 
   @override
   void initState() {
@@ -222,8 +220,7 @@ class _NasCollectionSongsPageState
   }
 
   Future<void> _play(GatewayTrack track) async {
-    final music = gatewayTrackToMusicInfo(track);
-    if (music == null) {
+    if (gatewayTrackToMusicInfo(track) == null) {
       showAppToast(
         context,
         '暂不支持该平台（${track.source}）',
@@ -231,41 +228,40 @@ class _NasCollectionSongsPageState
       );
       return;
     }
+    // 整个集合作为播放队列，离开本页后上一首/下一首仍然有效。
+    // 过滤掉不支持解析的条目会改变索引，按原位置重算起点。
+    final clickedIndex = _songs.indexOf(track);
+    final items = <QueueItem>[];
+    int? startIndex;
+    for (var index = 0; index < _songs.length; index++) {
+      final candidateMusic = gatewayTrackToMusicInfo(_songs[index]);
+      if (candidateMusic == null) continue;
+      final item = QueueItem.fromMusic(candidateMusic);
+      if (item == null) continue;
+      if (index == clickedIndex) startIndex = items.length;
+      items.add(item);
+    }
+    if (startIndex == null || items.isEmpty) {
+      showAppToast(context, '这首歌暂时无法播放', type: AppToastType.warning);
+      return;
+    }
     openPlayer(context, returnLocation: '/nas/collections');
     try {
-      await ref.read(playerControllerProvider.notifier).playFromMusic(music);
+      await ref
+          .read(playerControllerProvider.notifier)
+          .playQueue(
+            items,
+            startIndex: startIndex,
+            origin: widget.title.isEmpty ? 'NAS · 集合' : 'NAS · ${widget.title}',
+          );
     } on Object catch (error) {
       if (!mounted) return;
       showAppToast(context, '$error', type: AppToastType.error);
     }
   }
 
-  /// 播放队列绑的是下载历史，NAS/在线曲目进不去；在页面层补上自动续播。
-  void _handlePlayerChanged(PlayerState? previous, PlayerState next) {
-    if (!mounted) return;
-    if (next.processingState != PlayerProcessingState.completed) return;
-    if (next.playbackMode == PlayerPlaybackMode.repeatOne) return;
-
-    final current = next.track;
-    if (current == null || _songs.isEmpty) return;
-    if (_autoAdvancedId == current.id) return;
-
-    final index = _songs.indexWhere((item) {
-      final source = musicSourceFromGateway(item.source);
-      return source != null && '${source.code}:${item.id}:remote' == current.id;
-    });
-    if (index < 0 || index + 1 >= _songs.length) return;
-
-    _autoAdvancedId = current.id;
-    final music = gatewayTrackToMusicInfo(_songs[index + 1]);
-    if (music == null) return;
-    unawaited(ref.read(playerControllerProvider.notifier).playFromMusic(music));
-  }
-
   @override
   Widget build(BuildContext context) {
-    ref.listen<PlayerState>(playerControllerProvider, _handlePlayerChanged);
-
     final client = ref.watch(gatewayClientProvider);
     final scheme = Theme.of(context).colorScheme;
 

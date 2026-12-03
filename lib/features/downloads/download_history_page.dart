@@ -10,6 +10,7 @@ import '../../core/ui/configurable_m3e_progress.dart';
 import '../../core/ui/cover_image_source.dart';
 import '../../theme/app_motion.dart';
 import '../player/player_controller.dart';
+import '../player/queue_item.dart';
 import '../playlists/playlist_store.dart';
 import 'download_history_store.dart';
 import 'download_progress.dart';
@@ -131,8 +132,29 @@ class _DownloadHistoryPageState extends ConsumerState<DownloadHistoryPage> {
       showAppToast(context, '文件不存在', type: AppToastType.warning);
       return;
     }
+    // 整个已完成列表入队（失败项和非可播项被过滤掉），把队列交给
+    // controller 后离开本页，播放页的上一首/下一首依然可用。
+    // 过滤会让索引位移，按原位置重算被点这首的新起点。
+    final history = ref.read(downloadHistoryProvider);
+    final clickedIndex = history.indexOf(entry);
+    final items = <QueueItem>[];
+    int? startIndex;
+    for (var index = 0; index < history.length; index++) {
+      final candidate = history[index];
+      if (!candidate.isCompleted) continue;
+      final item = QueueItem.fromHistory(candidate);
+      if (item == null) continue;
+      if (index == clickedIndex) startIndex = items.length;
+      items.add(item);
+    }
+    if (startIndex == null || items.isEmpty) {
+      showAppToast(context, '文件不存在', type: AppToastType.warning);
+      return;
+    }
     openPlayer(context, returnLocation: '/downloads');
-    await ref.read(playerControllerProvider.notifier).playFromHistory(entry);
+    await ref
+        .read(playerControllerProvider.notifier)
+        .playQueue(items, startIndex: startIndex, origin: '下载记录');
   }
 
   Future<void> _confirmClear() async {

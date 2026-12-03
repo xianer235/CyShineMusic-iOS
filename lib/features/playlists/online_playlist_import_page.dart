@@ -12,6 +12,7 @@ import '../shell/shell_bottom_area.dart';
 import '../downloads/download_progress.dart';
 import '../music_sources/music_source_action_guard.dart';
 import '../player/player_controller.dart';
+import '../player/queue_item.dart';
 import '../search/widgets/quality_picker_sheet.dart';
 import '../search/widgets/search_result_tile.dart';
 import 'playlist_cover_image.dart';
@@ -239,8 +240,30 @@ class _OnlinePlaylistImportPageState
       music.source,
     ]);
     if (!available || !mounted) return;
+    final playlist = _playlist;
+    if (playlist == null) return;
+    // 整个解析出来的歌单入队，点哪首就从哪首开始；过滤后按原位置重算起点。
+    final clickedIndex = playlist.tracks.indexOf(music);
+    final items = <QueueItem>[];
+    int? startIndex;
+    for (var index = 0; index < playlist.tracks.length; index++) {
+      final item = QueueItem.fromMusic(playlist.tracks[index]);
+      if (item == null) continue;
+      if (index == clickedIndex) startIndex = items.length;
+      items.add(item);
+    }
+    if (startIndex == null || items.isEmpty) {
+      showAppToast(context, '这首歌暂时无法播放', type: AppToastType.warning);
+      return;
+    }
     openPlayer(context, returnLocation: '/playlists/import');
-    await ref.read(playerControllerProvider.notifier).playFromMusic(music);
+    await ref
+        .read(playerControllerProvider.notifier)
+        .playQueue(
+          items,
+          startIndex: startIndex,
+          origin: '在线歌单 · ${playlist.name}',
+        );
   }
 
   void _clearInput() {

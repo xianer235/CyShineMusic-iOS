@@ -14,6 +14,7 @@ import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
 import '../player/player_controller.dart';
+import '../player/queue_item.dart';
 import '../shell/shell_bottom_area.dart';
 import '../shell/shell_navigation.dart';
 import 'gateway_media.dart';
@@ -84,9 +85,6 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
   bool _selectionMode = false;
   final Set<String> _selected = <String>{};
   bool _batchSaving = false;
-
-  /// 已因播放结束自动续播过的曲目，避免同一首反复触发。
-  String? _autoAdvancedId;
 
   @override
   void initState() {
@@ -351,9 +349,28 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
       );
       return;
     }
+    // 当前搜索结果整体入队；过滤掉无法解析的条目后，按原位置重算起点，
+    // 不能沿用列表索引（过滤会让索引位移）。
+    final clickedIndex = _songs.indexOf(track);
+    final items = <QueueItem>[];
+    int? startIndex;
+    for (var index = 0; index < _songs.length; index++) {
+      final candidateMusic = gatewayTrackToMusicInfo(_songs[index]);
+      if (candidateMusic == null) continue;
+      final item = QueueItem.fromMusic(candidateMusic);
+      if (item == null) continue;
+      if (index == clickedIndex) startIndex = items.length;
+      items.add(item);
+    }
+    if (startIndex == null || items.isEmpty) {
+      showAppToast(context, '这首歌暂时无法播放', type: AppToastType.warning);
+      return;
+    }
     openPlayer(context, returnLocation: '/gateway');
     try {
-      await ref.read(playerControllerProvider.notifier).playFromMusic(music);
+      await ref
+          .read(playerControllerProvider.notifier)
+          .playQueue(items, startIndex: startIndex, origin: '网关 · 搜索');
     } on Object catch (error) {
       if (!mounted) return;
       showAppToast(context, '$error', type: AppToastType.error);
@@ -383,28 +400,6 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
     }
   }
 
-  /// 队列绑的是下载历史，在线曲目进不去，「下一首」在播放页不可用；
-  /// 在页面层补自动续播，保证点一首能顺着听下去。
-  void _handlePlayerChanged(PlayerState? previous, PlayerState next) {
-    if (!mounted) return;
-    if (next.processingState != PlayerProcessingState.completed) return;
-    if (next.playbackMode == PlayerPlaybackMode.repeatOne) return;
-    final track = next.track;
-    if (track == null || _songs.isEmpty) return;
-    if (_autoAdvancedId == track.id) return;
-
-    final index = _songs.indexWhere((item) {
-      final source = musicSourceFromGateway(item.source);
-      return source != null && '${source.code}:${item.id}:remote' == track.id;
-    });
-    if (index < 0 || index + 1 >= _songs.length) return;
-
-    _autoAdvancedId = track.id;
-    final music = gatewayTrackToMusicInfo(_songs[index + 1]);
-    if (music == null) return;
-    unawaited(ref.read(playerControllerProvider.notifier).playFromMusic(music));
-  }
-
   void _openCollection(String kind, String source, String id, String name) {
     final uri = Uri(
       path: '/gateway/$kind',
@@ -415,8 +410,6 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<PlayerState>(playerControllerProvider, _handlePlayerChanged);
-
     final configAsync = ref.watch(gatewayConfigProvider);
     final config = configAsync.valueOrNull;
     if (config == null) {

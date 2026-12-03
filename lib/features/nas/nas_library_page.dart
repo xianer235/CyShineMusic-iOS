@@ -15,6 +15,7 @@ import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/cover_placeholder.dart';
 import '../player/player_controller.dart';
+import '../player/queue_item.dart';
 import '../shell/shell_navigation.dart';
 
 /// 把网关曲目翻译成播放器认识的 [MusicInfo]。
@@ -150,9 +151,6 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
 
   /// 重新扫描是异步任务，点了只代表"已排队"，不能立刻刷新列表。
   bool _reindexing = false;
-
-  /// 已经因播放结束自动续播过的曲目 id，避免同一首反复触发。
-  String? _autoAdvancedTrackId;
 
   @override
   void initState() {
@@ -332,46 +330,41 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
   }
 
   Future<void> _play(NasTrack track) async {
+    // 把「用户点击时看到的整个列表」交给队列，播放页的上一首/下一首
+    // 才能在离开本页后继续可用。过滤掉不可播项会改变索引，所以按
+    // 原列表位置算出它在过滤后队列里的新起点。
+    final clickedIndex = _tracks.indexOf(track);
+    final items = <QueueItem>[];
+    int? startIndex;
+    for (var index = 0; index < _tracks.length; index++) {
+      final item = QueueItem.fromMusic(nasTrackToMusicInfo(_tracks[index]));
+      if (item == null) continue;
+      if (index == clickedIndex) startIndex = items.length;
+      items.add(item);
+    }
+    if (startIndex == null || items.isEmpty) {
+      showAppToast(context, '这首歌暂时无法播放', type: AppToastType.warning);
+      return;
+    }
     openPlayer(context, returnLocation: '/nas');
     try {
       await ref
           .read(playerControllerProvider.notifier)
-          .playFromMusic(nasTrackToMusicInfo(track));
+          .playQueue(
+            items,
+            startIndex: startIndex,
+            origin: _groupFilter == null
+                ? 'NAS · 曲库'
+                : 'NAS · ${_groupFilter!.name}',
+          );
     } on Object catch (error) {
       if (!mounted) return;
       showAppToast(context, '$error', type: AppToastType.error);
     }
   }
 
-  /// 播放器的队列绑的是"下载历史"条目，NAS 曲目进不去，所以「下一首」
-  /// 在播放页不可用。这里在页面层补上播完自动续播，保证顺序听歌不断。
-  void _handlePlayerChanged(PlayerState? previous, PlayerState next) {
-    if (!mounted) return;
-    if (next.processingState != PlayerProcessingState.completed) return;
-    if (next.playbackMode == PlayerPlaybackMode.repeatOne) return;
-
-    final track = next.track;
-    if (track == null) return;
-    if (!track.id.startsWith('${MusicSource.nas.code}:')) return;
-    if (_autoAdvancedTrackId == track.id) return;
-
-    final index = _tracks.indexWhere(
-      (item) => _playerTrackId(item.id) == track.id,
-    );
-    if (index < 0 || index + 1 >= _tracks.length) return;
-
-    _autoAdvancedTrackId = track.id;
-    unawaited(
-      ref
-          .read(playerControllerProvider.notifier)
-          .playFromMusic(nasTrackToMusicInfo(_tracks[index + 1])),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    ref.listen<PlayerState>(playerControllerProvider, _handlePlayerChanged);
-
     final configAsync = ref.watch(gatewayConfigProvider);
     final config = configAsync.valueOrNull;
 

@@ -1,5 +1,6 @@
 import '../../core/models/music_info.dart';
 import '../downloads/download_history_entry.dart';
+import 'queue_item.dart';
 
 const Object _unsetPlayerSessionValue = Object();
 const Object _invalidJsonValue = Object();
@@ -85,12 +86,12 @@ class PlayerSessionSnapshot {
     String? qualityCode,
     Duration position = Duration.zero,
     Duration duration = Duration.zero,
-    List<DownloadHistoryEntry> queue = const [],
+    List<QueueItem> queue = const [],
     int queueIndex = -1,
     String playbackModeCode = sequencePlaybackModeCode,
   }) {
     final normalizedDuration = _nonNegativeDuration(duration);
-    final normalizedQueue = List<DownloadHistoryEntry>.unmodifiable(queue);
+    final normalizedQueue = List<QueueItem>.unmodifiable(queue);
     return PlayerSessionSnapshot._(
       version: currentVersion,
       track: track,
@@ -116,7 +117,16 @@ class PlayerSessionSnapshot {
     required this.playbackModeCode,
   });
 
-  static const int currentVersion = 1;
+  /// v2 起队列项是引用式 [QueueItem]（只存「怎么找到歌」），不再存
+  /// [DownloadHistoryEntry] 的完整下载记录。
+  ///
+  /// 版本历史：
+  /// - v1：queue 为 DownloadHistoryEntry 列表，仅表示本地下载；
+  /// - v2：queue 为 QueueItem 列表，本地项与远程项统一。
+  ///
+  /// 读 v1 时会就地升级（见 [tryFromJson]），不会因为升级丢掉用户的队列。
+  static const int currentVersion = 2;
+  static const int legacyVersion = 1;
   static const String sequencePlaybackModeCode = 'sequence';
   static const String shufflePlaybackModeCode = 'shuffle';
   static const String repeatOnePlaybackModeCode = 'repeatOne';
@@ -127,7 +137,7 @@ class PlayerSessionSnapshot {
   final String? qualityCode;
   final Duration position;
   final Duration duration;
-  final List<DownloadHistoryEntry> queue;
+  final List<QueueItem> queue;
   final int queueIndex;
   final String playbackModeCode;
 
@@ -137,7 +147,7 @@ class PlayerSessionSnapshot {
     Object? qualityCode = _unsetPlayerSessionValue,
     Duration? position,
     Duration? duration,
-    List<DownloadHistoryEntry>? queue,
+    List<QueueItem>? queue,
     int? queueIndex,
     String? playbackModeCode,
   }) {
@@ -165,39 +175,74 @@ class PlayerSessionSnapshot {
     );
   }
 
-  Map<String, dynamic> toJson() => {
-    'version': version,
-    'track': track.toJson(),
-    if (music != null) 'music': music!.toJson(),
-    if (qualityCode != null) 'qualityCode': qualityCode,
-    'positionMs': position.inMilliseconds,
-    'durationMs': duration.inMilliseconds,
-    'queue': _queueToJson(queue),
-    'queueIndex': queueIndex,
-    'playbackModeCode': playbackModeCode,
-  };
+  Map<String, dynamic> toJson() {
+    final rows = <Map<String, dynamic>>[];
+    var writtenQueueIndex = queueIndex;
+    for (var index = 0; index < queue.length; index++) {
+      final row = normalizePlayerSessionMusicJson(queue[index].toJson());
+      if (row == null) {
+        // 写不出 JSON 的行等于没有落盘，它后面的项会整体前移一位。
+        // queueIndex 必须一起修正，否则恢复后会指到隔壁那首歌。
+        if (index < queueIndex) {
+          writtenQueueIndex -= 1;
+        } else if (index == queueIndex) {
+          writtenQueueIndex = -1;
+        }
+        continue;
+      }
+      rows.add(row);
+    }
+    return {
+      'version': version,
+      'track': track.toJson(),
+      if (music != null) 'music': music!.toJson(),
+      if (qualityCode != null) 'qualityCode': qualityCode,
+      'positionMs': position.inMilliseconds,
+      'durationMs': duration.inMilliseconds,
+      'queue': rows,
+      'queueIndex': _normalizedQueueIndex(writtenQueueIndex, rows.length),
+      'playbackModeCode': playbackModeCode,
+    };
+  }
 
   static PlayerSessionSnapshot? tryFromJson(Object? value) {
     final json = _stringKeyedMap(value);
-    if (json == null || json['version'] != currentVersion) return null;
+    if (json == null) return null;
+
+    // 只接受已知版本。缺失/未知版本仍整份丢弃：队列结构无法猜测，
+    // 强行解析只会得到一堆错位的项，比不恢复更糟。
+    final version = json['version'];
+    if (version is! int ||
+        (version != currentVersion && version != legacyVersion)) {
+      return null;
+    }
 
     final track = PersistedPlayerTrack.tryFromJson(json['track']);
     if (track == null) return null;
 
-    final queue = <DownloadHistoryEntry>[];
+    final queue = <QueueItem>[];
+    // queueIndex 在 JSON 里指向原始数组下标。坏行被过滤后，后面的项会前移，
+    // 所以先记下「原始下标 → 过滤后下标」，等队列过滤完再换算，
+    // 不能拿旧下标直接去索引过滤后的队列。
+    final filteredIndexBySourceIndex = <int, int>{};
     final rawQueue = json['queue'];
     if (rawQueue is List) {
-      for (final row in rawQueue) {
-        final entryJson = _stringKeyedMap(row);
-        if (entryJson == null) continue;
-        try {
-          final entry = DownloadHistoryEntry.fromJson(entryJson);
-          if (entry.id.trim().isNotEmpty) queue.add(entry);
-        } catch (_) {
-          // One damaged queue row must not invalidate the current track.
-        }
+      for (var sourceIndex = 0; sourceIndex < rawQueue.length; sourceIndex++) {
+        final item = _queueItemFromJson(
+          rawQueue[sourceIndex],
+          version: version,
+        );
+        if (item == null) continue;
+        filteredIndexBySourceIndex[sourceIndex] = queue.length;
+        queue.add(item);
       }
     }
+
+    // 当前曲所在的那一行本身坏掉时映射不到，返回 -1：
+    // 让恢复流程按 track/music 重新定位，而不是假装下一首就是当前曲。
+    final savedQueueIndex = _intFromJson(json['queueIndex'], fallback: -1);
+    final remappedQueueIndex =
+        filteredIndexBySourceIndex[savedQueueIndex] ?? -1;
 
     final music = json.containsKey('music')
         ? _musicInfoFromJson(json['music'])
@@ -213,11 +258,8 @@ class PlayerSessionSnapshot {
         duration,
       ),
       duration: duration,
-      queue: List<DownloadHistoryEntry>.unmodifiable(queue),
-      queueIndex: _normalizedQueueIndex(
-        _intFromJson(json['queueIndex'], fallback: -1),
-        queue.length,
-      ),
+      queue: List<QueueItem>.unmodifiable(queue),
+      queueIndex: _normalizedQueueIndex(remappedQueueIndex, queue.length),
       playbackModeCode: _normalizedPlaybackModeCode(
         _optionalString(json['playbackModeCode']),
       ),
@@ -385,13 +427,33 @@ Object? _normalizeJsonValue(Object? value) {
   return _invalidJsonValue;
 }
 
-List<Map<String, dynamic>> _queueToJson(List<DownloadHistoryEntry> queue) {
-  final rows = <Map<String, dynamic>>[];
-  for (final entry in queue) {
-    final normalized = normalizePlayerSessionMusicJson(entry.toJson());
-    if (normalized != null) rows.add(normalized);
+/// 解析队列中的一行。
+///
+/// 任何一条坏数据只返回 null，由调用方跳过该条，不影响整份快照。
+QueueItem? _queueItemFromJson(Object? value, {required int version}) {
+  final row = _stringKeyedMap(value);
+  if (row == null) return null;
+
+  try {
+    if (version == PlayerSessionSnapshot.legacyVersion) {
+      // v1 → v2 升级路径：旧行是 DownloadHistoryEntry 结构。
+      // 先按旧模型解析，再交给 QueueItem.fromHistory 统一成本地/远程项。
+      //
+      // trustSavedPath: true 是刻意的：快照恢复发生在启动阶段，不该为了
+      // 「路径是否还在」做逐条磁盘 IO（网络盘/外置盘还可能临时不可访问，
+      // 检查失败会把整条抹掉）。能不能播交给播放时的加载失败跳过机制处理，
+      // 文件真的没了也只影响这一首，而不是升级后队列直接缩水。
+      final entry = DownloadHistoryEntry.fromJson(row);
+      if (entry.id.trim().isEmpty) return null;
+      return QueueItem.fromHistory(entry, trustSavedPath: true);
+    }
+
+    // v2：QueueItem 自己的格式。远程项只带 MusicInfo 源引用，没有直链，
+    // 这里不做任何 URL 解析，恢复出来就是「待播」状态。
+    return QueueItem.fromJson(row);
+  } catch (_) {
+    return null;
   }
-  return rows;
 }
 
 Map<String, dynamic>? _stringKeyedMap(Object? value) {

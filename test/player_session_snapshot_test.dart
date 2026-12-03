@@ -5,6 +5,7 @@ import 'package:test/test.dart';
 import 'package:cy_shine_music/core/models/music_info.dart';
 import 'package:cy_shine_music/features/downloads/download_history_entry.dart';
 import 'package:cy_shine_music/features/player/player_session_snapshot.dart';
+import 'package:cy_shine_music/features/player/queue_item.dart';
 
 void main() {
   group('PlayerSessionSnapshot', () {
@@ -25,7 +26,7 @@ void main() {
         qualityCode: 'flac',
         position: const Duration(seconds: 37),
         duration: const Duration(minutes: 4),
-        queue: [_queueEntry('queue-1'), _queueEntry('queue-2')],
+        queue: [_queueItem('queue-1'), _queueItem('queue-2')],
         queueIndex: 1,
         playbackModeCode: PlayerSessionSnapshot.shufflePlaybackModeCode,
       );
@@ -43,7 +44,10 @@ void main() {
       expect(restored.qualityCode, 'flac');
       expect(restored.position, const Duration(seconds: 37));
       expect(restored.duration, const Duration(minutes: 4));
-      expect(restored.queue.map((entry) => entry.id), ['queue-1', 'queue-2']);
+      expect(restored.queue.map((entry) => entry.id), [
+        'queue-1:local',
+        'queue-2:local',
+      ]);
       expect(restored.queueIndex, 1);
       expect(
         restored.playbackModeCode,
@@ -86,8 +90,9 @@ void main() {
           null,
           'not-a-map',
           {'id': ''},
-          _queueEntry('valid').toJson(),
-          {..._queueEntry('bad-size').toJson(), 'sizeBytes': 'invalid'},
+          _queueItem('valid').toJson(),
+          // 远程项但没有任何源引用，无法解析，应被丢弃
+          {'id': 'broken:remote', 'kind': 'remote'},
         ],
         'queueIndex': 99,
         'playbackModeCode': 'future-mode',
@@ -97,12 +102,38 @@ void main() {
       expect(restored!.music, isNull);
       expect(restored.position, Duration.zero);
       expect(restored.duration, const Duration(seconds: 1));
-      expect(restored.queue.map((entry) => entry.id), ['valid']);
+      expect(restored.queue.map((entry) => entry.id), ['valid:local']);
       expect(restored.queueIndex, -1);
       expect(
         restored.playbackModeCode,
         PlayerSessionSnapshot.sequencePlaybackModeCode,
       );
+    });
+
+    test('migrates a v1 queue into queue items without losing the queue', () {
+      final restored = PlayerSessionSnapshot.tryFromJson({
+        'version': PlayerSessionSnapshot.legacyVersion,
+        'track': _trackJson(),
+        'music': _musicJson('song-1'),
+        'positionMs': 5000,
+        'durationMs': 60000,
+        'queue': [
+          // 有本地文件 → 本地项
+          _legacyQueueEntryJson('old-1', savedPath: '/tmp/old-1.flac'),
+          // 没有本地文件但有源信息 → 退成远程项，继续留在队列里
+          _legacyQueueEntryJson('old-2'),
+        ],
+        'queueIndex': 1,
+      });
+
+      expect(restored, isNotNull);
+      expect(restored!.version, PlayerSessionSnapshot.currentVersion);
+      expect(restored.queue, hasLength(2));
+      expect(restored.queue[0].isLocal, isTrue);
+      expect(restored.queue[0].localPath, '/tmp/old-1.flac');
+      expect(restored.queue[1].isLocal, isFalse);
+      expect(restored.queue[1].music?.id, 'old-2');
+      expect(restored.queueIndex, 1);
     });
 
     test('applies a checkpoint only to its matching track', () {
@@ -181,15 +212,30 @@ Map<String, dynamic> _musicJson(String id) => {
   },
 };
 
-DownloadHistoryEntry _queueEntry(String id) => DownloadHistoryEntry(
-  id: id,
-  musicId: id,
-  name: '歌曲 $id',
-  singer: '歌手',
-  albumName: '专辑',
-  sourceCode: 'wy',
+QueueItem _queueItem(String id) => QueueItem(
+  id: '$id:local',
+  kind: QueueItemKind.localFile,
+  title: '歌曲 $id',
+  artist: '歌手',
+  album: '专辑',
+  sourceLabel: '网易云',
   qualityCode: 'flac',
-  status: DownloadHistoryStatus.completed,
-  createdAt: DateTime.utc(2026, 7, 27),
-  musicJson: _musicJson(id),
+  coverUrl: 'https://example.com/$id.jpg',
+  localPath: '/tmp/$id.flac',
 );
+
+/// 旧版（v1）快照里队列行的真实形状，用于验证升级迁移。
+Map<String, dynamic> _legacyQueueEntryJson(String id, {String? savedPath}) =>
+    DownloadHistoryEntry(
+      id: id,
+      musicId: id,
+      name: '歌曲 $id',
+      singer: '歌手',
+      albumName: '专辑',
+      sourceCode: 'wy',
+      qualityCode: 'flac',
+      status: DownloadHistoryStatus.completed,
+      createdAt: DateTime.utc(2026, 7, 27),
+      savedPath: savedPath,
+      musicJson: _musicJson(id),
+    ).toJson();

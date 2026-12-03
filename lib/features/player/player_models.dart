@@ -7,6 +7,7 @@ import '../../core/models/music_info.dart';
 import '../../core/services/embedded_audio_tags.dart';
 import '../downloads/download_history_entry.dart';
 import 'lyric_parser.dart';
+import 'queue_item.dart';
 
 const _unset = Object();
 
@@ -127,6 +128,22 @@ class PlayerTrack {
       );
     }
     return PlayerTrack.fromHistory(entry);
+  }
+
+  /// 把队列项转成可播放轨。远程项此时还没有直链（`remoteUrl` 为空），
+  /// 用于在解析期间/解析失败时也能正确显示标题与封面。
+  factory PlayerTrack.fromQueueItem(QueueItem item) {
+    return PlayerTrack(
+      id: item.id,
+      kind: item.isLocal ? PlayerTrackKind.localFile : PlayerTrackKind.remote,
+      title: item.displayTitle,
+      artist: item.displayArtist,
+      album: item.album,
+      sourceLabel: item.sourceLabel,
+      qualityLabel: item.qualityCode ?? '',
+      coverUrl: item.coverUrl,
+      localPath: item.localPath,
+    );
   }
 
   /// A bare file from the download folder — no history entry to lean on, so
@@ -266,7 +283,7 @@ class PlayerState {
   final PlayerProcessingState processingState;
   final bool canPlayPrevious;
   final bool canPlayNext;
-  final List<DownloadHistoryEntry> queue;
+  final List<QueueItem> queue;
   final int queueIndex;
   final PlayerPlaybackMode playbackMode;
   final String? error;
@@ -288,7 +305,7 @@ class PlayerState {
     PlayerProcessingState? processingState,
     bool? canPlayPrevious,
     bool? canPlayNext,
-    List<DownloadHistoryEntry>? queue,
+    List<QueueItem>? queue,
     int? queueIndex,
     PlayerPlaybackMode? playbackMode,
     Object? error = _unset,
@@ -318,7 +335,7 @@ class PlayerState {
     required PlayerTrack? nextTrack,
     required bool canPlayPrevious,
     required bool canPlayNext,
-    List<DownloadHistoryEntry>? queue,
+    List<QueueItem>? queue,
     int? queueIndex,
   }) {
     return copyWith(

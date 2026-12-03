@@ -11,6 +11,7 @@ import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
 import '../player/player_controller.dart';
+import '../player/queue_item.dart';
 import '../shell/shell_navigation.dart';
 import 'gateway_media.dart';
 import 'gateway_widgets.dart';
@@ -134,9 +135,31 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
       );
       return;
     }
+    // 整个歌单/榜单作为播放队列；过滤后按原位置重算被点这首的新起点。
+    final clickedIndex = _songs.indexOf(track);
+    final items = <QueueItem>[];
+    int? startIndex;
+    for (var index = 0; index < _songs.length; index++) {
+      final candidateMusic = gatewayTrackToMusicInfo(_songs[index]);
+      if (candidateMusic == null) continue;
+      final item = QueueItem.fromMusic(candidateMusic);
+      if (item == null) continue;
+      if (index == clickedIndex) startIndex = items.length;
+      items.add(item);
+    }
+    if (startIndex == null || items.isEmpty) {
+      showAppToast(context, '这首歌暂时无法播放', type: AppToastType.warning);
+      return;
+    }
     openPlayer(context, returnLocation: '/gateway/$_kindPath');
     try {
-      await ref.read(playerControllerProvider.notifier).playFromMusic(music);
+      await ref
+          .read(playerControllerProvider.notifier)
+          .playQueue(
+            items,
+            startIndex: startIndex,
+            origin: _isToplist ? '网关 · 榜单' : '网关 · 歌单',
+          );
     } on Object catch (error) {
       if (!mounted) return;
       showAppToast(context, '$error', type: AppToastType.error);
@@ -274,33 +297,8 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
     return buffer.toString();
   }
 
-  /// 播完自动续播。理由同探索页：播放队列绑下载历史，在线曲目进不去。
-  String? _autoAdvancedId;
-
-  void _handlePlayerChanged(PlayerState? previous, PlayerState next) {
-    if (!mounted) return;
-    if (next.processingState != PlayerProcessingState.completed) return;
-    if (next.playbackMode == PlayerPlaybackMode.repeatOne) return;
-    final track = next.track;
-    if (track == null || _songs.isEmpty) return;
-    if (_autoAdvancedId == track.id) return;
-
-    final index = _songs.indexWhere((item) {
-      final source = musicSourceFromGateway(item.source);
-      return source != null && '${source.code}:${item.id}:remote' == track.id;
-    });
-    if (index < 0 || index + 1 >= _songs.length) return;
-
-    _autoAdvancedId = track.id;
-    final music = gatewayTrackToMusicInfo(_songs[index + 1]);
-    if (music == null) return;
-    unawaited(ref.read(playerControllerProvider.notifier).playFromMusic(music));
-  }
-
   @override
   Widget build(BuildContext context) {
-    ref.listen<PlayerState>(playerControllerProvider, _handlePlayerChanged);
-
     final client = ref.read(gatewayClientProvider);
     final currentId = ref.watch(
       playerControllerProvider.select((state) => state.track?.id),

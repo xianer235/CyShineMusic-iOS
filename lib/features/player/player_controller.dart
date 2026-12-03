@@ -29,6 +29,7 @@ import 'player_audio_handler.dart';
 import 'player_models.dart';
 import 'player_session_snapshot.dart';
 import 'player_session_store.dart';
+import 'queue_item.dart';
 
 export 'player_models.dart';
 
@@ -47,6 +48,13 @@ const _embeddedTagReadTimeout = Duration(seconds: 8);
 const _positionCheckpointInterval = Duration(seconds: 2);
 const _stalledPlaybackRecoveryDelay = Duration(seconds: 12);
 const _stallProgressResetThreshold = Duration(seconds: 1);
+
+/// 主流播放器的「上一首」都是分段的：听了一段就只是回到开头。
+const _previousRestartPosition = Duration(seconds: 3);
+
+/// 连续失败上限。队列里如果有一大片坏项（文件被删、音源全挂），
+/// 逐个跳下去会把整队刷完并且疯狂打网络请求，所以到顶就停手。
+const _maxConsecutiveLoadFailures = 3;
 
 final playbackStallRecoveryDelayProvider = Provider<Duration>(
   (_) => _stalledPlaybackRecoveryDelay,
@@ -71,6 +79,13 @@ class PlayerController extends StateNotifier<PlayerState>
       _audioHandler.positionStream.listen((position) {
         if (!mounted || _transportSuppressionToken != null) return;
         state = state.copyWith(position: position);
+        // 3 秒规则下"上一首"在播过 3 秒后就变成可点（回本曲开头），
+        // 但可用性原本只在切歌 / 暂停 / 换模式时才算，第一首会一直显示灰色。
+        // 这里只在布尔值真的翻转时才补一次状态，避免每 200ms 都通知 UI。
+        final canPlayPrevious = _canPlayPrevious;
+        if (canPlayPrevious != state.canPlayPrevious) {
+          state = state.copyWith(canPlayPrevious: canPlayPrevious);
+        }
         _recordPlaybackProgress(position);
         _syncBluetoothMetadata();
         _schedulePositionCheckpoint();
@@ -160,10 +175,12 @@ class PlayerController extends StateNotifier<PlayerState>
   Future<void>? _sessionRestoreFuture;
   MusicInfo? _currentMusic;
   Quality? _currentQuality;
-  List<DownloadHistoryEntry> _queue = const [];
+  List<QueueItem> _queue = const [];
   int _queueIndex = -1;
   List<int> _playOrder = const [];
   int _playOrderCursor = -1;
+  String? _queueOrigin;
+  int _consecutiveLoadFailures = 0;
   final math.Random _random = math.Random();
   String? _completionHandledForTrackId;
   Set<String> _attemptedRemoteSourceIds = <String>{};
@@ -180,16 +197,74 @@ class PlayerController extends StateNotifier<PlayerState>
 
   MusicInfo? get currentMusic => _currentMusic;
 
+  /// 队列来源描述（如 `NAS · 专辑名`）。只用于展示，不参与播放决策。
+  String? get queueOrigin => _queueOrigin;
+
   /// Widget cold-start commands must wait until the saved audio source is
   /// ready; loading it still follows the existing startup/autoplay setting.
   Future<void> waitForSessionRestore() async {
     await _sessionRestoreFuture;
   }
 
-  Future<void> playFromMusic(MusicInfo music, {Quality? quality}) async {
+  /// 统一播放入口：把「用户点击时所在的整个列表」变成播放队列。
+  ///
+  /// 队列是唯一数据源，上一首 / 下一首 / 自动续播全部基于 [_queue] 与
+  /// [_playOrder] 推导，页面退出、路由销毁都不会再让续播断掉。
+  ///
+  /// 不可播放的项会被剔除（用户点的那首刚好不可播时顺延到后面的项），
+  /// 因此 [startIndex] 需要在过滤后的列表上重新定位。
+  Future<void> playQueue(
+    List<QueueItem> items, {
+    int startIndex = 0,
+    String? origin,
+  }) async {
     _pendingRestoredSession = null;
-    _clearQueue(syncState: false);
-    await _playRemoteMusic(music, quality: quality);
+    final playable = <QueueItem>[];
+    var mappedIndex = -1;
+    var startFilteredOut = false;
+    for (var index = 0; index < items.length; index++) {
+      final item = items[index];
+      if (!item.isPlayable) {
+        // 被点的那首本身不可播时，顺延到它后面第一个可播项。
+        if (index == startIndex) startFilteredOut = true;
+        continue;
+      }
+      if (index == startIndex) mappedIndex = playable.length;
+      if (startFilteredOut && mappedIndex < 0) mappedIndex = playable.length;
+      playable.add(item);
+    }
+    _queueOrigin = origin;
+
+    if (playable.isEmpty) {
+      _queue = const [];
+      _queueIndex = -1;
+      _playOrder = const [];
+      _playOrderCursor = -1;
+      _consecutiveLoadFailures = 0;
+      state = state.copyWith(error: '没有可播放的歌曲');
+      _syncQueueAvailability();
+      return;
+    }
+
+    // startIndex 越界、或它后面已经没有可播项时，退到首项而不是让队列空转。
+    if (mappedIndex < 0) mappedIndex = 0;
+    _queue = List<QueueItem>.unmodifiable(playable);
+    _queueIndex = mappedIndex;
+    _consecutiveLoadFailures = 0;
+    _rebuildPlayOrder(anchorIndex: _queueIndex);
+    _syncQueueAvailability();
+    _persistFullSession();
+    await _playQueueIndex(_queueIndex);
+  }
+
+  @Deprecated('改用 playQueue，队列项已是 QueueItem')
+  Future<void> playFromMusic(MusicInfo music, {Quality? quality}) async {
+    final item = QueueItem.fromMusic(music, quality: quality);
+    if (item == null) {
+      state = state.copyWith(error: '歌曲信息不完整，无法播放');
+      return;
+    }
+    await playQueue([item], origin: music.source.label);
   }
 
   Future<bool> _playRemoteMusic(
@@ -239,7 +314,7 @@ class PlayerController extends StateNotifier<PlayerState>
         processingState: PlayerProcessingState.loading,
         canPlayPrevious: _canPlayPrevious,
         canPlayNext: _canPlayNext,
-        queue: List<DownloadHistoryEntry>.unmodifiable(_queue),
+        queue: List<QueueItem>.unmodifiable(_queue),
         queueIndex: _queueIndex,
         error: null,
       );
@@ -248,7 +323,7 @@ class PlayerController extends StateNotifier<PlayerState>
         nextTrack: restoredTrack,
         canPlayPrevious: _canPlayPrevious,
         canPlayNext: _canPlayNext,
-        queue: List<DownloadHistoryEntry>.unmodifiable(_queue),
+        queue: List<QueueItem>.unmodifiable(_queue),
         queueIndex: _queueIndex,
       );
     }
@@ -621,27 +696,53 @@ class PlayerController extends StateNotifier<PlayerState>
     );
   }
 
+  @Deprecated('改用 playQueue，队列项已是 QueueItem')
   Future<void> playFromHistory(DownloadHistoryEntry entry) async {
-    _pendingRestoredSession = null;
-    _setQueueForEntry(entry);
-    await _playLocal(
-      PlayerTrack.fromHistory(entry),
-      fallbackMusic: entry.musicInfo,
-    );
+    final item = QueueItem.fromHistory(entry);
+    if (item == null) {
+      state = state.copyWith(error: '歌曲不可播放');
+      return;
+    }
+    await playQueue([item], origin: entry.source.label);
   }
 
+  @Deprecated('改用 playQueue，队列项已是 QueueItem')
   Future<void> playFromHistoryQueue(
     DownloadHistoryEntry entry,
     List<DownloadHistoryEntry> queue,
   ) {
-    return _playFromQueue(entry, queue);
+    return _playConvertedHistoryQueue(entry, queue);
   }
 
+  @Deprecated('改用 playQueue，队列项已是 QueueItem')
   Future<void> playFromPlaylistQueue(
     DownloadHistoryEntry entry,
     List<DownloadHistoryEntry> queue,
   ) {
-    return _playFromQueue(entry, queue);
+    return _playConvertedHistoryQueue(entry, queue);
+  }
+
+  /// 旧入口的公共实现：整列表转成 QueueItem，并让 startIndex 落在被点那首上。
+  Future<void> _playConvertedHistoryQueue(
+    DownloadHistoryEntry entry,
+    List<DownloadHistoryEntry> queue,
+  ) {
+    final items = <QueueItem>[];
+    var startIndex = 0;
+    for (final candidate in queue) {
+      if (!candidate.isCompleted) continue;
+      final item = QueueItem.fromHistory(candidate);
+      // fromHistory 返回 null 表示这首既没有本地文件也没有源信息，
+      // 直接不放进队列；startIndex 必须按转换后的长度算才不会错位。
+      if (item == null) continue;
+      if (candidate.id == entry.id) startIndex = items.length;
+      items.add(item);
+    }
+    if (items.isEmpty) {
+      state = state.copyWith(error: '歌曲不可播放');
+      return Future<void>.value();
+    }
+    return playQueue(items, startIndex: startIndex, origin: entry.source.label);
   }
 
   /// Replaces a playlist queue after its remaining tracks finish loading,
@@ -653,17 +754,17 @@ class PlayerController extends StateNotifier<PlayerState>
     required List<DownloadHistoryEntry> expectedQueue,
     required List<DownloadHistoryEntry> expandedQueue,
   }) {
-    final expected = _playableQueue(expectedQueue);
+    final expected = _queueItemsFromHistory(expectedQueue);
     if (!_hasSameQueueIdentity(_queue, expected)) return false;
 
-    final expanded = _playableQueue(expandedQueue);
+    final expanded = _queueItemsFromHistory(expandedQueue);
     if (expanded.length < _queue.length) return false;
     if (expanded.length == _queue.length) return true;
 
     final current = _hasCurrentQueueTrack ? _queue[_queueIndex] : null;
     final nextIndex = current == null
         ? -1
-        : expanded.indexWhere((entry) => _sameEntry(entry, current));
+        : expanded.indexWhere((item) => item.id == current.id);
     if (current != null && nextIndex < 0) return false;
 
     _queue = expanded;
@@ -674,55 +775,40 @@ class PlayerController extends StateNotifier<PlayerState>
     return true;
   }
 
-  Future<void> _playFromQueue(
-    DownloadHistoryEntry entry,
-    List<DownloadHistoryEntry> queue,
-  ) async {
-    _pendingRestoredSession = null;
-    _queue = _playableQueue(queue);
-    _queueIndex = _queue.indexWhere((item) => _sameEntry(item, entry));
-    if (_queueIndex < 0 && _isPlayableEntry(entry)) {
-      _queue = [entry, ..._queue];
-      _queueIndex = 0;
-    }
-    _rebuildPlayOrder(anchorIndex: _queueIndex);
-    if (_queueIndex < 0) {
-      state = state.copyWith(error: '歌曲不可播放');
-      return;
-    }
-    await _playQueueEntry(_queue[_queueIndex]);
-  }
-
   Future<void> playFromFile(String path) async {
     _pendingRestoredSession = null;
     _clearQueue();
     await _playLocal(PlayerTrack.fromFile(path));
   }
 
+  /// 把一首歌插到当前曲之后。
+  ///
+  /// 不去重：同一首歌本来就允许在队列里排队多次（用户可能就想连听两遍），
+  /// 所有定位都用队列索引完成。
+  @Deprecated('改用 playQueue，队列项已是 QueueItem')
   Future<void> enqueueNext(DownloadHistoryEntry entry) async {
-    if (!_isPlayableEntry(entry)) {
+    final item = QueueItem.fromHistory(entry);
+    if (item == null) {
       state = state.copyWith(error: '文件不存在');
       return;
     }
-    final current = _hasCurrentQueueTrack ? _queue[_queueIndex] : null;
-    final next = _queue.where((item) => !_sameEntry(item, entry)).toList();
-    final currentIndex = current == null
-        ? -1
-        : next.indexWhere((item) => _sameEntry(item, current));
-    final insertAt = currentIndex >= 0
-        ? (currentIndex + 1).clamp(0, next.length)
-        : 0;
-    next.insert(insertAt, entry);
-    _queue = next;
-    _queueIndex = current == null
-        ? -1
-        : _queue.indexWhere((item) => _sameEntry(item, current));
-    final forcedNextIndex = current != null && !_sameEntry(current, entry)
-        ? insertAt
-        : null;
+    _enqueueQueueItemNext(item);
+  }
+
+  void _enqueueQueueItemNext(QueueItem item) {
+    final next = List<QueueItem>.of(_queue);
+    final current = _hasCurrentQueueTrack ? _queueIndex : -1;
+    final insertAt = current >= 0 ? current + 1 : next.length;
+    next.insert(insertAt, item);
+    _queue = List<QueueItem>.unmodifiable(next);
+    if (current >= 0) {
+      // 插入点在当前曲之后，索引不变；只有插到前面才需要右移。
+      _queueIndex = insertAt <= current ? current + 1 : current;
+    }
     _rebuildPlayOrder(
       anchorIndex: _queueIndex,
-      forcedNextIndex: forcedNextIndex,
+      // 随机模式下新插入的项必须紧跟着播，否则用户点"下一首"要碰运气。
+      forcedNextIndex: current >= 0 ? insertAt : null,
     );
     _syncQueueAvailability();
     _persistFullSession();
@@ -731,6 +817,11 @@ class PlayerController extends StateNotifier<PlayerState>
   Future<void> playPrevious() {
     if (state.loading || _transportSuppressionToken != null) {
       return Future<void>.value();
+    }
+    // 3 秒规则：已经听进去了就只是回本曲开头；刚开播才当作"切上一项"。
+    // 主流播放器（Spotify / iOS / QQ 音乐）都是这个手感，能有效避免误触。
+    if (state.track != null && state.position >= _previousRestartPosition) {
+      return _restartCurrentTrack();
     }
     final previousIndex = _previousQueueIndex;
     if (previousIndex == null) {
@@ -747,9 +838,16 @@ class PlayerController extends StateNotifier<PlayerState>
     }
     final nextIndex = _nextQueueIndex();
     if (nextIndex == null) {
-      return state.track == null
-          ? Future<void>.value()
-          : _restartCurrentTrack();
+      // 顺序播放到末尾就停在这里：不回绕、不报错，也不拿"重播本曲"糊弄用户。
+      // 只有根本没队列（单文件直放）时才退化成重播。
+      if (_queue.isEmpty && state.track != null) {
+        return _restartCurrentTrack();
+      }
+      return Future<void>.value();
+    }
+    if (nextIndex == _queueIndex) {
+      // 队列里只有这一首（或单曲循环）：没有可切的下一项，重播本曲。
+      return _restartCurrentTrack();
     }
     return _playQueueIndex(nextIndex);
   }
@@ -791,7 +889,7 @@ class PlayerController extends StateNotifier<PlayerState>
       nextTrack: track,
       canPlayPrevious: _canPlayPrevious,
       canPlayNext: _canPlayNext,
-      queue: List<DownloadHistoryEntry>.unmodifiable(_queue),
+      queue: List<QueueItem>.unmodifiable(_queue),
       queueIndex: _queueIndex,
     );
     _completionHandledForTrackId = null;
@@ -983,26 +1081,10 @@ class PlayerController extends StateNotifier<PlayerState>
     _persistFullSession();
   }
 
-  void _setQueueForEntry(DownloadHistoryEntry entry) {
-    final history = _playableQueue(_ref.read(downloadHistoryProvider));
-    if (history.isEmpty) {
-      _queue = _isPlayableEntry(entry) ? [entry] : const [];
-      _queueIndex = _queue.isEmpty ? -1 : 0;
-    } else {
-      _queue = history;
-      _queueIndex = _queue.indexWhere((item) => _sameEntry(item, entry));
-      if (_queueIndex < 0 && _isPlayableEntry(entry)) {
-        _queue = [entry, ..._queue];
-        _queueIndex = 0;
-      }
-    }
-    _rebuildPlayOrder(anchorIndex: _queueIndex);
-  }
-
-  Future<void> _playQueueIndex(int index, {bool resetPlayOrder = false}) {
+  Future<void> _playQueueIndex(int index, {bool resetPlayOrder = false}) async {
     if (index < 0 || index >= _queue.length) {
       _syncQueueAvailability();
-      return Future<void>.value();
+      return;
     }
     _queueIndex = index;
     if (resetPlayOrder) {
@@ -1010,41 +1092,97 @@ class PlayerController extends StateNotifier<PlayerState>
     } else {
       _alignPlayOrderCursor(index);
     }
-    final entry = _queue[index];
-    return _playQueueEntry(entry);
+    final loaded = await _playQueueEntry(_queue[index]);
+    if (loaded) {
+      _consecutiveLoadFailures = 0;
+      return;
+    }
+    // 等待期间用户可能已经点了别的歌或换了整队列，旧请求被取消也会返回 false——
+    // 那不是"坏项"，不能拿它去推进队列，否则会抢走用户刚点的那一首。
+    if (!mounted || _queueIndex != index) return;
+    // 手动切歌和自动续播都一样：坏项不占位，直接顺延（有 3 次上限兜底）。
+    await _skipUnplayableAfterFailure();
   }
 
-  Future<void> _playQueueEntry(DownloadHistoryEntry entry) {
+  /// 队列项 → 实际加载。这里是本地 / 远程唯一的分叉点：
+  /// - 本地项有真实文件路径，走 [_playLocal]；
+  /// - 远程项只有源引用，走 [_playRemoteMusic] 现解析直链。
+  ///
+  /// 返回 false 表示这一项没能播起来，由调用方决定是否顺延到下一项。
+  Future<bool> _playQueueEntry(QueueItem item) {
     _pendingRestoredSession = null;
-    final path = entry.savedPath?.trim();
-    if (path != null && path.isNotEmpty && File(path).existsSync()) {
+    if (item.isLocal) {
+      final path = item.localPath?.trim();
+      if (path == null || path.isEmpty) {
+        state = state.copyWith(error: '文件不存在');
+        return Future<bool>.value(false);
+      }
+      // 同一首本地曲再点一次，不必重读文件：回到开头继续播就行。
       if (state.track?.localPath == path) {
         return _restartCurrentTrack();
       }
       return _playLocal(
-        PlayerTrack.fromHistory(entry),
-        fallbackMusic: entry.musicInfo,
+        PlayerTrack.fromQueueItem(item),
+        fallbackMusic: item.music,
       );
     }
-    final music = entry.musicInfo;
-    if (music != null) {
-      final remoteTrackId = '${music.source.code}:${music.id}:remote';
-      if (state.track?.id == remoteTrackId) {
-        return _restartCurrentTrack();
-      }
-      return _playRemoteMusic(music);
+    final music = item.music;
+    if (music == null) {
+      state = state.copyWith(error: '歌曲不可播放');
+      return Future<bool>.value(false);
     }
-    state = state.copyWith(error: '歌曲不可播放');
-    return Future<void>.value();
+    if (state.track?.id == item.id) {
+      return _restartCurrentTrack();
+    }
+    final qualityCode = item.qualityCode;
+    return _playRemoteMusic(
+      music,
+      quality: qualityCode == null ? null : Quality.tryFromCode(qualityCode),
+    );
   }
 
-  Future<void> _restartCurrentTrack() async {
+  /// 加载失败后顺延到下一个可播项。
+  ///
+  /// 连续失败达到上限就停下来并保留最后一次的错误提示：既不能无限重试，
+  /// 也不能因为队首几首坏文件就把整个队列判死刑。
+  Future<void> _skipUnplayableAfterFailure() async {
+    if (!mounted) return;
+    _consecutiveLoadFailures++;
+    if (_consecutiveLoadFailures >= _maxConsecutiveLoadFailures) {
+      _consecutiveLoadFailures = 0;
+      // 失败文案已经由具体加载路径写进 state.error。这里再 copyWith 一次同样的
+      // 文案，会让监听方收到两条内容完全相同的错误（state 每次都是新实例）。
+      _logPlayback(
+        'skip_stop consecutiveFailures=$_maxConsecutiveLoadFailures '
+        'queueIndex=$_queueIndex',
+      );
+      return;
+    }
+    final nextIndex = _nextQueueIndex();
+    if (nextIndex == null || nextIndex == _queueIndex) {
+      // 后面没有可去的项了：停在原地，把失败提示留给用户看。
+      // 队列与索引都没变，不需要再同步一次可用性，否则会把同一条 error 又广播一遍。
+      _consecutiveLoadFailures = 0;
+      return;
+    }
+    _logPlayback(
+      'skip_next failedIndex=$_queueIndex nextIndex=$nextIndex '
+      'attempt=$_consecutiveLoadFailures',
+    );
+    await _playQueueIndex(nextIndex);
+  }
+
+  Future<bool> _restartCurrentTrack() async {
     final pauseGeneration = _sleepTimerPauseGeneration;
     _completionHandledForTrackId = null;
     await _audioHandler.seek(Duration.zero);
-    if (!mounted || pauseGeneration != _sleepTimerPauseGeneration) return;
+    if (!mounted || pauseGeneration != _sleepTimerPauseGeneration) return false;
+    // 显式把位置归零。暂停状态下引擎不再推送位置流，只靠流的话进度条会停在旧位置，
+    // 用户按了"上一首"却看着时间没变。
+    state = state.copyWith(position: Duration.zero);
     await _audioHandler.play();
     _persistPositionCheckpoint();
+    return true;
   }
 
   void _autoAdvanceAfterCompletion() {
@@ -1057,55 +1195,25 @@ class PlayerController extends StateNotifier<PlayerState>
       return;
     }
     final nextIndex = _nextQueueIndex(automatic: true);
-    if (nextIndex == null) return;
+    // 顺序播放到队尾：停在这里，保持 processingState=completed 的状态。
+    if (nextIndex == null || nextIndex == _queueIndex) return;
     unawaited(_playQueueIndex(nextIndex));
   }
 
-  List<DownloadHistoryEntry> _playableQueue(
-    List<DownloadHistoryEntry> entries,
-  ) {
-    final out = <DownloadHistoryEntry>[];
-    final seen = <String>{};
+  /// 把下载记录列表转成队列项。转换不出来的（既无文件也无音源信息）直接丢，
+  /// 不做任何按 id 的去重：队列允许同一首歌出现多次。
+  List<QueueItem> _queueItemsFromHistory(List<DownloadHistoryEntry> entries) {
+    final out = <QueueItem>[];
     for (final entry in entries) {
-      if (!_isQueueCandidate(entry)) continue;
-      final path = entry.savedPath?.trim();
-      final key = path != null && path.isNotEmpty
-          ? 'file:$path'
-          : entry.musicId.isNotEmpty
-          ? 'music:${entry.sourceCode}:${entry.musicId}'
-          : entry.id;
-      if (seen.add(key)) out.add(entry);
+      if (!entry.isCompleted) continue;
+      final item = QueueItem.fromHistory(entry);
+      if (item == null) continue;
+      out.add(item);
     }
     return out;
   }
 
-  bool _isPlayableEntry(DownloadHistoryEntry entry) {
-    if (!entry.isCompleted) return false;
-    final path = entry.savedPath;
-    if (path != null && path.isNotEmpty && File(path).existsSync()) return true;
-    return entry.musicInfo != null;
-  }
-
-  bool _isQueueCandidate(DownloadHistoryEntry entry) {
-    if (!entry.isCompleted) return false;
-    final path = entry.savedPath?.trim();
-    return (path != null && path.isNotEmpty) || entry.musicInfo != null;
-  }
-
-  bool _sameEntry(DownloadHistoryEntry a, DownloadHistoryEntry b) {
-    if (a.id == b.id) return true;
-    final aPath = a.savedPath;
-    final bPath = b.savedPath;
-    if (aPath != null && aPath.isNotEmpty && aPath == bPath) return true;
-    return a.sourceCode == b.sourceCode &&
-        a.musicId.isNotEmpty &&
-        a.musicId == b.musicId;
-  }
-
-  bool _hasSameQueueIdentity(
-    List<DownloadHistoryEntry> first,
-    List<DownloadHistoryEntry> second,
-  ) {
+  bool _hasSameQueueIdentity(List<QueueItem> first, List<QueueItem> second) {
     if (first.length != second.length) return false;
     for (var index = 0; index < first.length; index++) {
       if (first[index].id != second[index].id) return false;
@@ -1118,6 +1226,8 @@ class PlayerController extends StateNotifier<PlayerState>
     _queueIndex = -1;
     _playOrder = const [];
     _playOrderCursor = -1;
+    _queueOrigin = null;
+    _consecutiveLoadFailures = 0;
     if (syncState) _syncQueueAvailability();
   }
 
@@ -1162,57 +1272,95 @@ class PlayerController extends StateNotifier<PlayerState>
   bool get _hasCurrentQueueTrack =>
       _queueIndex >= 0 && _queueIndex < _queue.length;
 
+  /// 只读地查当前曲在 [_playOrder] 里的位置；顺序信息过期时返回 -1。
+  /// 按钮可用性判断不能顺手重建顺序（随机模式会重洗），所以这里不改状态。
+  int _cursorOf(int index) {
+    if (_playOrder.length != _queue.length) return -1;
+    return _playOrder.indexOf(index);
+  }
+
+  /// 推进播放前把游标对齐；顺序表失效就按当前曲重建，保证游标始终可信。
+  int _ensurePlayOrderCursor() {
+    if (!_hasCurrentQueueTrack) return -1;
+    final cursor = _cursorOf(_queueIndex);
+    if (cursor < 0) {
+      _rebuildPlayOrder(anchorIndex: _queueIndex);
+      return _playOrderCursor;
+    }
+    _playOrderCursor = cursor;
+    return cursor;
+  }
+
   bool get _canPlayPrevious {
     if (!_hasCurrentQueueTrack) return state.track != null;
-    return _queue.isNotEmpty;
+    // 3 秒规则下"上一首"= 回到本曲开头，已经播过一段就永远可用。
+    if (state.position >= _previousRestartPosition) return true;
+    if (state.playbackMode == PlayerPlaybackMode.shuffle) return true;
+    final cursor = _cursorOf(_queueIndex);
+    if (cursor < 0) return true;
+    return cursor > 0;
   }
 
   bool get _canPlayNext {
     if (!_hasCurrentQueueTrack) return state.track != null;
-    return _queue.isNotEmpty;
+    if (state.playbackMode == PlayerPlaybackMode.shuffle) {
+      // 随机模式在末尾会重新洗牌，永远还有"下一首"。
+      return true;
+    }
+    // 顺序 / 单曲循环都走自然顺序：游标后面还有项才算有下一首，
+    // 播到末尾就是没有（不回绕，手动切歌也一样）。
+    final cursor = _cursorOf(_queueIndex);
+    if (cursor < 0) return true;
+    return cursor + 1 < _playOrder.length;
   }
 
   int? get _previousQueueIndex {
-    if (!_hasCurrentQueueTrack || _queue.isEmpty) return null;
-    if (state.playbackMode == PlayerPlaybackMode.shuffle) {
-      if (_playOrder.isEmpty) {
-        _rebuildPlayOrder(anchorIndex: _queueIndex);
-      }
-      if (_playOrderCursor > 0) {
-        return _playOrder[_playOrderCursor - 1];
-      }
-      return _playOrder.isEmpty ? _queueIndex : _playOrder.last;
-    }
-    return _queueIndex > 0 ? _queueIndex - 1 : _queue.length - 1;
+    if (!_hasCurrentQueueTrack) return null;
+    final cursor = _ensurePlayOrderCursor();
+    if (cursor > 0) return _playOrder[cursor - 1];
+    if (state.playbackMode != PlayerPlaybackMode.shuffle) return null;
+    if (_playOrder.length < 2) return null;
+    return _playOrder.last;
   }
 
   int? _nextQueueIndex({bool automatic = false}) {
     if (_queue.isEmpty) return null;
-    if (!_hasCurrentQueueTrack) return state.track == null ? null : 0;
+    if (!_hasCurrentQueueTrack) {
+      if (state.track == null) return null;
+      return _playOrder.isEmpty ? 0 : _playOrder.first;
+    }
     if (automatic && state.playbackMode == PlayerPlaybackMode.repeatOne) {
       return _queueIndex;
     }
+    final cursor = _ensurePlayOrderCursor();
     if (state.playbackMode == PlayerPlaybackMode.shuffle) {
       if (_queue.length == 1) return _queueIndex;
-      if (_playOrderCursor + 1 < _playOrder.length) {
-        return _playOrder[_playOrderCursor + 1];
+      if (cursor >= 0 && cursor + 1 < _playOrder.length) {
+        return _playOrder[cursor + 1];
       }
       _rebuildPlayOrder(anchorIndex: _queueIndex);
       return _playOrder.length > 1 ? _playOrder[1] : _queueIndex;
     }
-    return _queueIndex + 1 < _queue.length ? _queueIndex + 1 : 0;
+    // 顺序播放到末尾就停，不回绕到首项（列表循环由随机/单曲循环模式承担）。
+    if (cursor < 0 || cursor + 1 >= _playOrder.length) return null;
+    return _playOrder[cursor + 1];
   }
 
   void _syncQueueAvailability() {
     if (!mounted) return;
-    _audioHandler.publishQueue(
-      _queue.map(_mediaItemForHistoryEntry).toList(growable: false),
-      currentIndex: _hasCurrentQueueTrack ? _queueIndex : null,
-    );
+    final currentIndex = _hasCurrentQueueTrack ? _queueIndex : -1;
+    _audioHandler.publishQueue([
+      for (var index = 0; index < _queue.length; index++)
+        _mediaItemForQueueItem(
+          _queue[index],
+          // 只有正在播的这首知道时长；其余项交给系统稍后自己补。
+          duration: index == currentIndex ? state.duration : null,
+        ),
+    ], currentIndex: _hasCurrentQueueTrack ? _queueIndex : null);
     state = state.copyWith(
       canPlayPrevious: _canPlayPrevious,
       canPlayNext: _canPlayNext,
-      queue: List<DownloadHistoryEntry>.unmodifiable(_queue),
+      queue: List<QueueItem>.unmodifiable(_queue),
       queueIndex: _queueIndex,
     );
   }
@@ -1254,12 +1402,18 @@ class PlayerController extends StateNotifier<PlayerState>
     _publishMediaMetadata(item);
   }
 
-  MediaItem _mediaItemForHistoryEntry(DownloadHistoryEntry entry) {
-    // Queue metadata is descriptive only. The selected item is validated in
-    // _playQueueEntry, so avoid synchronously stat-ing every library file
-    // while the player route is trying to render its first frame.
-    final track = PlayerTrack.fromQueueEntry(entry, trustSavedPath: true);
-    return _buildMediaItem(track, artUri: _networkArtworkUri(track.coverUrl));
+  /// 队列项的锁屏媒体描述。
+  ///
+  /// 这里只做同步拼装：远程项在队列里还没有直链，也不需要为了列表项去解析；
+  /// 封面直接给签名后的网络地址，真正的本地封面落盘由 [_mediaItemForTrack]
+  /// 在曲目加载完成时负责。本地项也不 stat 文件，避免首帧渲染时批量 IO。
+  MediaItem _mediaItemForQueueItem(QueueItem item, {Duration? duration}) {
+    final track = PlayerTrack.fromQueueItem(item);
+    return _buildMediaItem(
+      track,
+      duration: duration,
+      artUri: _networkArtworkUri(track.coverUrl),
+    );
   }
 
   MediaItem _buildMediaItem(
@@ -1370,9 +1524,11 @@ class PlayerController extends StateNotifier<PlayerState>
 
   void _publishPlaybackMode() {
     _audioHandler.updatePlaybackModes(
+      // 顺序播放到队尾就停，对应系统的"不循环"。发 all 会让锁屏显示列表循环图标，
+      // 与实际行为不符；单曲循环仍然映射成 one。
       repeatMode: state.playbackMode == PlayerPlaybackMode.repeatOne
           ? AudioServiceRepeatMode.one
-          : AudioServiceRepeatMode.all,
+          : AudioServiceRepeatMode.none,
       shuffleMode: state.playbackMode == PlayerPlaybackMode.shuffle
           ? AudioServiceShuffleMode.all
           : AudioServiceShuffleMode.none,
@@ -1382,6 +1538,8 @@ class PlayerController extends StateNotifier<PlayerState>
   Future<void> _handleSystemRepeatMode(
     AudioServiceRepeatMode repeatMode,
   ) async {
+    // App 只有 顺序 / 随机 / 单曲循环 三态，没有独立的"列表循环"。
+    // 锁屏上点出 all 时按顺序播放处理（不引入用户看不到的第四种模式）。
     final next = repeatMode == AudioServiceRepeatMode.one
         ? PlayerPlaybackMode.repeatOne
         : state.playbackMode == PlayerPlaybackMode.shuffle
@@ -1405,19 +1563,22 @@ class PlayerController extends StateNotifier<PlayerState>
 
   void _hydrateRestoredSession(PlayerSessionSnapshot snapshot) {
     final restoredTrack = _playerTrackFromPersisted(snapshot.track);
-    final savedQueueEntry =
-        snapshot.queueIndex >= 0 && snapshot.queueIndex < snapshot.queue.length
-        ? snapshot.queue[snapshot.queueIndex]
-        : null;
-    _queue = _playableQueue(
-      snapshot.queue.where(_isPlayableEntry).toList(growable: false),
-    );
-    _queueIndex = savedQueueEntry == null
-        ? -1
-        : _queue.indexWhere((entry) => _sameEntry(entry, savedQueueEntry));
+    // 坏项会被丢掉，索引必须跟着重映射；按 id 反查在"同一首歌出现两次"时会
+    // 定位到错误的那一份，所以这里用原始位置推算。
+    final playable = <QueueItem>[];
+    var mappedIndex = -1;
+    for (var index = 0; index < snapshot.queue.length; index++) {
+      final item = snapshot.queue[index];
+      if (!item.isPlayable) continue;
+      if (index == snapshot.queueIndex) mappedIndex = playable.length;
+      playable.add(item);
+    }
+    _queue = List<QueueItem>.unmodifiable(playable);
+    _queueIndex = mappedIndex;
     if (_queueIndex < 0) {
+      // 快照索引失效（指向被过滤项或已越界）时退回用当前曲反查。
       _queueIndex = _queue.indexWhere(
-        (entry) => _entryMatchesTrack(entry, restoredTrack, snapshot.music),
+        (item) => _itemMatchesTrack(item, restoredTrack),
       );
     }
 
@@ -1437,7 +1598,7 @@ class PlayerController extends StateNotifier<PlayerState>
       position: restoredPosition,
       duration: restoredDuration,
       processingState: PlayerProcessingState.loading,
-      queue: List<DownloadHistoryEntry>.unmodifiable(_queue),
+      queue: List<QueueItem>.unmodifiable(_queue),
       queueIndex: _queueIndex,
       playbackMode: playbackMode,
     );
@@ -1567,7 +1728,7 @@ class PlayerController extends StateNotifier<PlayerState>
           Quality.tryFromCode(track.qualityLabel)?.code,
       position: state.position,
       duration: state.duration,
-      queue: List<DownloadHistoryEntry>.unmodifiable(_queue),
+      queue: List<QueueItem>.unmodifiable(_queue),
       queueIndex: _queueIndex,
       playbackModeCode: state.playbackMode.name,
     );
@@ -1638,17 +1799,11 @@ class PlayerController extends StateNotifier<PlayerState>
     );
   }
 
-  bool _entryMatchesTrack(
-    DownloadHistoryEntry entry,
-    PlayerTrack track,
-    MusicInfo? music,
-  ) {
+  bool _itemMatchesTrack(QueueItem item, PlayerTrack track) {
+    if (item.id == track.id) return true;
     final path = track.localPath?.trim();
-    if (path != null && path.isNotEmpty && entry.savedPath?.trim() == path) {
-      return true;
-    }
-    if (music == null || music.id.isEmpty) return false;
-    return entry.sourceCode == music.source.code && entry.musicId == music.id;
+    if (path != null && path.isNotEmpty && item.localPath == path) return true;
+    return false;
   }
 
   Quality? _qualityForSnapshot(

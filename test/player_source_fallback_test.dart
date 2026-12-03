@@ -23,6 +23,7 @@ import 'package:cy_shine_music/features/player/player_controller.dart';
 import 'package:cy_shine_music/features/downloads/download_history_entry.dart';
 import 'package:cy_shine_music/features/player/player_session_snapshot.dart';
 import 'package:cy_shine_music/features/player/player_session_store.dart';
+import 'package:cy_shine_music/features/player/queue_item.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -448,7 +449,7 @@ void main() {
 
     final state = harness.container.read(playerControllerProvider);
     expect(state.track?.localPath, entries.last.savedPath);
-    expect(state.queue[state.queueIndex].id, 'forced-next');
+    expect(state.queue[state.queueIndex].id, 'forced-next:local');
   });
 
   test(
@@ -473,7 +474,9 @@ void main() {
 
       final state = harness.container.read(playerControllerProvider);
       expect(state.track?.localPath, next.savedPath);
-      expect(state.queueIndex, 0);
+      // 单曲播放现在也会建成一首的队列，插到下一首之后当前曲仍留在队列里（索引 0），
+      // 所以插队那首落在索引 1，而不是旧实现里的 0（旧实现队列为空，插队后只有一项）。
+      expect(state.queueIndex, 1);
     },
   );
 
@@ -509,9 +512,101 @@ void main() {
     final after = harness.container.read(playerControllerProvider);
     expect(after.queue, hasLength(5));
     expect(after.queueIndex, 1);
-    expect(after.queue[after.queueIndex].id, 'track-2');
+    expect(after.queue[after.queueIndex].id, 'track-2:local');
     expect(after.track?.id, before.track?.id);
     expect(harness.audio.loadedUris, hasLength(loadedBefore));
+  });
+
+  test('playQueue keeps the whole list and stops at the last item', () async {
+    final harness = await _Harness.create(loadFailures: 0);
+    addTearDown(harness.dispose);
+    final directory = await Directory.systemTemp.createTemp('cyshine-queue-');
+    addTearDown(() => directory.delete(recursive: true));
+    final entries = <DownloadHistoryEntry>[];
+    for (final id in ['a', 'b', 'c', 'd']) {
+      final file = File('${directory.path}${Platform.pathSeparator}$id.mp3');
+      await file.writeAsBytes(const [0]);
+      entries.add(_localEntry(id, file.path));
+    }
+    final items = [for (final entry in entries) QueueItem.fromHistory(entry)!];
+
+    await harness.controller.playQueue(items, startIndex: 2, origin: '测试列表');
+
+    var state = harness.container.read(playerControllerProvider);
+    expect(state.queue, hasLength(4));
+    expect(state.queueIndex, 2);
+    expect(state.track?.localPath, entries[2].savedPath);
+    expect(state.canPlayNext, isTrue);
+
+    await harness.controller.playNext();
+    state = harness.container.read(playerControllerProvider);
+    expect(state.queueIndex, 3);
+    // 顺序播放到队尾就不再有下一首，不回绕
+    expect(state.canPlayNext, isFalse);
+
+    await harness.controller.playNext();
+    state = harness.container.read(playerControllerProvider);
+    expect(state.queueIndex, 3);
+  });
+
+  test('previous restarts the track once playback passed three seconds', () async {
+    final harness = await _Harness.create(loadFailures: 0);
+    addTearDown(harness.dispose);
+    final directory = await Directory.systemTemp.createTemp('cyshine-prev-');
+    addTearDown(() => directory.delete(recursive: true));
+    final entries = <DownloadHistoryEntry>[];
+    for (final id in ['one', 'two', 'three']) {
+      final file = File('${directory.path}${Platform.pathSeparator}$id.mp3');
+      await file.writeAsBytes(const [0]);
+      entries.add(_localEntry(id, file.path));
+    }
+    final items = [for (final entry in entries) QueueItem.fromHistory(entry)!];
+
+    await harness.controller.playQueue(items, startIndex: 1);
+
+    // 只播 1 秒：上一首应该真的切到上一项
+    await harness.controller.seek(const Duration(seconds: 1));
+    await harness.controller.playPrevious();
+    var state = harness.container.read(playerControllerProvider);
+    expect(state.queueIndex, 0);
+
+    // 播过 3 秒：上一首应该回到本曲开头，而不是跳到队列上一项
+    await harness.controller.seek(const Duration(seconds: 5));
+    await harness.controller.playPrevious();
+    state = harness.container.read(playerControllerProvider);
+    expect(state.queueIndex, 0);
+    expect(state.position, Duration.zero);
+  });
+
+  test('duplicate tracks stay in the queue and remain reachable', () async {
+    final harness = await _Harness.create(loadFailures: 0);
+    addTearDown(harness.dispose);
+    final directory = await Directory.systemTemp.createTemp('cyshine-dup-');
+    addTearDown(() => directory.delete(recursive: true));
+    final first = File('${directory.path}${Platform.pathSeparator}a.mp3');
+    final second = File('${directory.path}${Platform.pathSeparator}b.mp3');
+    await first.writeAsBytes(const [0]);
+    await second.writeAsBytes(const [0]);
+    final items = [
+      QueueItem.fromHistory(_localEntry('a', first.path))!,
+      QueueItem.fromHistory(_localEntry('b', second.path))!,
+      // 同一首歌在队列里再出现一次，必须保留
+      QueueItem.fromHistory(_localEntry('a', first.path))!,
+    ];
+
+    await harness.controller.playQueue(items, startIndex: 0);
+
+    var state = harness.container.read(playerControllerProvider);
+    expect(state.queue, hasLength(3));
+
+    await harness.controller.playNext();
+    state = harness.container.read(playerControllerProvider);
+    expect(state.queueIndex, 1);
+
+    await harness.controller.playNext();
+    state = harness.container.read(playerControllerProvider);
+    expect(state.queueIndex, 2);
+    expect(state.track?.localPath, first.path);
   });
 }
 
