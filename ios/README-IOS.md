@@ -51,7 +51,7 @@
 | 在国内拉不动依赖 | 构建前设 `FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn` 与 `PUB_HOSTED_URL=https://pub.flutter-io.cn` |
 | 未签名 IPA 装不上 | 未签名 IPA 必须用 AltStore / SideStore / 自签工具安装；免费证书 **7 天**有效，过期要重签 |
 | 换签名重装后播放报「请先在设置中导入并启用音源」 | 网关**令牌**存在钥匙串（`flutter_secure_storage`），钥匙串条目跟签名身份绑定；重签 / 换 Apple ID / debug 与 release 证书不同都会读不到旧值。重新填一次令牌即可。收藏与播放历史走 `shared_preferences`，不受影响 |
-| 桌面点开弹「In iOS 14+, debug mode Flutter apps can only be launched from Flutter tooling…」 | **不是 bug**，是 iOS 14 起对 JIT 的限制：debug 包只能从调试器启动。**Xcode 的 Run 配置已改为 Release**（`Runner.xcscheme` 里 `LaunchAction` 的 `buildConfiguration`），所以 ⌘R 出来的包可以直接点桌面图标；代价是**没有热重载**。要热重载就 `bash tool/run-ios.sh`（debug 包），或临时在 Edit Scheme → Run → Build Configuration 改回 Debug |
+| 桌面点开弹「In iOS 14+, debug mode Flutter apps can only be launched from Flutter tooling…」 | **不是 bug**，是 iOS 14 起对 JIT 的限制：debug 包只能由调试器启动。想点桌面图标就装 release 包：`bash tool/run-ios.sh --release`。Xcode 的 Run 配置保持 **Debug**（为了热重载），所以 **⌘R 出来的是 debug 包，不能点桌面图标** |
 | 装不上 / 灵动岛不出现 | 设备必须是 **iOS 16.2+**（`Activity.request/update/end` 是 16.2 才有的，见下方踩坑表） |
 | 灵动岛不出现 | ① 装好后去 **设置 → 栖弦 → 实时活动** 打开开关（打开后不用重启 App）；② 锁屏也要显示的话，再去 **设置 → 面容 ID 与密码 → 锁定时允许访问 → 实时活动** 打开；③ 看 App 内**「日志」页**的 `live-activity` 标签，会打印开关状态 / 在跑的活动数 / **扩展是否在 `PlugIns` 里** / 发起失败的具体原因 |
 | 按上面做了还是看不到灵动岛 | ★★ **前台运行的 App 永远不会显示自己的实时活动** —— 这是 iOS 的设计，App 在屏幕上时它自己就占着显示区域。**必须按 Home 回到桌面或锁屏**再看。在 App 里截图是看不到的 |
@@ -86,7 +86,16 @@ cd ios && pod install && cd ..
 # 真机调试（需要 Apple 账号签名）。脚本会把 pubspec 的版本名对齐到 tool/ios_version.txt，
 # 手机上显示的就是发版号。`flutter run` 没有 --build-name 参数（只有 flutter build 有），
 # 它读的是 pubspec，所以只能这样同步。
+# 这样出的是 **debug 包**：有热重载，但在 iOS 14+ 只能由调试器启动，不能点桌面图标。
 bash tool/run-ios.sh --full
+
+# 日常使用：出 release 包装到手机，装完可以从桌面直接点开
+bash tool/run-ios.sh --release
+
+# 若上面卡在 "Installing and launching"（连调试器很慢），改成「只构建 + 直接安装」：
+flutter build ios --release
+xcrun devicectl device install app --device <设备UDID> build/ios/iphoneos/Runner.app
+xcrun devicectl device process launch --device <设备UDID> com.cyshine.music
 
 # 只出未签名产物
 VER="$(tr -d '[:space:]' < tool/ios_version.txt)"
