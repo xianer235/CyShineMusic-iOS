@@ -191,3 +191,268 @@ class GatewayHealth {
     );
   }
 }
+
+/// 网关 A 节统一歌曲对象（搜索/榜单/歌单共用）。
+class GatewayTrack {
+  const GatewayTrack({
+    required this.id,
+    required this.source,
+    required this.title,
+    required this.artist,
+    required this.album,
+    required this.duration,
+    this.coverPath,
+    this.extra = const <String, dynamic>{},
+    this.bitrate,
+    this.previewOnly = false,
+    this.url,
+  });
+
+  final String id;
+  final String source;
+  final String title;
+  final String artist;
+  final String album;
+  final int duration;
+  final String? coverPath;
+  final Map<String, dynamic> extra;
+  final String? bitrate;
+  final bool previewOnly;
+  final String? url;
+
+  String get displayArtist => artist.trim().isEmpty ? '未知歌手' : artist.trim();
+  String? get intervalLabel {
+    if (duration <= 0) return null;
+    return '${duration ~/ 60}:${(duration % 60).toString().padLeft(2, '0')}';
+  }
+
+  factory GatewayTrack.fromJson(Map<String, dynamic> json) {
+    final cover = (json['cover'] as String?)?.trim();
+    return GatewayTrack(
+      id: (json['id'] as String?) ?? '',
+      source: (json['source'] as String?) ?? '',
+      title: ((json['title'] as String?) ?? '').trim(),
+      artist: ((json['artist'] as String?) ?? '').trim(),
+      album: ((json['album'] as String?) ?? '').trim(),
+      duration: (json['duration'] as num?)?.toInt() ?? 0,
+      coverPath: (cover == null || cover.isEmpty) ? null : cover,
+      extra: switch (json['extra']) {
+        final Map<String, dynamic> value => value,
+        final Map value => Map<String, dynamic>.from(value),
+        _ => const <String, dynamic>{},
+      },
+      bitrate: (json['bitrate'] as String?)?.trim(),
+      previewOnly: json['previewOnly'] == true,
+      url: (json['url'] as String?)?.trim(),
+    );
+  }
+}
+
+/// 网关歌单卡片。
+class GatewayCollection {
+  const GatewayCollection({
+    required this.id,
+    required this.source,
+    required this.name,
+    required this.coverPath,
+    required this.creator,
+    required this.trackCount,
+    this.kind,
+  });
+
+  final String id;
+  final String source;
+  final String name;
+  final String? coverPath;
+  final String creator;
+  final int trackCount;
+  final String? kind;
+
+  factory GatewayCollection.fromJson(Map<String, dynamic> json) {
+    final cover = (json['cover'] as String?)?.trim();
+    return GatewayCollection(
+      id: (json['id'] as String?) ?? '',
+      source: (json['source'] as String?) ?? '',
+      name: ((json['name'] as String?) ?? '').trim(),
+      coverPath: (cover == null || cover.isEmpty) ? null : cover,
+      creator: ((json['creator'] as String?) ?? '').trim(),
+      trackCount: (json['trackCount'] as num?)?.toInt() ?? 0,
+      kind: (json['kind'] as String?)?.trim(),
+    );
+  }
+}
+
+/// 网关榜单分组。
+class GatewayToplistGroup {
+  const GatewayToplistGroup({
+    required this.source,
+    required this.name,
+    required this.items,
+  });
+
+  final String source;
+  final String name;
+  final List<GatewayToplistItem> items;
+
+  factory GatewayToplistGroup.fromJson(Map<String, dynamic> json) {
+    final raw = json['items'];
+    final items = <GatewayToplistItem>[];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map<String, dynamic>) {
+          items.add(GatewayToplistItem.fromJson(item));
+        } else if (item is Map) {
+          items.add(GatewayToplistItem.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+    return GatewayToplistGroup(
+      source: (json['source'] as String?) ?? '',
+      name: (json['name'] as String?) ?? '',
+      items: items,
+    );
+  }
+}
+
+class GatewayToplistItem {
+  const GatewayToplistItem({
+    required this.id,
+    required this.source,
+    required this.name,
+    this.coverPath,
+    this.updateFrequency,
+  });
+
+  final String id;
+  final String source;
+  final String name;
+  final String? coverPath;
+  final String? updateFrequency;
+
+  factory GatewayToplistItem.fromJson(Map<String, dynamic> json) {
+    final cover = (json['cover'] as String?)?.trim();
+    return GatewayToplistItem(
+      id: (json['id'] as String?) ?? '',
+      source: (json['source'] as String?) ?? '',
+      name: ((json['name'] as String?) ?? '').trim(),
+      coverPath: (cover == null || cover.isEmpty) ? null : cover,
+      updateFrequency: (json['updateFrequency'] as String?)?.trim(),
+    );
+  }
+}
+
+/// `/api/play/{source}/{id}` 的返回（所有平台通用，不只本地库）。
+class GatewayPlayInfo {
+  const GatewayPlayInfo({
+    required this.path,
+    required this.url,
+    required this.bitrate,
+    required this.previewOnly,
+    required this.switchedFrom,
+    this.song,
+  });
+
+  final String path;
+  final String url;
+  final String bitrate;
+  final bool previewOnly;
+  final String switchedFrom;
+  final GatewayTrack? song;
+
+  factory GatewayPlayInfo.fromJson(Map<String, dynamic> json) {
+    final rawSong = json['song'];
+    return GatewayPlayInfo(
+      path: (json['path'] as String?) ?? '',
+      url: (json['url'] as String?) ?? '',
+      bitrate: (json['bitrate'] as String?) ?? '',
+      previewOnly: json['previewOnly'] == true,
+      switchedFrom: (json['switchedFrom'] as String?) ?? '',
+      song: rawSong is Map<String, dynamic>
+          ? GatewayTrack.fromJson(rawSong)
+          : null,
+    );
+  }
+}
+
+/// `/api/downloads` 的返回。
+class GatewayDownloadResult {
+  const GatewayDownloadResult({required this.accepted, required this.skipped});
+  final int accepted;
+  final int skipped;
+
+  factory GatewayDownloadResult.fromJson(Map<String, dynamic> json) {
+    return GatewayDownloadResult(
+      accepted: (json['accepted'] as num?)?.toInt() ?? 0,
+      skipped: (json['skipped'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// `/api/downloads` 队列查询的归一化结果。
+class GatewayDownloadQueue {
+  const GatewayDownloadQueue({
+    required this.tasks,
+    required this.counts,
+    required this.total,
+    required this.hasMore,
+    required this.progressMode,
+  });
+
+  final List<GatewayDownloadTask> tasks;
+  final Map<String, int> counts;
+  final int total;
+  final bool hasMore;
+  final String progressMode;
+
+  factory GatewayDownloadQueue.fromJson(Map<String, dynamic> json) {
+    final rawTasks = json['tasks'];
+    final tasks = <GatewayDownloadTask>[];
+    if (rawTasks is List) {
+      for (final item in rawTasks) {
+        if (item is Map<String, dynamic>) {
+          tasks.add(GatewayDownloadTask.fromJson(item));
+        } else if (item is Map) {
+          tasks.add(GatewayDownloadTask.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+    final rawCounts = json['counts'];
+    return GatewayDownloadQueue(
+      tasks: tasks,
+      counts: switch (rawCounts) {
+        final Map<String, int> value => value,
+        final Map value => value.map((k, v) => MapEntry('$k', (v as num).toInt())),
+        _ => const <String, int>{},
+      },
+      total: (json['total'] as num?)?.toInt() ?? 0,
+      hasMore: json['hasMore'] == true,
+      progressMode: (json['progressMode'] as String?) ?? 'status',
+    );
+  }
+}
+
+class GatewayDownloadTask {
+  const GatewayDownloadTask({
+    required this.id,
+    required this.title,
+    required this.artist,
+    required this.status,
+    this.error,
+  });
+
+  final String id;
+  final String title;
+  final String artist;
+  final String status;
+  final String? error;
+
+  factory GatewayDownloadTask.fromJson(Map<String, dynamic> json) {
+    return GatewayDownloadTask(
+      id: (json['id'] as String?) ?? '',
+      title: (json['title'] as String?) ?? '',
+      artist: (json['artist'] as String?) ?? '',
+      status: (json['status'] as String?) ?? '',
+      error: (json['error'] as String?)?.trim(),
+    );
+  }
+}

@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../gateway/gateway_client.dart';
-import '../gateway/gateway_models.dart';
 import '../models/enums.dart';
 import '../models/music_info.dart';
 import '../models/music_url.dart';
@@ -17,6 +16,9 @@ typedef MusicSourceUrlConsumer<T> =
 /// 内置 NAS 音源的记录 id。用户导入的脚本 id 由脚本自己声明，
 /// 用这个固定值避免撞车。
 const String kNasSourceRecordId = 'nas-gateway';
+
+/// 网关播放在线曲目时用的记录 id，与 NAS 那条区分开。
+const String kGatewaySourceRecordId = 'musicdl-gateway';
 
 /// 播放器把 NAS 库当作一个"内置音源"来看待。
 ///
@@ -34,6 +36,30 @@ final MusicSourceRecord _nasSourceRecord = MusicSourceRecord(
   importedAt: DateTime.fromMillisecondsSinceEpoch(0),
   updatedAt: DateTime.fromMillisecondsSinceEpoch(0),
   capabilities: const {
+    MusicSource.nas: [Quality.flac, Quality.k320, Quality.k128],
+  },
+);
+
+/// 配了网关之后，五个在线平台也走网关取播放地址（网关负责预检与换源）。
+///
+/// 单独起一条记录是为了让失败提示说人话：在线曲目失败了不该显示
+/// "NAS 音乐库"，那会让人以为播的是本地文件。
+final MusicSourceRecord _gatewaySourceRecord = MusicSourceRecord(
+  id: kGatewaySourceRecordId,
+  name: 'music-dl 网关',
+  description: '经网关预检并换源后播放',
+  author: 'musicdl-gateway',
+  homepage: '',
+  version: '',
+  origin: 'builtin',
+  importedAt: DateTime.fromMillisecondsSinceEpoch(0),
+  updatedAt: DateTime.fromMillisecondsSinceEpoch(0),
+  capabilities: const {
+    MusicSource.wy: [Quality.flac, Quality.k320, Quality.k128],
+    MusicSource.tx: [Quality.flac, Quality.k320, Quality.k128],
+    MusicSource.kg: [Quality.flac, Quality.k320, Quality.k128],
+    MusicSource.kw: [Quality.flac, Quality.k320, Quality.k128],
+    MusicSource.mg: [Quality.flac, Quality.k320, Quality.k128],
     MusicSource.nas: [Quality.flac, Quality.k320, Quality.k128],
   },
 );
@@ -79,6 +105,10 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
     // NAS 曲目的音质由源文件本身决定（网关不转码），直接取元信息里的。
     if (music.source == MusicSource.nas) return music.bestQuality;
 
+    // 配了网关时音质由上游决定，网关不转码；直接取搜索结果里的音质，
+    // 不再依赖 JS 音源脚本声明的能力（那正是"没配置音源"提示的来源）。
+    if (_ref.read(gatewayClientProvider) != null) return music.bestQuality;
+
     final sourceState = await _ref.read(musicSourceControllerProvider.future);
     final enabled = sourceState.enabledRecords;
     if (enabled.isEmpty) {
@@ -105,10 +135,13 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
     bool Function()? isCancelled,
     bool Function(Object error)? shouldFallbackOnConsumerError,
   }) async {
-    // NAS 库不经过 JS 音源：播放地址由网关直接签发，一次 HTTP 就够，
-    // 没有"换源"可言，所以不走下面的脚本循环。
-    if (music.source == MusicSource.nas) {
-      return _useNasGateway(
+    // 配了网关时，所有平台的播放地址都由网关签发（B1 含预检与换源），
+    // 不再走 JS 音源脚本 —— 这是"没配置音源"提示的根治点。
+    // 没配网关时保留底座原有的 JS 音源链路，不影响通用播放器能力。
+    final client = _ref.read(gatewayClientProvider);
+    if (client != null) {
+      return _useGateway(
+        client: client,
         music: music,
         quality: quality,
         use: use,
@@ -213,31 +246,41 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
     throw MusicSourceFallbackException(failures);
   }
 
-  /// NAS 曲目：向网关换一个带签名、10 分钟有效的播放地址。
+  /// 向网关换一个带签名、10 分钟有效的播放地址。
   ///
-  /// 本地文件必然可播（就在 NAS 上），所以没有"预检—换源"的过程；
-  /// 失败只可能是网关不可用或令牌失效，如实报出来即可。
-  Future<MusicSourceFallbackResult<T>> _useNasGateway<T>({
+  /// NAS 曲目走本地特化接口（跳过预检，秒开）；在线平台曲目走 B1
+  /// （网关做 inspect 预检与 score≥0.75 的换源）。两者返回的流地址
+  /// 形状一致，播放器不区分。
+  Future<MusicSourceFallbackResult<T>> _useGateway<T>({
+    required GatewayClient client,
     required MusicInfo music,
     required Quality quality,
     required MusicSourceUrlConsumer<T> use,
     bool Function()? isCancelled,
   }) async {
-    final client = _ref.read(gatewayClientProvider);
-    if (client == null) {
-      throw const MusicSourceRuntimeException(
-        '还没配置 NAS 网关，请到「设置 → 音乐库网关」填写地址和令牌',
-      );
-    }
-
-    final NasPlayInfo info;
+    late final String uri;
     try {
-      info = await client.playUrl(music.id);
+      if (music.source == MusicSource.nas) {
+        final info = await client.playUrl(music.id);
+        uri = client.streamUri(info);
+      } else {
+        final info = await client.playAny(
+          source: _gatewaySourceCode(music.source),
+          id: music.id,
+          name: music.name,
+          artist: music.singer,
+          album: music.meta.albumName,
+          duration: _durationSeconds(music.interval),
+          extra: _playExtra(music),
+        );
+        // 用自己配置的地址 + 相对路径，绕开反代 X-Forwarded-Proto 漏配。
+        uri = info.path.isNotEmpty ? '${client.baseUrl}${info.path}' : info.url;
+      }
     } on GatewayException catch (error) {
       await AppLogger.write(
         'music-source',
-        'nas resolve failed kind=${error.kind.name} song=${music.name}: '
-            '${error.message}',
+        'gateway resolve failed kind=${error.kind.name} '
+            'source=${music.source.code} song=${music.name}: ${error.message}',
       );
       throw MusicSourceRuntimeException(error.displayMessage);
     }
@@ -245,22 +288,54 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
     if (isCancelled?.call() ?? false) {
       throw const MusicSourceFallbackCancelledException();
     }
-
-    final uri = client.streamUri(info);
     if (uri.trim().isEmpty) {
       throw const MusicSourceRuntimeException('网关没有返回播放地址');
     }
 
+    // NAS 曲目用 NAS 那条记录，在线曲目用网关那条，失败提示才不会串味。
+    final record =
+        music.source == MusicSource.nas ? _nasSourceRecord : _gatewaySourceRecord;
     final value = await use(
-      _nasSourceRecord,
+      record,
       MusicUrl(url: uri, type: quality),
     );
     return MusicSourceFallbackResult(
-      source: _nasSourceRecord,
+      source: record,
       value: value,
-      attemptedSourceIds: const [kNasSourceRecordId],
+      attemptedSourceIds: [record.id],
     );
   }
+}
+
+/// App 平台代码 → music-dl 平台代码。
+/// 五个内置平台的 code 与 music-dl 的 source 不同名，这里做映射。
+String _gatewaySourceCode(MusicSource source) => switch (source) {
+      MusicSource.wy => 'netease',
+      MusicSource.tx => 'qq',
+      MusicSource.kg => 'kugou',
+      MusicSource.kw => 'kuwo',
+      MusicSource.mg => 'migu',
+      MusicSource.nas => 'local',
+      _ => source.code,
+    };
+
+/// 播放要用的 extra 放在 MusicInfo.raw 里（由网关搜索结果转换时写入）。
+Map<String, dynamic>? _playExtra(MusicInfo music) {
+  final raw = music.raw['extra'];
+  if (raw is Map<String, dynamic> && raw.isNotEmpty) return raw;
+  if (raw is Map && raw.isNotEmpty) return Map<String, dynamic>.from(raw);
+  return null;
+}
+
+/// "m:ss" → 秒。网关预检用它算码率，缺了不影响播放。
+int? _durationSeconds(String? interval) {
+  if (interval == null || interval.isEmpty) return null;
+  final parts = interval.split(':');
+  if (parts.length != 2) return null;
+  final m = int.tryParse(parts[0]);
+  final s = int.tryParse(parts[1]);
+  if (m == null || s == null) return null;
+  return m * 60 + s;
 }
 
 class MusicSourceFallbackResult<T> {

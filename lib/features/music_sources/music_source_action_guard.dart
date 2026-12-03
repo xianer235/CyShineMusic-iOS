@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/gateway/gateway_client.dart';
 import '../../core/models/download_capabilities.dart';
 import '../../core/models/enums.dart';
 import '../../core/music_sources/music_source_controller.dart';
@@ -14,6 +15,11 @@ Future<bool> ensureOnlineMusicSourcesAvailable(
   Iterable<MusicSource> sources,
 ) async {
   final container = ProviderScope.containerOf(context, listen: false);
+
+  // 配了网关时，播放/下载地址解析都走网关 B1，与 JS 音源无关，
+  // 直接放行。这是"点什么都提示没有配置音源"的根治点。
+  if (container.read(gatewayClientProvider) != null) return true;
+
   var capabilities = container.read(downloadCapabilitiesProvider).valueOrNull;
   if (capabilities == null) {
     try {

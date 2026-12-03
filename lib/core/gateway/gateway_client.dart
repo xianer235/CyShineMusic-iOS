@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -108,6 +110,256 @@ class GatewayClient {
       '/api/play/local/${Uri.encodeComponent(trackId)}',
     );
     return NasPlayInfo.fromJson(json);
+  }
+
+  // ---- A 探索接口 ----
+
+  /// 搜索。sources 是 music-dl 平台代码（netease/qq/kugou/kuwo/migu）。
+  Future<({List<GatewayTrack> songs, List<GatewayCollection> collections, int total})> search({
+    required String query,
+    String type = 'song',
+    List<String> sources = const [],
+    int page = 1,
+  }) async {
+    final params = <String, dynamic>{
+      'q': query,
+      'type': type,
+      'page': page,
+    };
+    for (final s in sources) {
+      params.update('sources', (v) => '$v,$s', ifAbsent: () => s);
+    }
+    final json = await _getJson('/api/search', query: params);
+    final songs = <GatewayTrack>[];
+    final rawSongs = json['songs'];
+    if (rawSongs is List) {
+      for (final item in rawSongs) {
+        if (item is Map<String, dynamic>) {
+          songs.add(GatewayTrack.fromJson(item));
+        } else if (item is Map) {
+          songs.add(GatewayTrack.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+    final collections = <GatewayCollection>[];
+    final rawCols = json['collections'];
+    if (rawCols is List) {
+      for (final item in rawCols) {
+        if (item is Map<String, dynamic>) {
+          collections.add(GatewayCollection.fromJson(item));
+        } else if (item is Map) {
+          collections.add(GatewayCollection.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+    return (songs: songs, collections: collections, total: (json['total'] as num?)?.toInt() ?? 0);
+  }
+
+  /// 歌单/榜单详情的曲目（支持分页）。
+  Future<({List<GatewayTrack> songs, int total, int totalPages})> playlistTracks({
+    required String source,
+    required String id,
+    int page = 1,
+  }) async {
+    final json = await _getJson(
+      '/api/playlists/${Uri.encodeComponent(source)}/${Uri.encodeComponent(id)}',
+      query: {'page': page},
+    );
+    return _parseTrackPage(json);
+  }
+
+  Future<({List<GatewayTrack> songs, int total, int totalPages})> toplistTracks({
+    required String source,
+    required String id,
+    int page = 1,
+  }) async {
+    final json = await _getJson(
+      '/api/toplists/${Uri.encodeComponent(source)}/${Uri.encodeComponent(id)}',
+      query: {'page': page},
+    );
+    return _parseTrackPage(json);
+  }
+
+  Future<List<GatewayToplistGroup>> toplists() async {
+    final json = await _getJson('/api/toplists');
+    final raw = json['groups'];
+    final out = <GatewayToplistGroup>[];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map<String, dynamic>) {
+          out.add(GatewayToplistGroup.fromJson(item));
+        } else if (item is Map) {
+          out.add(GatewayToplistGroup.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+    return out;
+  }
+
+  Future<List<GatewayCollection>> recommend() async => _collections('/api/recommend');
+  Future<List<GatewayCollection>> userPlaylists() async => _collections('/api/user-playlists');
+
+  Future<List<GatewayCollection>> _collections(String path) async {
+    final json = await _getJson(path);
+    final raw = json['collections'];
+    final out = <GatewayCollection>[];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map<String, dynamic>) {
+          out.add(GatewayCollection.fromJson(item));
+        } else if (item is Map) {
+          out.add(GatewayCollection.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+    return out;
+  }
+
+  // ---- B 播放 / 歌词 ----
+
+  /// 任意平台的播放地址。这是 App 摆脱 JS 音源的关键入口。
+  Future<GatewayPlayInfo> playAny({
+    required String source,
+    required String id,
+    String? name,
+    String? artist,
+    String? album,
+    int? duration,
+    Map<String, dynamic>? extra,
+  }) async {
+    final params = <String, dynamic>{};
+    if (name != null) params['name'] = name;
+    if (artist != null) params['artist'] = artist;
+    if (album != null) params['album'] = album;
+    if (duration != null && duration > 0) params['duration'] = duration;
+    if (extra != null && extra.isNotEmpty) {
+      params['extra'] = Uri.encodeComponent(_jsonEncode(extra));
+    }
+    final json = await _getJson(
+      '/api/play/${Uri.encodeComponent(source)}/${Uri.encodeComponent(id)}',
+      query: params,
+    );
+    return GatewayPlayInfo.fromJson(json);
+  }
+
+  Future<String?> lyric({
+    required String source,
+    required String id,
+    String? name,
+    String? artist,
+  }) async {
+    final params = <String, dynamic>{};
+    if (name != null) params['name'] = name;
+    if (artist != null) params['artist'] = artist;
+    final json = await _getJson(
+      '/api/lyric/${Uri.encodeComponent(source)}/${Uri.encodeComponent(id)}',
+      query: params,
+    );
+    return json['lrc'] as String?;
+  }
+
+  Future<void> reportPlayFailure(String source, String id, String reason) async {
+    try {
+      await _postJson(
+        '/api/play-feedback',
+        body: {'source': source, 'id': id, 'reason': reason},
+      );
+    } on GatewayException {
+      // 上报失败不能影响播放流程。
+    }
+  }
+
+  // ---- C 存到 NAS ----
+
+  Future<GatewayDownloadResult> saveToNas(List<GatewayTrack> songs) async {
+    final json = await _postJson('/api/downloads', body: {
+      'songs': songs
+          .map((s) => {
+                'id': s.id,
+                'source': s.source,
+                'title': s.title,
+                'artist': s.artist,
+                'album': s.album,
+                'cover': s.coverPath ?? '',
+                'extra': _jsonEncode(s.extra),
+              })
+          .toList(),
+    });
+    return GatewayDownloadResult.fromJson(json);
+  }
+
+  Future<GatewayDownloadQueue> downloadQueue({String? status, int page = 1}) async {
+    final params = <String, dynamic>{'page': page};
+    if (status != null && status.isNotEmpty) params['status'] = status;
+    final json = await _getJson('/api/downloads', query: params);
+    return GatewayDownloadQueue.fromJson(json);
+  }
+
+  Future<void> downloadAction(String id, String action) async {
+    await _postJson('/api/downloads/${Uri.encodeComponent(id)}/$action');
+  }
+
+  Future<void> refreshLibrary() async {
+    await _postJson('/api/library/refresh');
+  }
+
+  // ---- 内部工具 ----
+
+  ({List<GatewayTrack> songs, int total, int totalPages}) _parseTrackPage(
+    Map<String, dynamic> json,
+  ) {
+    final songs = <GatewayTrack>[];
+    final raw = json['songs'];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map<String, dynamic>) {
+          songs.add(GatewayTrack.fromJson(item));
+        } else if (item is Map) {
+          songs.add(GatewayTrack.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+    return (
+      songs: songs,
+      total: (json['total'] as num?)?.toInt() ?? songs.length,
+      totalPages: (json['totalPages'] as num?)?.toInt() ?? 1,
+    );
+  }
+
+  String _jsonEncode(Map<String, dynamic> value) =>
+      const JsonEncoder().convert(value);
+
+  Future<Map<String, dynamic>> _postJson(
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    final Response<dynamic> response;
+    try {
+      response = await _dio.post<dynamic>(
+        path,
+        data: body,
+        options: Options(
+          headers: {'Authorization': 'Bearer ${config.token}'},
+          validateStatus: (_) => true,
+        ),
+      );
+    } on DioException catch (error) {
+      throw _mapDioError(error);
+    }
+    final status = response.statusCode ?? 0;
+    final data = response.data;
+    if (status == 401) {
+      throw const GatewayException(GatewayErrorKind.unauthorized, '令牌不正确', statusCode: 401);
+    }
+    if (status == 404) {
+      throw const GatewayException(GatewayErrorKind.notFound, '网关镜像版本过旧，请升级到 0.3.0 以上', statusCode: 404);
+    }
+    if (status < 200 || status >= 300) {
+      throw _mapErrorBody(status, data);
+    }
+    if (data is Map<String, dynamic>) return data;
+    if (data is Map) return Map<String, dynamic>.from(data);
+    return <String, dynamic>{};
   }
 
   /// 优先用自己配置的地址 + 相对路径，而不是网关推断的绝对地址。
