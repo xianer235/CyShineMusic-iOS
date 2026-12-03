@@ -167,15 +167,63 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
     }
   }
 
-  /// 整单存到 NAS：按 100 首分批，中途失败也把已成功的数量报出来。
+  /// 整单存到 NAS。
+  ///
+  /// 先问一句再动手：一个歌单动辄上百首、占满 NAS 磁盘，误触代价太大。
+  /// 确认后优先走 container（上游一次认下整单），失败再退回逐首分批 ——
+  /// 用户既然点了，就要尽力把这件事做完，而不是甩一句"失败"。
   Future<void> _saveAll() async {
     final client = ref.read(gatewayClientProvider);
-    if (client == null || _songs.isEmpty || _savingAll) return;
+    if (client == null || _savingAll || _songs.isEmpty) return;
+
+    final totalHint = _total > 0 ? _total : _songs.length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('全部存到 NAS'),
+        content: Text(
+          '把这个歌单的 $totalHint 首全部存到 NAS？\n\n提交后在 NAS 后台排队下载，可以离开这个页面。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text('存 $totalHint 首'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
 
     setState(() => _savingAll = true);
+
+    GatewayException? containerFailure;
+    try {
+      final result = await client.saveContainer(
+        kind: widget.kind,
+        source: widget.source,
+        id: widget.id,
+      );
+      if (!mounted) return;
+      setState(() => _savingAll = false);
+      showAppToast(
+        context,
+        _containerMessage(result),
+        type: result.accepted > 0 ? AppToastType.success : AppToastType.info,
+      );
+      return;
+    } on GatewayException catch (error) {
+      // 网关明确报错（4xx/5xx、解析失败）才降级；网络断开时逐首也不会成功，
+      // 但试一次的成本很低，而且能给出更具体的错误。
+      containerFailure = error;
+    }
+
     var accepted = 0;
     var skipped = 0;
-    String? failure;
+    String? batchFailure;
     try {
       for (var start = 0; start < _songs.length; start += _saveBatch) {
         final end = (start + _saveBatch).clamp(0, _songs.length);
@@ -185,24 +233,45 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
         skipped += result.skipped;
       }
     } on GatewayException catch (error) {
-      failure = error.displayMessage;
+      batchFailure = error.displayMessage;
     } finally {
       if (mounted) setState(() => _savingAll = false);
     }
 
     if (!mounted) return;
-    if (failure != null && accepted == 0) {
-      showAppToast(context, failure, type: AppToastType.error);
+    if (batchFailure != null && accepted == 0) {
+      showAppToast(
+        context,
+        '整单入队失败，逐首提交也失败了：$batchFailure',
+        type: AppToastType.error,
+      );
       return;
     }
-    final buffer = StringBuffer('已加入存歌队列 $accepted 首');
-    if (skipped > 0) buffer.write('，跳过 $skipped 首');
-    if (failure != null) buffer.write('（中途失败：$failure）');
+
+    final buffer = StringBuffer('整单入队失败，已改用逐首提交：新增 $accepted 首');
+    if (skipped > 0) buffer.write('，跳过 $skipped 首（已存在）');
+    // 逐首提交只能覆盖已经翻到的页；没翻到的部分要说清楚，
+    // 避免用户以为整单都进了队列。
+    if (_total > _songs.length) buffer.write('（仅提交已加载的 ${_songs.length} 首）');
+    if (batchFailure != null) {
+      buffer.write('，中途失败：$batchFailure');
+    } else {
+      buffer.write('（原因：${containerFailure.displayMessage}）');
+    }
     showAppToast(
       context,
       buffer.toString(),
-      type: failure == null ? AppToastType.success : AppToastType.warning,
+      type: batchFailure == null ? AppToastType.warning : AppToastType.error,
     );
+  }
+
+  String _containerMessage(GatewayContainerResult result) {
+    if (result.accepted == 0 && result.skipped > 0) {
+      return '这 ${result.skipped} 首都已经在库里了';
+    }
+    final buffer = StringBuffer('已提交 ${result.accepted} 首到存歌队列');
+    if (result.skipped > 0) buffer.write('，跳过 ${result.skipped} 首（已存在）');
+    return buffer.toString();
   }
 
   /// 播完自动续播。理由同探索页：播放队列绑下载历史，在线曲目进不去。

@@ -302,7 +302,9 @@ class GatewayToplistGroup {
         if (item is Map<String, dynamic>) {
           items.add(GatewayToplistItem.fromJson(item));
         } else if (item is Map) {
-          items.add(GatewayToplistItem.fromJson(Map<String, dynamic>.from(item)));
+          items.add(
+            GatewayToplistItem.fromJson(Map<String, dynamic>.from(item)),
+          );
         }
       }
     }
@@ -412,7 +414,9 @@ class GatewayDownloadQueue {
         if (item is Map<String, dynamic>) {
           tasks.add(GatewayDownloadTask.fromJson(item));
         } else if (item is Map) {
-          tasks.add(GatewayDownloadTask.fromJson(Map<String, dynamic>.from(item)));
+          tasks.add(
+            GatewayDownloadTask.fromJson(Map<String, dynamic>.from(item)),
+          );
         }
       }
     }
@@ -421,7 +425,9 @@ class GatewayDownloadQueue {
       tasks: tasks,
       counts: switch (rawCounts) {
         final Map<String, int> value => value,
-        final Map value => value.map((k, v) => MapEntry('$k', (v as num).toInt())),
+        final Map value => value.map(
+          (k, v) => MapEntry('$k', (v as num).toInt()),
+        ),
         _ => const <String, int>{},
       },
       total: (json['total'] as num?)?.toInt() ?? 0,
@@ -453,6 +459,147 @@ class GatewayDownloadTask {
       artist: (json['artist'] as String?) ?? '',
       status: (json['status'] as String?) ?? '',
       error: (json['error'] as String?)?.trim(),
+    );
+  }
+}
+
+/// `/api/downloads/container` 的返回（整单入队）。
+///
+/// `total` 是上游认下的整单曲目数，比 `accepted + skipped` 更能说明
+/// "整单有没有被完整收下"；缺省时按两者之和兜底。
+class GatewayContainerResult {
+  const GatewayContainerResult({
+    required this.accepted,
+    required this.skipped,
+    required this.total,
+  });
+
+  final int accepted;
+  final int skipped;
+  final int total;
+
+  factory GatewayContainerResult.fromJson(Map<String, dynamic> json) {
+    final accepted = (json['accepted'] as num?)?.toInt() ?? 0;
+    final skipped = (json['skipped'] as num?)?.toInt() ?? 0;
+    return GatewayContainerResult(
+      accepted: accepted,
+      skipped: skipped,
+      total: (json['total'] as num?)?.toInt() ?? accepted + skipped,
+    );
+  }
+}
+
+/// `/api/selfcheck` 里的单项结果。
+///
+/// `failure` 只有两种取值：`request`（请求就没成功）和 `structure`
+/// （请求成功但页面里解析不出东西）。分开是因为下一步完全不同：
+/// 前者查网络/登录，后者只能更新网关镜像。
+class GatewaySelfCheckItem {
+  const GatewaySelfCheckItem({
+    required this.name,
+    required this.pass,
+    required this.detail,
+    required this.failure,
+  });
+
+  final String name;
+  final bool pass;
+  final String detail;
+  final String failure;
+
+  /// 上游页面结构变了，解析规则要跟着改。
+  bool get isStructureFailure => !pass && failure == 'structure';
+
+  /// 请求层失败，通常是上游没起来或登录态失效。
+  bool get isRequestFailure => !pass && failure == 'request';
+
+  factory GatewaySelfCheckItem.fromJson(Map<String, dynamic> json) {
+    return GatewaySelfCheckItem(
+      name: ((json['name'] as String?) ?? '').trim(),
+      pass: json['pass'] == true,
+      detail: ((json['detail'] as String?) ?? '').trim(),
+      failure: ((json['failure'] as String?) ?? '').trim(),
+    );
+  }
+}
+
+/// `/api/selfcheck` 的返回。
+class GatewaySelfCheck {
+  const GatewaySelfCheck({
+    required this.status,
+    required this.passed,
+    required this.total,
+    required this.results,
+  });
+
+  final String status;
+  final int passed;
+  final int total;
+  final List<GatewaySelfCheckItem> results;
+
+  bool get allPassed => total > 0 && passed >= total;
+  bool get hasStructureFailure =>
+      results.any((item) => item.isStructureFailure);
+
+  factory GatewaySelfCheck.fromJson(Map<String, dynamic> json) {
+    final raw = json['results'];
+    final results = <GatewaySelfCheckItem>[];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map<String, dynamic>) {
+          results.add(GatewaySelfCheckItem.fromJson(item));
+        } else if (item is Map) {
+          results.add(
+            GatewaySelfCheckItem.fromJson(Map<String, dynamic>.from(item)),
+          );
+        }
+      }
+    }
+    return GatewaySelfCheck(
+      status: (json['status'] as String?) ?? 'unknown',
+      passed: (json['passed'] as num?)?.toInt() ?? 0,
+      total: (json['total'] as num?)?.toInt() ?? results.length,
+      results: results,
+    );
+  }
+}
+
+/// music-dl 里的"集合"（`/api/library/collections`）。
+///
+/// 与网关 A 节的 [GatewayCollection] 不是一回事：那边是上游平台上的
+/// 歌单/榜单卡片，这边是 music-dl 自己库里的集合（导入过的整单）。
+class NasCollection {
+  const NasCollection({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.coverPath,
+    required this.kind,
+    required this.source,
+    required this.trackCount,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String name;
+  final String description;
+  final String? coverPath;
+  final String kind;
+  final String source;
+  final int trackCount;
+  final String createdAt;
+
+  factory NasCollection.fromJson(Map<String, dynamic> json) {
+    final cover = (json['cover'] as String?)?.trim();
+    return NasCollection(
+      id: (json['id'] as String?) ?? '',
+      name: ((json['name'] as String?) ?? '').trim(),
+      description: ((json['description'] as String?) ?? '').trim(),
+      coverPath: (cover == null || cover.isEmpty) ? null : cover,
+      kind: ((json['kind'] as String?) ?? '').trim(),
+      source: ((json['source'] as String?) ?? '').trim(),
+      trackCount: (json['trackCount'] as num?)?.toInt() ?? 0,
+      createdAt: ((json['createdAt'] as String?) ?? '').trim(),
     );
   }
 }

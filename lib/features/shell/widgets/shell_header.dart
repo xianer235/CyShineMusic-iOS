@@ -73,6 +73,8 @@ class ShellHeader extends ConsumerWidget {
   /// 深链直接打开，栈里没有上一页时 pop 会退出 App。
   String? _backLocationFor(String location) {
     if (location == '/playlists/import') return playlistBackLocation;
+    if (location == '/nas/collections') return '/nas';
+    if (location.startsWith('/nas/collections/')) return '/nas/collections';
     if (location == '/gateway/downloads' ||
         location == '/gateway/playlist' ||
         location == '/gateway/toplist') {
@@ -92,6 +94,8 @@ class ShellHeader extends ConsumerWidget {
     if (location.startsWith('/playlists/')) return '歌单详情';
     if (location == '/songs/search') return '搜索本地歌曲';
     if (location == '/nas') return 'NAS 音乐库';
+    if (location == '/nas/collections') return '集合';
+    if (location.startsWith('/nas/collections/')) return '集合曲目';
     if (location == '/gateway') return '探索全网';
     if (location == '/gateway/downloads') return '存歌队列';
     if (location == '/gateway/playlist') return '歌单详情';

@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/gateway/gateway_client.dart';
 import '../../core/gateway/gateway_config.dart';
@@ -31,6 +34,16 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
   /// 探测结果对应的明确指引，避免用户只看到一句英文。
   String? _probeHint;
 
+  /// 「关于」区块的健康信息（版本 / 上游 / 登录态）。
+  GatewayHealth? _about;
+  bool _aboutLoading = false;
+  String? _aboutError;
+
+  /// 「解析自检」结果。
+  GatewaySelfCheck? _selfCheck;
+  bool _selfCheckRunning = false;
+  String? _selfCheckError;
+
   @override
   void initState() {
     super.initState();
@@ -51,6 +64,73 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
       _urlController.text = config.baseUrl;
       _tokenController.text = config.token;
     });
+    if (config.isConfigured) unawaited(_loadAbout());
+  }
+
+  /// 读网关概况。失败只影响这一块，不打断设置本身。
+  Future<void> _loadAbout() async {
+    final client = ref.read(gatewayClientProvider);
+    if (client == null || _aboutLoading) return;
+    setState(() {
+      _aboutLoading = true;
+      _aboutError = null;
+    });
+    try {
+      final health = await client.health();
+      if (!mounted) return;
+      setState(() {
+        _about = health;
+        _aboutLoading = false;
+      });
+    } on GatewayException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _aboutError = error.displayMessage;
+        _aboutLoading = false;
+      });
+    }
+  }
+
+  /// 跑解析自检。耗时可能到一分钟，期间按钮保持 loading。
+  Future<void> _runSelfCheck() async {
+    final client = ref.read(gatewayClientProvider);
+    if (client == null) {
+      showAppToast(context, '先保存网关地址和令牌', type: AppToastType.warning);
+      return;
+    }
+    setState(() {
+      _selfCheckRunning = true;
+      _selfCheckError = null;
+    });
+    try {
+      final result = await client.selfcheck();
+      if (!mounted) return;
+      setState(() => _selfCheck = result);
+    } on GatewayException catch (error) {
+      if (!mounted) return;
+      setState(() => _selfCheckError = error.displayMessage);
+    } finally {
+      if (mounted) setState(() => _selfCheckRunning = false);
+    }
+  }
+
+  /// 打开网关自带的诊断页（`{baseUrl}/player`）。
+  Future<void> _openGatewayPage() async {
+    final base = ref.read(gatewayConfigProvider).valueOrNull?.baseUrl ?? '';
+    if (base.isEmpty) {
+      showAppToast(context, '还没有保存网关地址', type: AppToastType.warning);
+      return;
+    }
+    final uri = Uri.parse('$base/player');
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened && mounted) {
+        showAppToast(context, '打不开浏览器，地址：$uri', type: AppToastType.error);
+      }
+    } on Object catch (error) {
+      if (!mounted) return;
+      showAppToast(context, '打开失败：$error', type: AppToastType.error);
+    }
   }
 
   GatewayConfig? _draftConfig() {
@@ -139,7 +219,14 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
           .save(GatewayConfig(baseUrl: normalized, token: token));
       if (!mounted) return;
       _urlController.text = normalized;
-      setState(() => _saving = false);
+      setState(() {
+        _saving = false;
+        // 换了地址/令牌，旧的健康信息和自检结果都不再可信。
+        _about = null;
+        _aboutError = null;
+        _selfCheck = null;
+        _selfCheckError = null;
+      });
       showAppToast(context, '已保存', type: AppToastType.success);
     } on Object catch (error) {
       if (!mounted) return;
@@ -157,12 +244,30 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
       _health = null;
       _probeError = null;
       _probeHint = null;
+      _about = null;
+      _aboutError = null;
+      _selfCheck = null;
+      _selfCheckError = null;
     });
     showAppToast(context, '已清除网关配置');
   }
 
   @override
   Widget build(BuildContext context) {
+    // 配置存好之后 gatewayClientProvider 才会出现；据此补拉一次概况，
+    // 免得上一次调用因为 client 还是 null 而一直空着。
+    ref.listen<GatewayClient?>(gatewayClientProvider, (previous, next) {
+      if (next == null || identical(previous, next)) return;
+      // 地址或令牌变了，旧的概况立刻作废，按新客户端重读一次。
+      if (mounted) {
+        setState(() {
+          _about = null;
+          _aboutError = null;
+        });
+      }
+      unawaited(_loadAbout());
+    });
+
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final saved = ref.watch(gatewayConfigProvider).valueOrNull;
@@ -261,8 +366,321 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
               TextButton(onPressed: _clear, child: const Text('清除')),
             ],
           ),
+          const SizedBox(height: 26),
+          _SectionHeader(title: '解析自检', theme: theme),
+          const SizedBox(height: 8),
+          _SelfCheckCard(
+            running: _selfCheckRunning,
+            result: _selfCheck,
+            error: _selfCheckError,
+            onRun: _runSelfCheck,
+          ),
+          const SizedBox(height: 26),
+          _SectionHeader(title: '关于', theme: theme),
+          const SizedBox(height: 8),
+          _AboutCard(
+            baseUrl: saved.baseUrl,
+            health: _about,
+            loading: _aboutLoading,
+            error: _aboutError,
+            onReload: _loadAbout,
+            onOpenPage: _openGatewayPage,
+          ),
         ],
       ],
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader({required this.title, required this.theme});
+
+  final String title;
+  final ThemeData theme;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      title,
+      style: theme.textTheme.titleSmall?.copyWith(
+        fontWeight: FontWeight.w600,
+        color: theme.colorScheme.onSurface,
+      ),
+    );
+  }
+}
+
+/// 解析自检结果。
+///
+/// 失败项单独标红并给出"下一步"：`structure` 失败只能更新网关镜像，
+/// `request` 失败先查 NAS 上的 music-dl 是否在跑 —— 两种情况用户能做的事
+/// 完全不同，用同一句话糊过去只会浪费时间。
+class _SelfCheckCard extends StatelessWidget {
+  const _SelfCheckCard({
+    required this.running,
+    required this.result,
+    required this.error,
+    required this.onRun,
+  });
+
+  final bool running;
+  final GatewaySelfCheck? result;
+  final String? error;
+  final Future<void> Function() onRun;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final check = result;
+    final failed = check == null ? 0 : check.total - check.passed;
+    final tone = error != null || failed > 0 ? scheme.error : scheme.primary;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                check == null
+                    ? Icons.fact_check_outlined
+                    : (failed == 0
+                          ? Icons.verified_outlined
+                          : Icons.report_gmailerrorred_outlined),
+                size: 20,
+                color: check == null ? scheme.onSurfaceVariant : tone,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  check == null
+                      ? '检查网关能不能正常解析上游页面'
+                      : (failed == 0
+                            ? '全部通过（${check.passed}/${check.total}）'
+                            : '${check.passed}/${check.total} 通过'),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: running ? null : () => onRun(),
+                child: Text(
+                  running ? '检测中…' : (check == null ? '开始检测' : '重新检测'),
+                ),
+              ),
+            ],
+          ),
+          if (running) ...[
+            const SizedBox(height: 6),
+            const LinearProgressIndicator(minHeight: 3),
+            const SizedBox(height: 6),
+            Text(
+              '要串行跑搜索、榜单、本地库三项，最长约一分钟。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          if (error != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              error!,
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '没拿到自检结果：先确认网关地址能打开，再点「重新检测」。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                height: 1.4,
+              ),
+            ),
+          ],
+          if (check != null) ...[
+            for (final item in check.results) ...[
+              const SizedBox(height: 8),
+              _SelfCheckRow(item: item, theme: theme),
+            ],
+            if (failed > 0) ...[
+              const SizedBox(height: 10),
+              Text(
+                check.hasStructureFailure
+                    ? '上游页面结构可能变了，需要更新网关镜像。'
+                    : '网关连不上 music-dl，先确认 NAS 上 music-dl 正在运行、登录态有效。',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.error,
+                  height: 1.45,
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SelfCheckRow extends StatelessWidget {
+  const _SelfCheckRow({required this.item, required this.theme});
+
+  final GatewaySelfCheckItem item;
+  final ThemeData theme;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = theme.colorScheme;
+    final color = item.pass ? scheme.primary : scheme.error;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(
+          item.pass ? Icons.check_circle_outline_rounded : Icons.error_outline,
+          size: 16,
+          color: color,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${item.name.isEmpty ? '未命名项' : item.name} · ${item.pass ? '通过' : '失败'}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              if (item.detail.isNotEmpty)
+                Text(
+                  item.detail,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    height: 1.4,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 「关于」：网关版本 / 上游可达 / 登录态，以及跳转到网关自带诊断页。
+class _AboutCard extends StatelessWidget {
+  const _AboutCard({
+    required this.baseUrl,
+    required this.health,
+    required this.loading,
+    required this.error,
+    required this.onReload,
+    required this.onOpenPage,
+  });
+
+  final String baseUrl;
+  final GatewayHealth? health;
+  final bool loading;
+  final String? error;
+  final Future<void> Function() onReload;
+  final Future<void> Function() onOpenPage;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final info = health;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _row(
+            theme,
+            '网关版本',
+            info == null ? '未知' : (info.version.isEmpty ? '未知' : info.version),
+          ),
+          _row(
+            theme,
+            '上游 music-dl',
+            info == null
+                ? '未知'
+                : (info.upstreamReachable
+                      ? '可达${info.latencyMs == null ? '' : '（${info.latencyMs} ms）'}'
+                      : '不可达'),
+          ),
+          _row(
+            theme,
+            '登录态',
+            info == null ? '未知' : (info.authValid ? '已登录' : '未登录'),
+          ),
+          if (info?.upstreamReason != null && info!.upstreamReason!.isNotEmpty)
+            _row(theme, '原因', info.upstreamReason!),
+          if (info?.authLastError != null && info!.authLastError!.isNotEmpty)
+            _row(theme, '登录错误', info.authLastError!),
+          if (error != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              error!,
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+            ),
+          ],
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              TextButton.icon(
+                onPressed: loading ? null : () => onReload(),
+                icon: loading
+                    ? const SizedBox.square(
+                        dimension: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 17),
+                label: Text(loading ? '读取中…' : '刷新概况'),
+              ),
+              const Spacer(),
+              TextButton.icon(
+                onPressed: baseUrl.isEmpty ? null : () => onOpenPage(),
+                icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                label: const Text('打开网关自检页'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(ThemeData theme, String label, String value) {
+    final scheme = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 104,
+            child: Text(
+              label,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          Expanded(child: Text(value, style: theme.textTheme.bodySmall)),
+        ],
+      ),
     );
   }
 }

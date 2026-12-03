@@ -317,6 +317,22 @@ class GatewayClient {
     return GatewayDownloadResult.fromJson(json);
   }
 
+  /// 整单入队（C3）。`kind` 只认 `playlist` / `toplist` / `album`。
+  ///
+  /// 网关在上游失败时会返回 4xx/5xx，这里如实抛出 [GatewayException]，
+  /// 由调用方决定是否退回逐首提交 —— 客户端不做"猜着重试"。
+  Future<GatewayContainerResult> saveContainer({
+    required String kind,
+    required String source,
+    required String id,
+  }) async {
+    final json = await _postJson(
+      '/api/downloads/container',
+      body: {'kind': kind, 'source': source, 'id': id},
+    );
+    return GatewayContainerResult.fromJson(json);
+  }
+
   Future<GatewayDownloadQueue> downloadQueue({
     String? status,
     int page = 1,
@@ -333,6 +349,56 @@ class GatewayClient {
 
   Future<void> refreshLibrary() async {
     await _postJson('/api/library/refresh');
+  }
+
+  // ---- D NAS 曲库聚合 / 集合 / 自检 ----
+
+  /// music-dl 里的集合列表（导入过的整单）。
+  Future<List<NasCollection>> libraryCollections() async {
+    final json = await _getJson('/api/library/collections');
+    final raw = json['collections'];
+    final out = <NasCollection>[];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map<String, dynamic>) {
+          out.add(NasCollection.fromJson(item));
+        } else if (item is Map) {
+          out.add(NasCollection.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+    return out;
+  }
+
+  /// 某个集合里的曲目。形状与 A 节的歌曲一致，同样支持在线平台音源。
+  Future<List<GatewayTrack>> libraryCollectionSongs(String id) async {
+    final json = await _getJson(
+      '/api/library/collections/${Uri.encodeComponent(id)}/songs',
+    );
+    final raw = json['songs'];
+    final out = <GatewayTrack>[];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map<String, dynamic>) {
+          out.add(GatewayTrack.fromJson(item));
+        } else if (item is Map) {
+          out.add(GatewayTrack.fromJson(Map<String, dynamic>.from(item)));
+        }
+      }
+    }
+    return out;
+  }
+
+  /// 解析自检：网关会用当前解析规则跑一遍上游，失败即代表上游改版。
+  ///
+  /// 三个用例串行跑，最坏要一分钟（20s + 30s + 15s），所以单独放宽
+  /// 接收超时；用默认 20 秒会让它稳定误报"超时"。
+  Future<GatewaySelfCheck> selfcheck() async {
+    final json = await _getJsonSlow(
+      '/api/selfcheck',
+      receiveTimeout: const Duration(seconds: 90),
+    );
+    return GatewaySelfCheck.fromJson(json);
   }
 
   // ---- 内部工具 ----
@@ -451,6 +517,57 @@ class GatewayClient {
       throw _mapErrorBody(status, data);
     }
 
+    if (data is Map<String, dynamic>) return data;
+    if (data is Map) return Map<String, dynamic>.from(data);
+
+    throw const GatewayException(
+      GatewayErrorKind.invalidResponse,
+      '网关返回的数据格式不正确',
+    );
+  }
+
+  /// 与 [_getJson] 相同，只是允许覆盖单次接收超时。
+  ///
+  /// 只给自检这类"网关要串行跑多个上游用例"的接口用；其余接口保持
+  /// 默认超时，避免一个慢请求长时间占着界面。
+  Future<Map<String, dynamic>> _getJsonSlow(
+    String path, {
+    required Duration receiveTimeout,
+  }) async {
+    final Response<dynamic> response;
+    try {
+      response = await _dio.get<dynamic>(
+        path,
+        options: Options(
+          headers: {'Authorization': 'Bearer ${config.token}'},
+          validateStatus: (_) => true,
+          receiveTimeout: receiveTimeout,
+        ),
+      );
+    } on DioException catch (error) {
+      throw _mapDioError(error);
+    }
+
+    final status = response.statusCode ?? 0;
+    final data = response.data;
+
+    if (status == 401) {
+      throw const GatewayException(
+        GatewayErrorKind.unauthorized,
+        '令牌不正确，请到设置里重新填写网关令牌',
+        statusCode: 401,
+      );
+    }
+    if (status == 404) {
+      throw const GatewayException(
+        GatewayErrorKind.notFound,
+        '网关没有这个接口，可能是镜像版本过旧',
+        statusCode: 404,
+      );
+    }
+    if (status < 200 || status >= 300) {
+      throw _mapErrorBody(status, data);
+    }
     if (data is Map<String, dynamic>) return data;
     if (data is Map) return Map<String, dynamic>.from(data);
 

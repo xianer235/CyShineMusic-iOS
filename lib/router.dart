@@ -22,6 +22,7 @@ import 'features/search/search_page.dart';
 import 'features/settings/settings_page.dart';
 import 'features/settings/webdav_sync_page.dart';
 import 'features/music_sources/music_source_page.dart';
+import 'features/nas/nas_collections_page.dart';
 import 'features/nas/nas_library_page.dart';
 import 'features/settings/gateway_settings_page.dart';
 import 'features/shell/app_shell.dart';
@@ -200,6 +201,28 @@ GoRouter createAppRouter({
                       child: _shellPageContent(
                         state,
                         child: const NasLibraryPage(),
+                      ),
+                    ),
+                  ),
+                  // 集合（music-dl 的 collections）：只读浏览，与 NAS 库同一个 tab。
+                  GoRoute(
+                    path: '/nas/collections',
+                    pageBuilder: (context, state) => NoTransitionPage(
+                      child: _shellPageContent(
+                        state,
+                        child: const NasCollectionsPage(),
+                      ),
+                    ),
+                  ),
+                  GoRoute(
+                    path: '/nas/collections/:id',
+                    pageBuilder: (context, state) => NoTransitionPage(
+                      child: _shellPageContent(
+                        state,
+                        child: NasCollectionSongsPage(
+                          collectionId: state.pathParameters['id'] ?? '',
+                          title: state.uri.queryParameters['title'] ?? '',
+                        ),
                       ),
                     ),
                   ),
