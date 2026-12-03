@@ -27,6 +27,9 @@ class SearchResultTile extends StatelessWidget {
     this.coverUrl,
     this.coverLoading = false,
     this.onCoverError,
+    this.onLongPress,
+    this.selectionMode = false,
+    this.selected = false,
   });
 
   final MusicInfo music;
@@ -37,6 +40,12 @@ class SearchResultTile extends StatelessWidget {
   final String? coverUrl;
   final bool coverLoading;
   final VoidCallback? onCoverError;
+  final VoidCallback? onLongPress;
+
+  /// 多选模式：行首换成勾选圈，右侧的收藏/歌单/下载按钮收起来，
+  /// 避免「想勾选却点到下载」。点击行为由调用方改成切换选中。
+  final bool selectionMode;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -55,7 +64,9 @@ class SearchResultTile extends StatelessWidget {
         : failed
         ? '重新选择音质下载'
         : '选择音质下载';
-    final backgroundColor = done
+    final backgroundColor = selected
+        ? scheme.primaryContainer.withValues(alpha: 0.24)
+        : done
         ? scheme.primaryContainer.withValues(alpha: 0.22)
         : failed
         ? scheme.errorContainer.withValues(alpha: 0.18)
@@ -73,11 +84,22 @@ class SearchResultTile extends StatelessWidget {
           hint: '轻触播放',
           child: InkWell(
             onTap: onPlay,
+            onLongPress: onLongPress,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(4, 2, 2, 2),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
+                  if (selectionMode) ...[
+                    Icon(
+                      selected
+                          ? Icons.check_circle_rounded
+                          : Icons.radio_button_unchecked_rounded,
+                      size: 21,
+                      color: selected ? scheme.primary : scheme.outlineVariant,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
                   _Cover(
                     picUrl: coverUrl ?? music.meta.picUrl,
                     loading: coverLoading,
@@ -151,33 +173,36 @@ class SearchResultTile extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(width: 4),
-                  FavoriteIconButton(track: favoriteFromMusic(music)),
-                  if (onAddToPlaylist != null)
-                    ExpressiveDownloadButton(
-                      key: ValueKey(
-                        'search-result-add-to-playlist-${music.id}',
+                  if (!selectionMode) ...[
+                    const SizedBox(width: 4),
+                    FavoriteIconButton(track: favoriteFromMusic(music)),
+                    if (onAddToPlaylist != null)
+                      ExpressiveDownloadButton(
+                        key: ValueKey(
+                          'search-result-add-to-playlist-${music.id}',
+                        ),
+                        isLoading: false,
+                        onPressed: onAddToPlaylist,
+                        tooltip: '添加到歌单',
+                        size: 36,
+                        tapTargetSize: 40,
+                        tonal: true,
+                        idleIcon: Icons.playlist_add_rounded,
                       ),
-                      isLoading: false,
-                      onPressed: onAddToPlaylist,
-                      tooltip: '添加到歌单',
+                    if (onAddToPlaylist != null) const SizedBox(width: 2),
+                    ExpressiveDownloadButton(
+                      key: ValueKey('search-result-download-${music.id}'),
+                      isLoading: busy,
+                      isDone: done,
+                      progress: task?.fraction,
+                      onPressed: busy || done ? null : onDownload,
+                      tooltip: buttonTooltip,
                       size: 36,
                       tapTargetSize: 40,
                       tonal: true,
-                      idleIcon: Icons.playlist_add_rounded,
                     ),
-                  if (onAddToPlaylist != null) const SizedBox(width: 2),
-                  ExpressiveDownloadButton(
-                    key: ValueKey('search-result-download-${music.id}'),
-                    isLoading: busy,
-                    isDone: done,
-                    progress: task?.fraction,
-                    onPressed: busy || done ? null : onDownload,
-                    tooltip: buttonTooltip,
-                    size: 36,
-                    tapTargetSize: 40,
-                    tonal: true,
-                  ),
+                  ] else
+                    const SizedBox(width: 6),
                 ],
               ),
             ),
