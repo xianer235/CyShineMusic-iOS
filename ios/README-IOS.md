@@ -50,6 +50,7 @@
 | 编译不过 | Flutter 必须 **≥ 3.41.0**（本项目用 3.47.7 验证）；Xcode 15+；必须用 `Runner.xcworkspace` 而不是 `Runner.xcodeproj` |
 | 在国内拉不动依赖 | 构建前设 `FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn` 与 `PUB_HOSTED_URL=https://pub.flutter-io.cn` |
 | 未签名 IPA 装不上 | 未签名 IPA 必须用 AltStore / SideStore / 自签工具安装；免费证书 **7 天**有效，过期要重签 |
+| 换签名重装后播放报「请先在设置中导入并启用音源」 | 网关**令牌**存在钥匙串（`flutter_secure_storage`），钥匙串条目跟签名身份绑定；重签 / 换 Apple ID / debug 与 release 证书不同都会读不到旧值。重新填一次令牌即可。收藏与播放历史走 `shared_preferences`，不受影响 |
 | 桌面点开弹「In iOS 14+, debug mode Flutter apps can only be launched from Flutter tooling…」 | **不是 bug**，是 iOS 14 起对 JIT 的限制：debug 包只能从 Xcode / `flutter run` 启动。日常使用请装 release 包（`bash tool/run-ios.sh --full --release`），装完就能从桌面点开 |
 | 装不上 / 灵动岛不出现 | 设备必须是 **iOS 16.2+**（`Activity.request/update/end` 是 16.2 才有的，见下方踩坑表） |
 | 灵动岛不出现 | ① 装好后去 **设置 → 栖弦 → 实时活动** 打开开关（打开后不用重启 App）；② 锁屏也要显示的话，再去 **设置 → 面容 ID 与密码 → 锁定时允许访问 → 实时活动** 打开；③ 看 App 内**「日志」页**的 `live-activity` 标签，会打印开关状态 / 在跑的活动数 / **扩展是否在 `PlugIns` 里** / 发起失败的具体原因 |
