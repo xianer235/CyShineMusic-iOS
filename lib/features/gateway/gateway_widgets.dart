@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 
 import '../../core/gateway/gateway_models.dart';
 import '../../core/ui/cover_placeholder.dart';
+import '../favorites/favorite_adapters.dart';
+import '../favorites/favorite_button.dart';
 
 /// 网关相关页面共用的小部件。
 ///
@@ -170,6 +172,7 @@ class GatewayTrackTile extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 6),
+            FavoriteIconButton(track: favoriteFromGatewayTrack(track)),
             if (track.intervalLabel != null)
               Text(
                 track.intervalLabel!,

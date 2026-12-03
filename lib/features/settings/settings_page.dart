@@ -16,6 +16,7 @@ import '../../core/music_sources/music_source_controller.dart';
 import '../../core/services/permission_service.dart';
 import '../../core/services/app_icon_service.dart';
 import '../../core/services/app_logger.dart';
+import '../../core/services/download_notification_service.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/sync/webdav_sync_controller.dart';
 import '../../core/ui/app_toast.dart';
@@ -51,6 +52,9 @@ class SettingsPage extends ConsumerWidget {
     final webDavState = ref.watch(webDavSyncControllerProvider);
     final dynamicColor = ref.watch(dynamicColorStatusProvider);
     final equalizer = ref.watch(equalizerProvider);
+    final downloadNotificationEnabled = ref.watch(
+      downloadNotificationEnabledProvider,
+    );
     final appIcon = supportsCustomAppIcons ? ref.watch(appIconProvider) : null;
     final versionLabel = ref.watch(appVersionLabelProvider);
     final baseTheme = Theme.of(context);
@@ -382,6 +386,23 @@ class SettingsPage extends ConsumerWidget {
                               subtitle: settings.downloadDir,
                               trailing: Symbols.chevron_right,
                               onTap: () => _pickDownloadDir(context, ref),
+                            ),
+                            SettingsSwitchAction(
+                              key: const ValueKey(
+                                'download-notification-setting',
+                              ),
+                              icon: Icons.notifications_active_outlined,
+                              title: '下载完成通知',
+                              subtitle: downloadNotificationEnabled
+                                  ? '歌曲存入下载目录（NAS）后发送系统通知'
+                                  : '关闭后下载完成不再提醒',
+                              value: downloadNotificationEnabled,
+                              onChanged: (value) =>
+                                  _setDownloadNotificationEnabled(
+                                    context,
+                                    ref,
+                                    value,
+                                  ),
                             ),
                             Padding(
                               padding: const EdgeInsets.fromLTRB(4, 12, 8, 0),
@@ -762,6 +783,30 @@ class SettingsPage extends ConsumerWidget {
       ),
     );
     await ref.read(settingsProvider.notifier).markBluetoothLyricNoticeSeen();
+  }
+
+  Future<void> _setDownloadNotificationEnabled(
+    BuildContext context,
+    WidgetRef ref,
+    bool value,
+  ) async {
+    final granted = await ref
+        .read(downloadNotificationEnabledProvider.notifier)
+        .setEnabled(value);
+    if (!context.mounted) return;
+    if (!value) {
+      showAppToast(context, '已关闭下载完成通知');
+      return;
+    }
+    if (granted) {
+      showAppToast(context, '已开启下载完成通知', type: AppToastType.success);
+    } else {
+      showAppToast(
+        context,
+        '未获得通知权限，请在系统设置中允许通知后重试',
+        type: AppToastType.warning,
+      );
+    }
   }
 
   Future<void> _resetDownloadDir(BuildContext context, WidgetRef ref) async {

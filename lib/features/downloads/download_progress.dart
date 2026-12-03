@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/music_info.dart';
+import '../../core/services/app_logger.dart';
+import '../../core/services/download_notification_service.dart';
 
 enum DownloadStage {
   idle,
@@ -184,6 +186,10 @@ class DownloadProgressNotifier extends Notifier<DownloadProgress> {
 
   void finish(String id, String savedPath) {
     _pendingBytes.remove(id);
+    final index = state.tasks.lastIndexWhere(
+      (task) => task.id == id && task.isBusy,
+    );
+    final completed = index >= 0 ? state.tasks[index] : null;
     _update(
       id,
       (task) => task.copyWith(
@@ -192,6 +198,19 @@ class DownloadProgressNotifier extends Notifier<DownloadProgress> {
         message: null,
       ),
     );
+    // 只有「进行中 → 已完成」这一步才通知，失败或重复调用都不发。
+    if (completed != null) unawaited(_notifyCompleted(completed));
+  }
+
+  Future<void> _notifyCompleted(DownloadTask task) async {
+    try {
+      await ref
+          .read(downloadNotificationServiceProvider)
+          .notifyCompleted(taskId: task.id, songName: task.name);
+    } catch (error) {
+      // 通知只是附属能力，任何异常都不能影响下载流程本身。
+      unawaited(AppLogger.write('download-notify', '通知流程异常: $error'));
+    }
   }
 
   void fail(String id, String message) {

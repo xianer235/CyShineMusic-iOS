@@ -18,6 +18,8 @@ import '../../core/models/music_info.dart';
 import '../../core/music_sources/music_url_resolver.dart';
 import '../../core/services/app_logger.dart';
 import '../../core/services/tagger.dart';
+import '../../core/storage/failed_track_store.dart';
+import '../../core/storage/playback_history_store.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/cover_image_source.dart';
 import '../downloads/download_history_store.dart';
@@ -135,6 +137,7 @@ class PlayerController extends StateNotifier<PlayerState>
       _scheduleEqualizerApply(next);
     }, fireImmediately: true);
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_refreshBlockedTracks());
 
     final restored = _sessionStore.read();
     if (restored == null) {
@@ -161,6 +164,74 @@ class PlayerController extends StateNotifier<PlayerState>
     }
   }
 
+  /// 启动时读一次失败黑名单。
+  ///
+  /// 读失败就当空集合：跳过坏曲目只是体验优化，不能因为它挡住播放。
+  Future<void> _refreshBlockedTracks() async {
+    try {
+      _blockedTrackIds = await _ref
+          .read(failedTrackStoreProvider)
+          .blockedIds();
+    } catch (error) {
+      unawaited(
+        AppLogger.write('player', 'load failed-track list failed: $error'),
+      );
+    }
+  }
+
+  /// 把「刚刚真正开始播放的这首」写进本地历史。
+  ///
+  /// 只在加载成功后调用：解析音源失败、被换源取消的尝试不算听过。
+  /// 恢复上次会话时会重新走一遍加载流程，但那不是一次「用户听了这首歌」，
+  /// 所以恢复路径调用加载方法时传 `recordHistory: false`。
+  void _recordPlaybackHistory() {
+    if (!mounted) return;
+    final track = state.track;
+    if (track == null) return;
+    final entry = PlaybackHistoryEntry(
+      id: track.id,
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      sourceLabel: track.sourceLabel,
+      coverUrl: track.coverUrl,
+      localPath: track.localPath,
+      music: _currentMusic,
+      playedAt: DateTime.now(),
+    );
+    unawaited(_writePlaybackHistory(entry));
+  }
+
+  Future<void> _writePlaybackHistory(PlaybackHistoryEntry entry) async {
+    try {
+      await _ref.read(playbackHistoryProvider.notifier).record(entry);
+    } catch (error) {
+      unawaited(
+        AppLogger.write('player', 'record playback history failed: $error'),
+      );
+    }
+  }
+
+  /// 记一次播放失败，供后续自动续播跳过。
+  void _rememberFailedTrack() {
+    if (!_hasCurrentQueueTrack) return;
+    final item = _queue[_queueIndex];
+    _blockedTrackIds = {..._blockedTrackIds, item.id};
+    unawaited(_persistFailedTrack(item.id, state.error));
+  }
+
+  Future<void> _persistFailedTrack(String id, String? reason) async {
+    try {
+      await _ref
+          .read(failedTrackStoreProvider)
+          .markFailed(id, reason: reason);
+    } catch (error) {
+      unawaited(
+        AppLogger.write('player', 'mark failed track error: $error'),
+      );
+    }
+  }
+
   final Ref _ref;
   final PlayerAudioHandler _audioHandler;
   final PlayerSessionStore _sessionStore;
@@ -175,6 +246,12 @@ class PlayerController extends StateNotifier<PlayerState>
   Future<void>? _sessionRestoreFuture;
   MusicInfo? _currentMusic;
   Quality? _currentQuality;
+
+  /// 24 小时内确认播不出来的曲目 id。
+  ///
+  /// 判断「下一首」必须是同步的（它要被锁屏回调、自动续播、UI 直接调用），
+  /// 所以启动时把黑名单一次性读进内存，之后只往里加，不回读磁盘。
+  Set<String> _blockedTrackIds = <String>{};
   List<QueueItem> _queue = const [];
   int _queueIndex = -1;
   List<int> _playOrder = const [];
@@ -276,6 +353,7 @@ class PlayerController extends StateNotifier<PlayerState>
     bool showErrors = true,
     bool preservePresentation = false,
     Set<String> excludedSourceIds = const <String>{},
+    bool recordHistory = true,
   }) async {
     _completionHandledForTrackId = null;
     _pausedBySleepTimer = false;
@@ -437,6 +515,7 @@ class PlayerController extends StateNotifier<PlayerState>
       );
       _publishMediaMetadata(finalItem);
       _syncQueueAvailability();
+      if (recordHistory) _recordPlaybackHistory();
       _persistFullSession();
       if (!identical(_requestToken, token)) return false;
       if (autoPlay && pauseGeneration == _sleepTimerPauseGeneration) {
@@ -859,12 +938,96 @@ class PlayerController extends StateNotifier<PlayerState>
     return _playQueueIndex(index, resetPlayOrder: true);
   }
 
+  // ── 队列编辑 ────────────────────────────────────────────────────────────────
+  //
+  // 编辑队列完全不碰播放引擎：不切歌、不重载、不换请求令牌。
+  // 唯一必须跟着一起变的是 [_queueIndex]——它是"此刻这声音对应队列里哪一项"
+  // 的唯一锚点，重排或删除之后如果不按同一首歌重新算出来，下一首 / 上一首 /
+  // 锁屏队列高亮会一起错位。每次改完都要重建播放顺序（随机模式下顺序是洗牌
+  // 结果，长度一变就对不上）、同步系统队列、落盘快照，三件事缺一不可。
+
+  /// 把第 [from] 项移动到 [to]。
+  ///
+  /// [to] 按「已经移除 [from] 之后的列表」计算（与 `List.insert` 一致），
+  /// `ReorderableListView.onReorderItem` 给的坐标就是这个约定。
+  void moveQueueItem(int from, int to) {
+    if (from < 0 || from >= _queue.length) return;
+    final target = to.clamp(0, _queue.length - 1);
+    if (from == target) return;
+
+    final next = List<QueueItem>.of(_queue);
+    next.insert(target, next.removeAt(from));
+
+    // 当前项必须继续指向同一首歌：
+    // - 被移动的就是当前项，它自己走到 target；
+    // - 从当前项前面拿走的项落到它后面（或原地附近），当前项左移一位；
+    // - 反之从后面移到前面，当前项右移一位。
+    if (_queueIndex == from) {
+      _queueIndex = target;
+    } else if (from < _queueIndex && target >= _queueIndex) {
+      _queueIndex--;
+    } else if (from > _queueIndex && target <= _queueIndex) {
+      _queueIndex++;
+    }
+
+    _queue = List<QueueItem>.unmodifiable(next);
+    _rebuildPlayOrder(anchorIndex: _queueIndex);
+    _syncQueueAvailability();
+    _persistFullSession();
+  }
+
+  /// 删除队列第 [index] 项，返回是否真的删掉了。
+  ///
+  /// 正在播放的那一项拒绝删除：它既是播放引擎的当前曲目，也是 [_queueIndex]
+  /// 指向的对象；删掉它就只能偷偷切歌，用户会听到"点删除却跳了一首"。
+  /// 所以这里直接拒绝，由 UI 负责禁用入口并给提示。
+  bool removeQueueItemAt(int index) {
+    if (index < 0 || index >= _queue.length) return false;
+    if (index == _queueIndex) return false;
+
+    final next = List<QueueItem>.of(_queue)..removeAt(index);
+    // 删掉当前项之前的项时索引必须左移，否则会指向下一首。
+    if (index < _queueIndex) _queueIndex--;
+
+    _queue = List<QueueItem>.unmodifiable(next);
+    _rebuildPlayOrder(anchorIndex: _queueIndex);
+    _syncQueueAvailability();
+    _persistFullSession();
+    return true;
+  }
+
+  /// 清空队列，只留正在播放的这首并把它挪到队首。
+  ///
+  /// "清空"对用户的意思是不再往下播，不是连正在听的这首也停掉，所以保留当前项。
+  /// 保留而不是清空还有个副作用：[_queueIndex] 的含义不变，播放引擎不用被惊动。
+  void clearPlaybackQueue() {
+    if (!_hasCurrentQueueTrack) {
+      _clearQueue();
+      _persistFullSession();
+      return;
+    }
+    if (_queue.length <= 1) return;
+
+    _queue = List<QueueItem>.unmodifiable([_queue[_queueIndex]]);
+    _queueIndex = 0;
+    _rebuildPlayOrder(anchorIndex: _queueIndex);
+    _syncQueueAvailability();
+    _persistFullSession();
+  }
+
+  /// 把一首队列项插到当前曲之后（队列行内菜单的「下一首播放」）。
+  ///
+  /// 老的 [enqueueNext] 接收下载记录、已标记废弃但仍被其他页面调用；Dart 不
+  /// 支持同名重载，所以队列项版本用这个更明确的名字，逻辑仍复用私有实现。
+  void enqueueNextItem(QueueItem item) => _enqueueQueueItemNext(item);
+
   Future<bool> _playLocal(
     PlayerTrack track, {
     MusicInfo? fallbackMusic,
     bool autoPlay = true,
     Duration initialPosition = Duration.zero,
     bool showErrors = true,
+    bool recordHistory = true,
   }) async {
     final path = track.localPath;
     if (path == null || path.isEmpty || !File(path).existsSync()) {
@@ -935,6 +1098,7 @@ class PlayerController extends StateNotifier<PlayerState>
       );
       _syncBluetoothMetadata(force: true);
       _syncQueueAvailability();
+      if (recordHistory) _recordPlaybackHistory();
       _persistFullSession();
       if (!identical(_requestToken, token)) return false;
       if (autoPlay && pauseGeneration == _sleepTimerPauseGeneration) {
@@ -1148,6 +1312,8 @@ class PlayerController extends StateNotifier<PlayerState>
   Future<void> _skipUnplayableAfterFailure() async {
     if (!mounted) return;
     _consecutiveLoadFailures++;
+    // 这一项确认播不出来：记进 24 小时黑名单，自动续播时不再反复拉它。
+    _rememberFailedTrack();
     if (_consecutiveLoadFailures >= _maxConsecutiveLoadFailures) {
       _consecutiveLoadFailures = 0;
       // 失败文案已经由具体加载路径写进 state.error。这里再 copyWith 一次同样的
@@ -1194,10 +1360,31 @@ class PlayerController extends StateNotifier<PlayerState>
       unawaited(_restartCurrentTrack());
       return;
     }
-    final nextIndex = _nextQueueIndex(automatic: true);
+    final nextIndex = _nextPlayableQueueIndex();
     // 顺序播放到队尾：停在这里，保持 processingState=completed 的状态。
     if (nextIndex == null || nextIndex == _queueIndex) return;
     unawaited(_playQueueIndex(nextIndex));
+  }
+
+  /// 自动续播专用：沿当前播放顺序找下一首，跳过 24 小时内确认播不出来的项。
+  ///
+  /// 不复用 [_nextQueueIndex]，因为它返回第一个候选就结束；这里要继续往后找。
+  /// 手动「下一首」不走这个逻辑——用户想点就让他再试一次。
+  int? _nextPlayableQueueIndex() {
+    if (_queue.isEmpty || !_hasCurrentQueueTrack) {
+      return _nextQueueIndex(automatic: true);
+    }
+    if (state.playbackMode == PlayerPlaybackMode.repeatOne) return _queueIndex;
+    final cursor = _ensurePlayOrderCursor();
+    for (var i = cursor + 1; i < _playOrder.length; i++) {
+      final index = _playOrder[i];
+      if (!_blockedTrackIds.contains(_queue[index].id)) return index;
+    }
+    // 顺序模式到队尾就停；随机模式原本会重洗再来一轮，这里保持一致。
+    if (state.playbackMode == PlayerPlaybackMode.shuffle && _queue.length > 1) {
+      return _nextQueueIndex(automatic: true);
+    }
+    return null;
   }
 
   /// 把下载记录列表转成队列项。转换不出来的（既无文件也无音源信息）直接丢，
@@ -1626,6 +1813,7 @@ class PlayerController extends StateNotifier<PlayerState>
           autoPlay: autoPlay,
           initialPosition: snapshot.position,
           showErrors: showErrors,
+          recordHistory: false,
         );
       } else if (snapshot.music != null) {
         restored = await _playRemoteMusic(
@@ -1640,6 +1828,7 @@ class PlayerController extends StateNotifier<PlayerState>
             coverUrl: restoredTrack.coverUrl,
           ),
           showErrors: showErrors,
+          recordHistory: false,
         );
       } else {
         await AppLogger.write(
@@ -1670,6 +1859,7 @@ class PlayerController extends StateNotifier<PlayerState>
         initialPosition: snapshot.position,
         restoredTrack: restoredTrack,
         showErrors: showErrors,
+        recordHistory: false,
       );
     }
 

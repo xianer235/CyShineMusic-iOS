@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../../core/services/app_logger.dart';
 import '../../core/ui/app_toast.dart';
@@ -75,6 +78,64 @@ class _DebugLogPageState extends State<DebugLogPage> {
     showAppToast(context, '日志已清空', type: AppToastType.success);
   }
 
+  /// 导出成 txt 落到应用文档目录，方便用户直接进「文件」APP 取走。
+  Future<void> _exportToFile() async {
+    final String path;
+    try {
+      final directory = await getApplicationDocumentsDirectory();
+      final file = File(
+        p.join(directory.path, 'music-log-${_fileStamp(DateTime.now())}.txt'),
+      );
+      await file.writeAsString(AppLogger.exportText(_lines), flush: true);
+      path = file.path;
+    } catch (error) {
+      if (!mounted) return;
+      showAppToast(context, '导出失败：$error', type: AppToastType.error);
+      return;
+    }
+    if (!mounted) return;
+    unawaited(AppLogger.write('log-export', 'saved $path'));
+    showAppToast(context, '日志已导出：$path', type: AppToastType.success);
+    await _showExportedDialog(path);
+  }
+
+  Future<void> _showExportedDialog(String path) async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        icon: const Icon(Icons.save_alt_rounded),
+        title: const Text('日志已导出'),
+        content: SelectableText(
+          path,
+          style: const TextStyle(fontSize: 12.5, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: path));
+              if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+              if (mounted) {
+                showAppToast(context, '路径已复制', type: AppToastType.success);
+              }
+            },
+            child: const Text('复制路径'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('完成'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 文件名时间戳：YYYYMMDD-HHmm。
+  String _fileStamp(DateTime value) {
+    String two(int number) => number.toString().padLeft(2, '0');
+    return '${value.year}${two(value.month)}${two(value.day)}'
+        '-${two(value.hour)}${two(value.minute)}';
+  }
+
   void _scrollToTail({bool immediate = false}) {
     if (!_followTail) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -111,6 +172,7 @@ class _DebugLogPageState extends State<DebugLogPage> {
               },
               onRefresh: _refresh,
               onCopy: _lines.isEmpty ? null : _copyAll,
+              onExport: _lines.isEmpty ? null : _exportToFile,
               onClear: _lines.isEmpty ? null : _clear,
             ),
             const SizedBox(height: 12),
@@ -136,6 +198,7 @@ class _DebugToolbar extends StatelessWidget {
     required this.onToggleFollow,
     required this.onRefresh,
     required this.onCopy,
+    required this.onExport,
     required this.onClear,
   });
 
@@ -144,6 +207,7 @@ class _DebugToolbar extends StatelessWidget {
   final VoidCallback onToggleFollow;
   final VoidCallback onRefresh;
   final VoidCallback? onCopy;
+  final VoidCallback? onExport;
   final VoidCallback? onClear;
 
   @override
@@ -190,6 +254,11 @@ class _DebugToolbar extends StatelessWidget {
           tooltip: '复制',
           onPressed: onCopy,
           icon: const Icon(Icons.copy_rounded),
+        ),
+        IconButton(
+          tooltip: '导出文件',
+          onPressed: onExport,
+          icon: const Icon(Icons.save_alt_rounded),
         ),
         IconButton(
           tooltip: '清空',

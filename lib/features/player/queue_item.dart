@@ -113,6 +113,37 @@ class QueueItem {
     );
   }
 
+  /// 从「只有路径和元信息」的来源构造（本地收藏、离线缓存等）。
+  ///
+  /// 与 [fromHistory] 的区别是不依赖下载记录：收藏可能在下载记录被清掉之后
+  /// 仍然存在，这时只能靠收藏自己存的路径和元信息恢复播放。
+  static QueueItem? fromLocalFile({
+    required String id,
+    required String title,
+    required String artist,
+    required String album,
+    required String sourceLabel,
+    required String path,
+    String? qualityCode,
+    String? coverUrl,
+    MusicInfo? music,
+  }) {
+    final localPath = path.trim();
+    if (localPath.isEmpty || id.trim().isEmpty) return null;
+    return QueueItem(
+      id: id,
+      kind: QueueItemKind.localFile,
+      title: title,
+      artist: artist,
+      album: album,
+      sourceLabel: sourceLabel,
+      qualityCode: qualityCode,
+      coverUrl: coverUrl,
+      localPath: localPath,
+      music: music,
+    );
+  }
+
   static String? _firstQualityCode(MusicInfo music) {
     final qualities = music.sortedQualities;
     return qualities.isEmpty ? null : qualities.first.type.code;

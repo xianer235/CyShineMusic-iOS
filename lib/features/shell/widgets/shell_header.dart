@@ -73,6 +73,7 @@ class ShellHeader extends ConsumerWidget {
   /// 深链直接打开，栈里没有上一页时 pop 会退出 App。
   String? _backLocationFor(String location) {
     if (location == '/playlists/import') return playlistBackLocation;
+    if (location == '/favorites') return '/songs';
     if (location == '/nas/collections') return '/nas';
     if (location.startsWith('/nas/collections/')) return '/nas/collections';
     if (location == '/gateway/downloads' ||
@@ -90,6 +91,7 @@ class ShellHeader extends ConsumerWidget {
       return location.split('/').length > 4 ? '榜单详情' : '排行榜';
     }
     if (location == '/playlists') return '歌单管理';
+    if (location == '/favorites') return '我的收藏';
     if (location == '/playlists/import') return '导入歌单';
     if (location.startsWith('/playlists/')) return '歌单详情';
     if (location == '/songs/search') return '搜索本地歌曲';
@@ -411,6 +413,12 @@ class _LibraryOverflowMenu extends StatelessWidget {
           leadingIcon: const Icon(Icons.downloading_rounded, size: 20),
           onPressed: () => context.go('/gateway/downloads'),
           child: const Text('存歌队列'),
+        ),
+        // 收藏是纯本地数据，和下载历史、歌单并列放在这里。
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.favorite_border_rounded, size: 20),
+          onPressed: () => context.go('/favorites'),
+          child: const Text('我的收藏'),
         ),
       ],
       builder: (context, controller, child) => SizedBox.square(

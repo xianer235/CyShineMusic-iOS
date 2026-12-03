@@ -17,6 +17,7 @@ import 'core/ui/container_transform.dart';
 import 'core/ui/skippable_exit_transition.dart';
 import 'features/playlists/online_playlist_import_page.dart';
 import 'features/playlists/playlist_detail_page.dart';
+import 'features/favorites/favorites_page.dart';
 import 'features/playlists/playlist_management_page.dart';
 import 'features/search/search_page.dart';
 import 'features/settings/settings_page.dart';
@@ -260,6 +261,16 @@ GoRouter createAppRouter({
                       child: _shellPageContent(
                         state,
                         child: _gatewayCollectionPage(state, 'toplist'),
+                      ),
+                    ),
+                  ),
+                  // 我的收藏：纯本地数据，与上游账号无关。
+                  GoRoute(
+                    path: '/favorites',
+                    pageBuilder: (context, state) => NoTransitionPage(
+                      child: _shellPageContent(
+                        state,
+                        child: const FavoritesPage(),
                       ),
                     ),
                   ),

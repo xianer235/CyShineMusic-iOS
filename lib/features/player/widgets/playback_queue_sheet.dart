@@ -5,9 +5,11 @@ import 'dart:typed_data';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../../core/services/tagger.dart';
+import '../../../core/ui/app_toast.dart';
 import '../../../core/ui/cover_image_source.dart';
 import '../../../theme/app_motion.dart';
 import '../player_controller.dart';
@@ -102,6 +104,34 @@ Future<void> showPlaybackQueueSheet(BuildContext context) {
   );
 }
 
+/// 「清空」是不可撤销的，所以先确认。文案直接说明保留了什么：
+/// 用户点清空通常只是不想继续往下播，正在听的这首不该跟着消失。
+Future<void> _confirmClearQueue(
+  BuildContext context,
+  WidgetRef ref, {
+  required int remaining,
+}) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('清空播放列表'),
+      content: Text('清空后队列里只剩当前播放的歌曲，其余 $remaining 首会被移除。'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: const Text('清空'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true) return;
+  ref.read(playerControllerProvider.notifier).clearPlaybackQueue();
+}
+
 class _PlaybackQueueSheet extends ConsumerWidget {
   const _PlaybackQueueSheet();
 
@@ -121,6 +151,10 @@ class _PlaybackQueueSheet extends ConsumerWidget {
     final count = vm.queue.isNotEmpty
         ? vm.queue.length
         : (vm.track == null ? 0 : 1);
+    final hasCurrent = vm.queueIndex >= 0 && vm.queueIndex < vm.queue.length;
+    // 只剩当前这一首时"清空"没有意义，直接禁用而不是弹一个什么都改不了的确认框。
+    final canClearQueue =
+        vm.queue.isNotEmpty && vm.queue.length > (hasCurrent ? 1 : 0);
     final dark = Theme.of(context).brightness == Brightness.dark;
     final sheetColor = Color.alphaBlend(
       (dark ? Colors.black : Colors.white).withValues(alpha: 0.32),
@@ -176,6 +210,31 @@ class _PlaybackQueueSheet extends ConsumerWidget {
                         ],
                       ),
                     ),
+                    TextButton(
+                      onPressed: canClearQueue
+                          ? () => _confirmClearQueue(
+                              context,
+                              ref,
+                              remaining: vm.queue.length - (hasCurrent ? 1 : 0),
+                            )
+                          : null,
+                      style: TextButton.styleFrom(
+                        foregroundColor: playerMuted(context),
+                        disabledForegroundColor: playerMuted(
+                          context,
+                        ).withValues(alpha: 0.4),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        minimumSize: const Size(0, 40),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: const Text(
+                        '清空',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
                     IconButton(
                       tooltip: '关闭播放列表',
                       onPressed: () => Navigator.of(context).pop(),
@@ -199,6 +258,15 @@ class _PlaybackQueueSheet extends ConsumerWidget {
                         onSelect: (index) => ref
                             .read(playerControllerProvider.notifier)
                             .playQueueItem(index),
+                        onReorder: (from, to) => ref
+                            .read(playerControllerProvider.notifier)
+                            .moveQueueItem(from, to),
+                        onRemove: (index) => ref
+                            .read(playerControllerProvider.notifier)
+                            .removeQueueItemAt(index),
+                        onEnqueueNext: (item) => ref
+                            .read(playerControllerProvider.notifier)
+                            .enqueueNextItem(item),
                       )
                     : vm.track == null
                     ? const _PlaybackQueueEmpty()
@@ -227,6 +295,9 @@ class _PlaybackQueueList extends StatefulWidget {
     required this.track,
     required this.playing,
     required this.onSelect,
+    required this.onReorder,
+    required this.onRemove,
+    required this.onEnqueueNext,
   });
 
   final List<QueueItem> queue;
@@ -234,6 +305,9 @@ class _PlaybackQueueList extends StatefulWidget {
   final PlayerTrack? track;
   final bool playing;
   final ValueChanged<int> onSelect;
+  final void Function(int from, int to) onReorder;
+  final ValueChanged<int> onRemove;
+  final ValueChanged<QueueItem> onEnqueueNext;
 
   @override
   State<_PlaybackQueueList> createState() => _PlaybackQueueListState();
@@ -260,6 +334,18 @@ class _PlaybackQueueListState extends State<_PlaybackQueueList> {
     return math.max(0, currentItemCenter - viewportHeight / 2);
   }
 
+  /// 同一首歌允许在队列里出现多次，所以重排用的 key 不能用 id 单独标识，
+  /// 要带上"这是第几次出现"。否则两行同 id 的项会被 ReorderableListView
+  /// 当成同一个，拖完互相顶掉。
+  String _stableKey(int index) {
+    final id = widget.queue[index].id;
+    var occurrence = 0;
+    for (var cursor = 0; cursor < index; cursor++) {
+      if (widget.queue[cursor].id == id) occurrence++;
+    }
+    return '$id#$occurrence';
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
@@ -267,28 +353,90 @@ class _PlaybackQueueListState extends State<_PlaybackQueueList> {
         _scrollController ??= ScrollController(
           initialScrollOffset: _initialScrollOffset(constraints.maxHeight),
         );
-        return ListView.builder(
-          key: const ValueKey('playback-queue-list'),
-          controller: _scrollController,
-          padding: const EdgeInsets.fromLTRB(14, _queueListTopPadding, 14, 18),
-          itemCount: widget.queue.length,
-          itemExtent: _queueItemExtent,
-          itemBuilder: (context, index) {
-            final active = index == widget.queueIndex;
-            return Padding(
-              padding: const EdgeInsets.only(bottom: _queueEntrySpacing),
-              child: _PlaybackQueueEntryTile(
-                key: ValueKey('playback-queue-entry-$index'),
-                item: widget.queue[index],
-                active: active,
-                playing: active && widget.playing,
-                currentTrack: active ? widget.track : null,
-                onTap: () => widget.onSelect(index),
-              ),
-            );
-          },
+        return SlidableAutoCloseBehavior(
+          child: ReorderableListView.builder(
+            key: const ValueKey('playback-queue-list'),
+            scrollController: _scrollController,
+            padding: const EdgeInsets.fromLTRB(
+              14,
+              _queueListTopPadding,
+              14,
+              18,
+            ),
+            itemCount: widget.queue.length,
+            itemExtent: _queueItemExtent,
+            // 只有一项时没有可交换的对象，也别给用户"能拖"的假象。
+            buildDefaultDragHandles: widget.queue.length > 1,
+            // onReorderItem 的 newIndex 已经是"移除旧位置之后"的坐标，与
+            // moveQueueItem 的约定一致，不需要再手工归一化。
+            onReorderItem: widget.onReorder,
+            itemBuilder: (context, index) => _buildEntry(context, index),
+          ),
         );
       },
+    );
+  }
+
+  Widget _buildEntry(BuildContext context, int index) {
+    final item = widget.queue[index];
+    final active = index == widget.queueIndex;
+    final scheme = Theme.of(context).colorScheme;
+    final stableKey = _stableKey(index);
+    return KeyedSubtree(
+      key: ValueKey('playback-queue-row-$stableKey'),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: _queueEntrySpacing),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: Slidable(
+            key: ValueKey('playback-queue-slide-$stableKey'),
+            groupTag: 'playback-queue',
+            endActionPane: ActionPane(
+              motion: const BehindMotion(),
+              extentRatio: 0.28,
+              children: [
+                SlidableAction(
+                  onPressed: (actionContext) {
+                    if (active) {
+                      // 当前项不能删，入口保持可见但明显置灰，点按只给提示。
+                      showAppToast(
+                        context,
+                        '正在播放的歌曲不能从队列移除',
+                        type: AppToastType.warning,
+                      );
+                      return;
+                    }
+                    // 先收起滑动面板再删：这一行马上就没了，半开的动作页
+                    // 会让相邻行继承到"已展开"的视觉状态。
+                    Slidable.of(actionContext)?.close();
+                    widget.onRemove(index);
+                  },
+                  backgroundColor: active
+                      ? playerInk(context).withValues(alpha: 0.10)
+                      : scheme.error,
+                  foregroundColor: active
+                      ? playerMuted(context)
+                      : scheme.onError,
+                  icon: Icons.delete_outline_rounded,
+                  label: '移除',
+                ),
+              ],
+            ),
+            child: _PlaybackQueueEntryTile(
+              // 按位置命名的 key 保留：播放页测试用它定位"当前曲那一行"。
+              key: ValueKey('playback-queue-entry-$index'),
+              item: item,
+              active: active,
+              playing: active && widget.playing,
+              currentTrack: active ? widget.track : null,
+              canRemove: !active,
+              onTap: () => widget.onSelect(index),
+              onEnqueueNext: () => widget.onEnqueueNext(item),
+              onRemove: () => widget.onRemove(index),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -300,14 +448,20 @@ class _PlaybackQueueEntryTile extends StatelessWidget {
     required this.active,
     required this.playing,
     required this.currentTrack,
+    required this.canRemove,
     required this.onTap,
+    required this.onEnqueueNext,
+    required this.onRemove,
   });
 
   final QueueItem item;
   final bool active;
   final bool playing;
   final PlayerTrack? currentTrack;
+  final bool canRemove;
   final VoidCallback onTap;
+  final VoidCallback onEnqueueNext;
+  final VoidCallback onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -401,11 +555,65 @@ class _PlaybackQueueEntryTile extends StatelessWidget {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
+                _QueueRowMenu(
+                  canRemove: canRemove,
+                  onEnqueueNext: onEnqueueNext,
+                  onRemove: onRemove,
+                ),
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+enum _QueueRowAction { playNext, remove }
+
+/// 行尾的「更多」菜单。
+///
+/// 滑动删除在触屏上够用，但读屏和键盘用户发现不了，所以把同样的操作也放进菜单；
+/// 正在播放的项不给「从队列移除」，与左滑时的置灰行为保持一致。
+class _QueueRowMenu extends StatelessWidget {
+  const _QueueRowMenu({
+    required this.canRemove,
+    required this.onEnqueueNext,
+    required this.onRemove,
+  });
+
+  final bool canRemove;
+  final VoidCallback onEnqueueNext;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<_QueueRowAction>(
+      tooltip: '更多操作',
+      padding: const EdgeInsets.all(7),
+      splashRadius: 18,
+      icon: Icon(
+        Icons.more_vert_rounded,
+        size: 18,
+        color: playerMuted(context),
+      ),
+      onSelected: (action) => switch (action) {
+        _QueueRowAction.playNext => onEnqueueNext(),
+        _QueueRowAction.remove => onRemove(),
+      },
+      itemBuilder: (context) => [
+        const PopupMenuItem(
+          value: _QueueRowAction.playNext,
+          height: 44,
+          child: Text('下一首播放'),
+        ),
+        if (canRemove)
+          const PopupMenuItem(
+            value: _QueueRowAction.remove,
+            height: 44,
+            child: Text('从队列移除'),
+          ),
+      ],
     );
   }
 }

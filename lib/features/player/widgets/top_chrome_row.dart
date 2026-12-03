@@ -4,6 +4,8 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../downloads/download_progress.dart';
 import '../../shell/player_pull_scope.dart';
+import '../../../core/storage/favorite_store.dart';
+import '../../../core/ui/app_toast.dart';
 import '../player_controller.dart';
 import '../sleep_timer_controller.dart';
 import 'player_palette.dart';
@@ -78,6 +80,8 @@ class TopChromeRow extends ConsumerWidget {
               ),
             ),
             const SizedBox(width: 12),
+            const _PlayerFavoriteButton(),
+            const SizedBox(width: 8),
             const _SleepTimerButton(),
             const SizedBox(width: 8),
             _ChromeIconButton(
@@ -89,6 +93,64 @@ class TopChromeRow extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 播放页顶部的收藏按钮。
+///
+/// 直接从当前队列项取 MusicInfo，而不是用 `PlayerTrack.coverUrl`：
+/// 后者可能已经是带签名的临时地址，存进收藏过几十分钟就失效了。
+class _PlayerFavoriteButton extends ConsumerWidget {
+  const _PlayerFavoriteButton();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final snapshot = ref.watch(
+      playerControllerProvider.select((state) {
+        final track = state.track;
+        if (track == null) return null;
+        final queue = state.queue;
+        final index = state.queueIndex;
+        final music = index >= 0 && index < queue.length
+            ? queue[index].music
+            : null;
+        return (track: track, music: music);
+      }),
+    );
+    final track = snapshot?.track;
+    if (track == null) return const SizedBox.shrink();
+
+    final music = snapshot?.music;
+    final favorite = FavoriteTrack(
+      id: track.id,
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      sourceLabel: track.sourceLabel,
+      coverUrl: music?.meta.picUrl ?? track.coverUrl,
+      localPath: track.localPath,
+      music: music,
+      addedAt: DateTime.now(),
+    );
+    final active = ref.watch(favoriteIdsProvider).contains(track.id);
+
+    return _ChromeIconButton(
+      key: const ValueKey('player-favorite-button'),
+      icon: active ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+      tooltip: active ? '取消收藏' : '收藏',
+      onPressed: () async {
+        final nowFavorite = await ref
+            .read(favoritesProvider.notifier)
+            .toggle(favorite);
+        if (!context.mounted) return;
+        showAppToast(
+          context,
+          nowFavorite ? '已收藏' : '已取消收藏',
+          type: nowFavorite ? AppToastType.success : AppToastType.info,
+          duration: const Duration(milliseconds: 1200),
+        );
+      },
     );
   }
 }

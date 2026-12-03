@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import UserNotifications
 
 /// 实时活动 / 桌面小组件的深链 scheme。
 /// 与 ios/CyShineMusicWidget/Info.plist 的 CFBundleURLTypes 保持一致。
@@ -12,6 +13,9 @@ let cyShineURLScheme = "cyshinemusic"
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // 下载完成等本地通知：不设置 delegate 时，APP 在前台收到的通知会被系统
+    // 直接丢弃，用户看不到横幅。FlutterAppDelegate 会把回调转发给已注册的插件。
+    UNUserNotificationCenter.current().delegate = self
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 

@@ -17,6 +17,7 @@ import 'widgets/discovery_source_selector.dart';
 import 'widgets/gateway_entry_card.dart';
 import 'widgets/leaderboard_spotlight.dart';
 import 'widgets/masonry_playlist_grid.dart';
+import 'widgets/recent_playback_strip.dart';
 
 class DiscoveryContent extends ConsumerStatefulWidget {
   const DiscoveryContent({super.key});
@@ -327,6 +328,17 @@ class _DiscoveryListState extends State<_DiscoveryList> {
             ),
           ),
           const SizedBox(height: 16),
+          // 最近播放放最上面：用户回首页最常见的动作是接着听上次那首。
+          Center(
+            child: ConstrainedBox(
+              constraints: CarDisplayLayout.contentConstraints(
+                context,
+                maxWidth: 960,
+              ),
+              child: const RecentPlaybackStrip(),
+            ),
+          ),
+          const SizedBox(height: 20),
           Center(
             child: ConstrainedBox(
               constraints: CarDisplayLayout.contentConstraints(

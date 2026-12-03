@@ -10,6 +10,8 @@ import '../../../core/ui/expressive_download_button.dart';
 import '../../../theme/app_motion.dart';
 import '../../../theme/app_theme.dart';
 import '../../downloads/download_progress.dart';
+import '../../favorites/favorite_adapters.dart';
+import '../../favorites/favorite_button.dart';
 
 const double _resultCoverSize = 44;
 const double _resultRowMinHeight = 62;
@@ -150,6 +152,7 @@ class SearchResultTile extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 4),
+                  FavoriteIconButton(track: favoriteFromMusic(music)),
                   if (onAddToPlaylist != null)
                     ExpressiveDownloadButton(
                       key: ValueKey(
