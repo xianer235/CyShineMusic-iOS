@@ -613,6 +613,19 @@ class SettingsPage extends ConsumerWidget {
                                   .setPlaylistArtworkColorsEnabled(value),
                             ),
                             const SizedBox(height: 4),
+                            SettingsSwitchAction(
+                              key: const ValueKey('liquid-glass-setting'),
+                              icon: Icons.blur_on_rounded,
+                              title: '液态玻璃',
+                              subtitle: settings.liquidGlassEnabled
+                                  ? '底栏浮层使用模糊、折射与高光材质（Apple iOS 26 风格）'
+                                  : '使用不透明底栏，发热或嫌字看不清时可关',
+                              value: settings.liquidGlassEnabled,
+                              onChanged: (value) => ref
+                                  .read(settingsProvider.notifier)
+                                  .setLiquidGlassEnabled(value),
+                            ),
+                            const SizedBox(height: 4),
                             SettingsMenuAction(
                               key: const ValueKey('navigation-mode-menu'),
                               menuId: 'navigation-mode-menu',

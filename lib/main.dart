@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'app.dart';
 import 'core/services/app_logger.dart';
@@ -26,6 +27,8 @@ Future<void> main() async {
   await AppLogger.logEnvironment();
   // 掉帧诊断：真机上「一操作就卡」靠猜定位不了，先让卡顿留下记录。
   UiHealth.install();
+  // 预编译液态玻璃着色器，避免底栏第一帧闪白。
+  await LiquidGlassWidgets.initialize();
   DebugPaintGuard.install();
   if (Platform.isAndroid) {
     SystemChrome.setSystemUIOverlayStyle(

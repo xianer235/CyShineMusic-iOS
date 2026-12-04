@@ -30,6 +30,7 @@ const String _kAutoProbeTracksKey = 'auto_probe_tracks';
 const String _kOfflineWifiOnlyKey = 'offline_wifi_only';
 const String _kLyricViewBlurDisabledKey = 'lyric_view_blur_disabled';
 const String _kSquareAlbumCoverEnabledKey = 'square_album_cover_enabled';
+const String _kLiquidGlassEnabledKey = 'liquid_glass_enabled';
 const String _kLyricFontWeightKey = 'lyric_font_weight';
 const String _kLyricFontSizeKey = 'lyric_font_size';
 const String _kCarPadModeEnabledKey = 'car_pad_mode_enabled';
@@ -68,7 +69,7 @@ double normalizeLyricFontSize(double value) =>
     value.clamp(kLyricFontSizeMin, kLyricFontSizeMax).roundToDouble();
 
 enum AppNavigationMode {
-  singleCapsule('single_capsule', '单胶囊', '原有悬浮菜单与播放条滑动切换'),
+  singleCapsule('single_capsule', '浮层 Dock', '播放条压在菜单上方，向下滚动时并入菜单行'),
   dualCapsule('dual_capsule', '双胶囊', '播放条与导航菜单独立为上下双胶囊'),
   native('native', '原生导航', '底部系统级导航栏搭配悬浮播放条');
 
@@ -101,6 +102,7 @@ class AppSettings {
     required this.flowingLightEnabled,
     this.lyricViewBlurDisabled = false,
     this.squareAlbumCoverEnabled = false,
+    this.liquidGlassEnabled = true,
     this.lyricFontWeight = kLyricFontWeightDefault,
     this.lyricFontSize = kLyricFontSizeDefault,
     required this.carPadModeEnabled,
@@ -139,6 +141,10 @@ class AppSettings {
   final bool flowingLightEnabled;
   final bool lyricViewBlurDisabled;
   final bool squareAlbumCoverEnabled;
+
+  /// 底部导航等浮层是否用液态玻璃材质（模糊背景 + 饱和度 + 高光）。
+  /// 关掉退回不透明胶囊：设备发热或嫌"看不清"时可关。
+  final bool liquidGlassEnabled;
   final double lyricFontWeight;
   final double lyricFontSize;
 
@@ -190,6 +196,7 @@ class AppSettings {
     bool? flowingLightEnabled,
     bool? lyricViewBlurDisabled,
     bool? squareAlbumCoverEnabled,
+    bool? liquidGlassEnabled,
     double? lyricFontWeight,
     double? lyricFontSize,
     bool? carPadModeEnabled,
@@ -228,6 +235,7 @@ class AppSettings {
     lyricViewBlurDisabled: lyricViewBlurDisabled ?? this.lyricViewBlurDisabled,
     squareAlbumCoverEnabled:
         squareAlbumCoverEnabled ?? this.squareAlbumCoverEnabled,
+    liquidGlassEnabled: liquidGlassEnabled ?? this.liquidGlassEnabled,
     lyricFontWeight: lyricFontWeight ?? this.lyricFontWeight,
     lyricFontSize: lyricFontSize ?? this.lyricFontSize,
     carPadModeEnabled: carPadModeEnabled ?? this.carPadModeEnabled,
@@ -322,6 +330,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
           _prefs.getBool(_kLyricViewBlurDisabledKey) ?? false,
       squareAlbumCoverEnabled:
           _prefs.getBool(_kSquareAlbumCoverEnabledKey) ?? false,
+      liquidGlassEnabled: _prefs.getBool(_kLiquidGlassEnabledKey) ?? true,
       autoProbeTracks: _prefs.getBool(_kAutoProbeTracksKey) ?? true,
       offlineWifiOnly: _prefs.getBool(_kOfflineWifiOnlyKey) ?? true,
       lyricFontWeight: _validLyricFontWeight(_prefs.get(_kLyricFontWeightKey))
@@ -460,6 +469,11 @@ class SettingsNotifier extends Notifier<AppSettings> {
   Future<void> setSquareAlbumCoverEnabled(bool value) async {
     await _prefs.setBool(_kSquareAlbumCoverEnabledKey, value);
     state = state.copyWith(squareAlbumCoverEnabled: value);
+  }
+
+  Future<void> setLiquidGlassEnabled(bool value) async {
+    await _prefs.setBool(_kLiquidGlassEnabledKey, value);
+    state = state.copyWith(liquidGlassEnabled: value);
   }
 
   static bool _validLyricFontWeight(Object? value) =>
