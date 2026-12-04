@@ -63,13 +63,30 @@ void main() {
     await gesture.moveBy(const Offset(0, 40));
     await tester.pump();
     expect(controller.offset, greaterThan(0));
-    await gesture.moveBy(const Offset(0, 80));
+    await gesture.moveBy(const Offset(0, 160));
     await tester.pump();
     await gesture.up();
     await tester.pumpAndSettle();
 
     expect(dismissCount, 1);
     expect(lastFromDrag, isTrue);
+  });
+
+  testWidgets('拖不到 1/4 屏高就松手会回弹，不再一碰就走', (tester) async {
+    buildController(tester);
+    await tester.pumpWidget(harness());
+
+    // 视口 600，阈值 156；120 是过去会误判关闭的距离。
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(PageDragHandle)),
+    );
+    await gesture.moveBy(const Offset(0, 120));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(dismissCount, 0);
+    expect(controller.offset, 0);
   });
 
   testWidgets('轻扫一小段会回弹，不关闭', (tester) async {

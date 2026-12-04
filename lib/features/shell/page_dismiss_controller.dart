@@ -11,7 +11,9 @@ import '../../theme/app_motion.dart';
 /// 只负责位移与阈值判定，不碰路由：关闭动作由 [onDismiss] 交回页面壳处理，
 /// 这样箭头与手势可以走同一条关闭逻辑（[shellDismissPage]）。
 ///
-/// 阈值取 96 逻辑像素或 700 px/s：轻甩一下就能关掉，不需要把整页拖到底。
+/// 判定按**屏高比例**而不是固定像素：固定 96px 在 iPhone 上只有 1/8 屏高，
+/// 手指动一点点就关掉，比系统 sheet 灵敏太多。现在要拖过约 1/4 屏高，
+/// 或者真的甩一下（速度门槛也一并提高，轻推不算甩）。
 class PageDismissController extends ChangeNotifier {
   PageDismissController({
     required TickerProvider vsync,
@@ -28,8 +30,19 @@ class PageDismissController extends ChangeNotifier {
   /// `fromDrag` 用于让路由跳过「卡片收回」的反向动画。
   final Future<void> Function({required bool fromDrag}) onDismiss;
 
-  static const double dismissDistance = 96;
-  static const double dismissVelocity = 700;
+  /// 拖过视口高度的这个比例才收起。1/4 屏高接近系统 sheet 的手感；
+  /// 调小会变得「一碰就走」，调大会让人以为拖不动。
+  static const double dismissRatio = 0.26;
+
+  /// 甩动关闭的速度门槛（px/s）。700 太低，日常轻推就能过。
+  static const double dismissVelocity = 1100;
+
+  /// 只靠速度关闭时，至少要有这点位移，否则点一下头图抬起就会关页。
+  static const double _velocityMinOffset = 40;
+
+  /// 视口未知时的兜底阈值，避免 prepare 未调用时一松手就关。
+  static const double _fallbackThreshold = 240;
+
   static const double _settleMs = 220;
   static const double _commitMs = 180;
 
@@ -64,8 +77,9 @@ class PageDismissController extends ChangeNotifier {
 
   void drag(double dy) {
     if (_busy || !_dragging) return;
-    // 拖过三分之一后加重阻尼，手感更接近「拽一张纸」。
-    final damped = dy * (progress < 0.35 ? 1.0 : 0.35);
+    // 前 3/4 屏高完全跟手，之后加重阻尼，避免把页面拖出屏幕外还滑不动。
+    final free = _viewport * 0.75;
+    final damped = _offset < free ? dy : dy * 0.2;
     _offset = (_offset + damped).clamp(0.0, _viewport);
     notifyListeners();
   }
@@ -73,8 +87,12 @@ class PageDismissController extends ChangeNotifier {
   void end(double velocity) {
     if (_busy || !_dragging) return;
     _dragging = false;
+    final threshold = _viewport > 0
+        ? _viewport * dismissRatio
+        : _fallbackThreshold;
     final shouldDismiss =
-        _offset >= dismissDistance || velocity >= dismissVelocity;
+        _offset >= threshold ||
+        (velocity >= dismissVelocity && _offset > _velocityMinOffset);
     if (shouldDismiss) {
       unawaited(_commit());
     } else {
