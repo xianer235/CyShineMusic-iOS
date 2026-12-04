@@ -45,9 +45,10 @@ Future<void> showOfflineFailedSheet(
                     if (failures.isNotEmpty) ...[
                       TextButton(
                         onPressed: () {
-                          unawaited(
-                            ref.read(offlineDownloaderProvider).retryFailed(),
+                          final downloader = ref.read(
+                            offlineDownloaderProvider,
                           );
+                          unawaited(downloader.retryFailed());
                           Navigator.of(context).pop();
                         },
                         child: const Text('全部重试'),

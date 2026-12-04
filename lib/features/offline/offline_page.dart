@@ -1,6 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../../core/gateway/gateway_client.dart';
 import '../../core/ui/app_toast.dart';
@@ -8,6 +12,7 @@ import '../../core/ui/empty_state.dart';
 import '../../core/ui/track_row.dart';
 import '../gateway/gateway_widgets.dart';
 import '../player/player_controller.dart';
+import '../player/queue_item.dart';
 import '../shell/shell_bottom_area.dart';
 import '../shell/shell_navigation.dart';
 import 'offline_downloader.dart';
@@ -18,16 +23,34 @@ import 'offline_store.dart';
 /// 离线音乐：手机上已经下载、断网也能听的曲目。
 ///
 /// 与「存歌队列」严格区分：那边是**让 NAS 去下载**，这边是**已经躺在手机上**。
-class OfflinePage extends ConsumerWidget {
+class OfflinePage extends ConsumerStatefulWidget {
   const OfflinePage({super.key});
+
+  @override
+  ConsumerState<OfflinePage> createState() => _OfflinePageState();
+}
+
+class _OfflinePageState extends ConsumerState<OfflinePage> {
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  bool _matches(OfflineEntry entry) {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return entry.title.toLowerCase().contains(q) ||
+        entry.artist.toLowerCase().contains(q) ||
+        entry.album.toLowerCase().contains(q);
+  }
 
   /// 清空手机上所有离线文件。要二次确认：删了就断网听不了，
   /// 而重新下载要走一遍 NAS。
-  Future<void> _clearAll(
-    BuildContext context,
-    WidgetRef ref,
-    List<OfflineEntry> entries,
-  ) async {
+  Future<void> _clearAll(List<OfflineEntry> entries) async {
     if (entries.isEmpty) return;
     final totalBytes = entries.fold<int>(0, (sum, e) => sum + e.bytes);
     final confirmed = await showDialog<bool>(
@@ -59,12 +82,44 @@ class OfflinePage extends ConsumerWidget {
       await store.remove(entry.key);
     }
     ref.read(offlineQueueProvider).clearFailed();
-    if (!context.mounted) return;
+    if (!mounted) return;
     showAppToast(context, '已删除 ${entries.length} 首离线文件');
   }
 
+  /// 按列表顺序播全部离线曲目。文件被系统清掉的那些跳过，
+  /// 不要让它们变成队列里的黑洞。
+  Future<void> _playAll(List<OfflineEntry> entries) async {
+    final docs = await getApplicationDocumentsDirectory();
+    final items = <QueueItem>[];
+    for (final entry in entries) {
+      final file = File(p.join(docs.path, entry.relativePath));
+      if (!await file.exists()) continue;
+      items.add(
+        QueueItem(
+          id: '${entry.source}:${entry.trackId}:offline',
+          kind: QueueItemKind.localFile,
+          title: entry.title,
+          artist: entry.artist,
+          album: entry.album,
+          sourceLabel: '离线',
+          qualityCode: entry.ext.toUpperCase(),
+          localPath: file.path,
+        ),
+      );
+    }
+    if (items.isEmpty) {
+      if (!mounted) return;
+      showAppToast(context, '离线文件都不在了，请重新下载', type: AppToastType.warning);
+      return;
+    }
+    openPlayer(context, returnLocation: '/offline');
+    await ref
+        .read(playerControllerProvider.notifier)
+        .playQueue(items, startIndex: 0, origin: '离线音乐');
+  }
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final entries = ref.watch(offlineStoreProvider);
     final client = ref.watch(gatewayClientProvider);
     final scheme = Theme.of(context).colorScheme;
@@ -82,6 +137,11 @@ class OfflinePage extends ConsumerWidget {
     }
 
     final totalBytes = entries.fold<int>(0, (sum, e) => sum + e.bytes);
+    final visible = entries.where(_matches).toList(growable: false);
+    // 只有十来首时不占一行搜索框，列表长了才需要找。
+    final showSearch = entries.length > 8;
+    final headerCount = 1 + (showSearch ? 1 : 0);
+
     return ListView.separated(
       padding: EdgeInsets.fromLTRB(
         12,
@@ -89,8 +149,8 @@ class OfflinePage extends ConsumerWidget {
         12,
         ShellBottomArea.contentPadding(context, 140),
       ),
-      itemCount: entries.length + 1,
-      separatorBuilder: (_, index) => index == 0
+      itemCount: visible.length + headerCount,
+      separatorBuilder: (_, index) => index < headerCount - 1
           ? const SizedBox(height: 10)
           : Divider(
               height: 1,
@@ -102,10 +162,17 @@ class OfflinePage extends ConsumerWidget {
           return _OfflineSummary(
             count: entries.length,
             totalBytes: totalBytes,
-            onClearAll: () => _clearAll(context, ref, entries),
+            onClearAll: () => _clearAll(entries),
+            onPlayAll: () => _playAll(entries),
           );
         }
-        final entry = entries[index - 1];
+        if (showSearch && index == 1) {
+          return _OfflineSearchBar(
+            controller: _searchController,
+            onChanged: (value) => setState(() => _query = value),
+          );
+        }
+        final entry = visible[index - headerCount];
         return _OfflineRow(
           entry: entry,
           coverUrl: client == null ? null : client.coverUrl(entry.coverPath),
@@ -116,16 +183,48 @@ class OfflinePage extends ConsumerWidget {
   }
 }
 
+class _OfflineSearchBar extends StatelessWidget {
+  const _OfflineSearchBar({required this.controller, required this.onChanged});
+
+  final TextEditingController controller;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return TextField(
+      key: const ValueKey('offline-search'),
+      controller: controller,
+      onChanged: onChanged,
+      textInputAction: TextInputAction.search,
+      decoration: InputDecoration(
+        hintText: '搜歌名、歌手、专辑',
+        isDense: true,
+        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+        filled: true,
+        fillColor: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+      ),
+    );
+  }
+}
+
 class _OfflineSummary extends ConsumerWidget {
   const _OfflineSummary({
     required this.count,
     required this.totalBytes,
     required this.onClearAll,
+    required this.onPlayAll,
   });
 
   final int count;
   final int totalBytes;
   final VoidCallback onClearAll;
+  final VoidCallback onPlayAll;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -145,7 +244,7 @@ class _OfflineSummary extends ConsumerWidget {
     return Column(
       children: [
         Container(
-          padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+          padding: const EdgeInsets.fromLTRB(14, 8, 4, 8),
           decoration: BoxDecoration(
             color: scheme.surfaceContainer,
             borderRadius: BorderRadius.circular(14),
@@ -162,11 +261,11 @@ class _OfflineSummary extends ConsumerWidget {
                   ),
                 ),
               ),
-              Text(
-                '断网可听',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
+              IconButton(
+                key: const ValueKey('offline-play-all'),
+                tooltip: '按顺序播放全部',
+                onPressed: onPlayAll,
+                icon: const Icon(Icons.play_circle_outline_rounded, size: 22),
               ),
               PopupMenuButton<String>(
                 tooltip: '更多操作',
@@ -175,10 +274,7 @@ class _OfflineSummary extends ConsumerWidget {
                   if (value == 'clear') onClearAll();
                 },
                 itemBuilder: (context) => const [
-                  PopupMenuItem(
-                    value: 'clear',
-                    child: Text('删除全部离线文件'),
-                  ),
+                  PopupMenuItem(value: 'clear', child: Text('删除全部离线文件')),
                 ],
               ),
             ],
@@ -249,6 +345,7 @@ class _OfflineRow extends ConsumerWidget {
       }
       return;
     }
+    if (!context.mounted) return;
     openPlayer(context, returnLocation: '/offline');
     await ref.read(playerControllerProvider.notifier).playFromFile(file.path);
   }

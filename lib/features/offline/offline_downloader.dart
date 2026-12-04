@@ -9,6 +9,8 @@ import 'package:path_provider/path_provider.dart';
 import '../../core/gateway/gateway_client.dart';
 import '../../core/gateway/gateway_models.dart';
 import '../../core/services/app_logger.dart';
+import '../../core/services/network_kind.dart';
+import '../../core/storage/settings_store.dart';
 import 'offline_models.dart';
 import 'offline_store.dart';
 
@@ -213,18 +215,31 @@ class OfflineDownloader {
   );
 
   /// 把一批曲目排进队列，串行下载。已经在手机上或有排队的会被跳过。
-  Future<void> enqueue(Iterable<NasTrack> tracks) async {
+  ///
+  /// 返回 false 表示被「仅 Wi-Fi 下载」拦下了——调用方要把这个原因告诉用户，
+  /// 否则点了下载什么都没发生，看起来像坏了。
+  Future<bool> enqueue(Iterable<NasTrack> tracks) async {
+    final settings = _ref.read(settingsProvider);
+    if (settings.offlineWifiOnly && await isOnCellularOnly()) {
+      AppLogger.write('offline', 'blocked: cellular with wifi-only on');
+      return false;
+    }
     _ref.read(offlineQueueProvider).enqueue(tracks);
     await _pump();
+    return true;
   }
 
   /// 重试全部失败项（`.partial` 还在，走 Range 续传）。
-  Future<void> retryFailed() async {
+  /// 同样受「仅 Wi-Fi 下载」限制，返回 false 表示被拦下。
+  Future<bool> retryFailed() async {
+    final settings = _ref.read(settingsProvider);
+    if (settings.offlineWifiOnly && await isOnCellularOnly()) return false;
     final queue = _ref.read(offlineQueueProvider);
     final tracks = queue.failed.values.toList();
-    if (tracks.isEmpty) return;
+    if (tracks.isEmpty) return true;
     queue.enqueue(tracks);
     await _pump();
+    return true;
   }
 
   Future<void> _pump() async {

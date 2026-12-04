@@ -280,11 +280,21 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
   }
 
   /// 把当前列表（整库或某个分组）全部排进离线队列。
-  void _enqueueVisible() {
+  Future<void> _enqueueVisible() async {
     if (_tracks.isEmpty) return;
-    unawaited(ref.read(offlineDownloaderProvider).enqueue(_tracks));
     final label = _groupFilter == null ? '当前列表' : _groupFilter!.name;
-    showAppToast(context, '已加入下载队列：$label（${_tracks.length} 首）');
+    final count = _tracks.length;
+    final accepted = await ref
+        .read(offlineDownloaderProvider)
+        .enqueue(_tracks);
+    if (!mounted) return;
+    showAppToast(
+      context,
+      accepted
+          ? '已加入下载队列：$label（$count 首）'
+          : '当前用的是蜂窝网络，整组下载已跳过（设置里可关闭「仅 Wi-Fi 下载」）',
+      type: accepted ? AppToastType.info : AppToastType.warning,
+    );
   }
 
   /// 让 NAS 重新扫描曲库。上游是异步任务，这里只能确认"已受理"。
@@ -878,9 +888,16 @@ class _NasTrackRow extends ConsumerWidget {
   final bool playing;
   final VoidCallback onTap;
 
-  void _download(BuildContext context, WidgetRef ref) {
-    unawaited(ref.read(offlineDownloaderProvider).enqueue([track]));
-    showAppToast(context, '已加入下载：${track.title}', type: AppToastType.info);
+  Future<void> _download(BuildContext context, WidgetRef ref) async {
+    final accepted = await ref
+        .read(offlineDownloaderProvider)
+        .enqueue([track]);
+    if (!context.mounted) return;
+    showAppToast(
+      context,
+      accepted ? '已加入下载：${track.title}' : '当前用的是蜂窝网络，已按设置跳过下载',
+      type: accepted ? AppToastType.info : AppToastType.warning,
+    );
   }
 
   @override

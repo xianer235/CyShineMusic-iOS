@@ -27,6 +27,7 @@ const String _kPlaylistArtworkColorsEnabledKey =
     'playlist_artwork_colors_enabled';
 const String _kFlowingLightEnabledKey = 'flowing_light_enabled';
 const String _kAutoProbeTracksKey = 'auto_probe_tracks';
+const String _kOfflineWifiOnlyKey = 'offline_wifi_only';
 const String _kLyricViewBlurDisabledKey = 'lyric_view_blur_disabled';
 const String _kSquareAlbumCoverEnabledKey = 'square_album_cover_enabled';
 const String _kLyricFontWeightKey = 'lyric_font_weight';
@@ -114,6 +115,7 @@ class AppSettings {
     required this.onlinePlaybackQuality,
     required this.batchDownloadQuality,
     this.autoProbeTracks = true,
+    this.offlineWifiOnly = true,
     required this.showMiniLyrics,
     required this.allowMixWithOthers,
     required this.bluetoothLyricEnabled,
@@ -161,6 +163,10 @@ class AppSettings {
   /// 打开歌单/榜单时是否自动探测每首能不能播。
   /// 1 核 NAS 上探测会占几十秒的后台请求，卡顿时可以关掉。
   final bool autoProbeTracks;
+
+  /// 只在 Wi-Fi 下把 NAS 曲目下到手机。无损一首几十兆，误点「整组下载」
+  /// 在蜂窝网络上很容易吃掉几个 G。
+  final bool offlineWifiOnly;
   final bool showMiniLyrics;
 
   /// Whether playback should avoid taking exclusive audio focus so other apps
@@ -199,6 +205,7 @@ class AppSettings {
     OnlinePlaybackQuality? onlinePlaybackQuality,
     OnlinePlaybackQuality? batchDownloadQuality,
     bool? autoProbeTracks,
+    bool? offlineWifiOnly,
     bool? showMiniLyrics,
     bool? allowMixWithOthers,
     bool? bluetoothLyricEnabled,
@@ -241,6 +248,7 @@ class AppSettings {
     onlinePlaybackQuality: onlinePlaybackQuality ?? this.onlinePlaybackQuality,
     batchDownloadQuality: batchDownloadQuality ?? this.batchDownloadQuality,
     autoProbeTracks: autoProbeTracks ?? this.autoProbeTracks,
+    offlineWifiOnly: offlineWifiOnly ?? this.offlineWifiOnly,
     showMiniLyrics: showMiniLyrics ?? this.showMiniLyrics,
     allowMixWithOthers: allowMixWithOthers ?? this.allowMixWithOthers,
     bluetoothLyricEnabled: bluetoothLyricEnabled ?? this.bluetoothLyricEnabled,
@@ -269,6 +277,7 @@ class AppSettings {
     onlinePlaybackQuality: OnlinePlaybackQuality.highest,
     batchDownloadQuality: OnlinePlaybackQuality.highest,
     autoProbeTracks: true,
+    offlineWifiOnly: true,
     showMiniLyrics: true,
     allowMixWithOthers: false,
     bluetoothLyricEnabled: false,
@@ -314,6 +323,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
       squareAlbumCoverEnabled:
           _prefs.getBool(_kSquareAlbumCoverEnabledKey) ?? false,
       autoProbeTracks: _prefs.getBool(_kAutoProbeTracksKey) ?? true,
+      offlineWifiOnly: _prefs.getBool(_kOfflineWifiOnlyKey) ?? true,
       lyricFontWeight: _validLyricFontWeight(_prefs.get(_kLyricFontWeightKey))
           ? normalizeLyricFontWeight(
               (_prefs.get(_kLyricFontWeightKey) as num).toDouble(),
@@ -719,6 +729,11 @@ class SettingsNotifier extends Notifier<AppSettings> {
   Future<void> setAutoProbeTracks(bool value) async {
     await _prefs.setBool(_kAutoProbeTracksKey, value);
     state = state.copyWith(autoProbeTracks: value);
+  }
+
+  Future<void> setOfflineWifiOnly(bool value) async {
+    await _prefs.setBool(_kOfflineWifiOnlyKey, value);
+    state = state.copyWith(offlineWifiOnly: value);
   }
 
   Future<void> setShowMiniLyrics(bool value) async {

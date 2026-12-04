@@ -402,6 +402,18 @@ class SettingsPage extends ConsumerWidget {
                               onTap: () => context.go('/offline'),
                             ),
                             SettingsSwitchAction(
+                              key: const ValueKey('offline-wifi-only-setting'),
+                              icon: Icons.wifi_rounded,
+                              title: '仅 Wi-Fi 下载到手机',
+                              subtitle: settings.offlineWifiOnly
+                                  ? '蜂窝网络下不下载，避免整组下载吃掉流量'
+                                  : '任何网络都下载，注意无损一首可能几十兆',
+                              value: settings.offlineWifiOnly,
+                              onChanged: (value) => ref
+                                  .read(settingsProvider.notifier)
+                                  .setOfflineWifiOnly(value),
+                            ),
+                            SettingsSwitchAction(
                               key: const ValueKey('auto-probe-setting'),
                               icon: Icons.radar_rounded,
                               title: '列表自动检测音源',
