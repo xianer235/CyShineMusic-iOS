@@ -37,6 +37,7 @@ class OfflineQueue extends ChangeNotifier {
 
   final List<NasTrack> _pending = <NasTrack>[];
   final Map<String, NasTrack> _failed = <String, NasTrack>{};
+  final Map<String, String> _failReasons = <String, String>{};
   String? _activeKey;
   String? _activeTitle;
   bool _paused = false;
@@ -56,6 +57,18 @@ class OfflineQueue extends ChangeNotifier {
 
   bool hasFailed(String key) => _failed.containsKey(key);
 
+  /// 失败原因（网关报错、中断、校验不过）。给用户看的，不做翻译。
+  String? reasonOf(String key) => _failReasons[key];
+
+  List<({String key, NasTrack track, String reason})> get failures => [
+    for (final entry in _failed.entries)
+      (
+        key: entry.key,
+        track: entry.value,
+        reason: _failReasons[entry.key] ?? '未知原因',
+      ),
+  ];
+
   void enqueue(Iterable<NasTrack> tracks) {
     final store = _ref.read(offlineStoreProvider);
     var changed = false;
@@ -64,6 +77,7 @@ class OfflineQueue extends ChangeNotifier {
       if (store.any((e) => e.key == key)) continue;
       if (isQueued(key)) continue;
       _failed.remove(key);
+      _failReasons.remove(key);
       _pending.add(track);
       changed = true;
     }
@@ -107,11 +121,14 @@ class OfflineQueue extends ChangeNotifier {
 
   void markDone(String key) {
     _failed.remove(key);
+    _failReasons.remove(key);
     notifyListeners();
   }
 
   void markFailed(NasTrack track, String reason) {
-    _failed[offlineKey('nas', track.id)] = track;
+    final key = offlineKey('nas', track.id);
+    _failed[key] = track;
+    _failReasons[key] = reason;
     AppLogger.write('offline', 'queued fail ${track.title}: $reason');
     notifyListeners();
   }
@@ -125,6 +142,14 @@ class OfflineQueue extends ChangeNotifier {
   void clearFailed() {
     if (_failed.isEmpty) return;
     _failed.clear();
+    _failReasons.clear();
+    notifyListeners();
+  }
+
+  /// 忽略单条失败（不再提示，也不算重试）。
+  void dismissFailure(String key) {
+    _failed.remove(key);
+    _failReasons.remove(key);
     notifyListeners();
   }
 }

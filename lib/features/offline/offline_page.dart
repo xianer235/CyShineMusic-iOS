@@ -11,6 +11,7 @@ import '../player/player_controller.dart';
 import '../shell/shell_bottom_area.dart';
 import '../shell/shell_navigation.dart';
 import 'offline_downloader.dart';
+import 'offline_failed_sheet.dart';
 import 'offline_models.dart';
 import 'offline_store.dart';
 
@@ -218,10 +219,8 @@ class _OfflineSummary extends ConsumerWidget {
                       visualDensity: VisualDensity.compact,
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                     ),
-                    onPressed: () => ref
-                        .read(offlineDownloaderProvider)
-                        .retryFailed(),
-                    child: Text('重试 ${queue.failedCount} 首'),
+                    onPressed: () => showOfflineFailedSheet(context, ref),
+                    child: Text('查看 ${queue.failedCount} 首'),
                   ),
               ],
             ),

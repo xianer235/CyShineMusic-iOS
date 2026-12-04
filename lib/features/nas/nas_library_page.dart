@@ -17,6 +17,7 @@ import '../../core/ui/cover_placeholder.dart';
 import '../../core/ui/track_row.dart';
 import '../gateway/gateway_widgets.dart';
 import '../offline/offline_downloader.dart';
+import '../offline/offline_failed_sheet.dart';
 import '../offline/offline_models.dart';
 import '../offline/offline_store.dart';
 import '../player/player_controller.dart';
@@ -852,10 +853,8 @@ class _OfflineQueueBar extends ConsumerWidget {
                   visualDensity: VisualDensity.compact,
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                 ),
-                onPressed: () => unawaited(
-                  ref.read(offlineDownloaderProvider).retryFailed(),
-                ),
-                child: Text('重试 ${queue.failedCount} 首'),
+                onPressed: () => showOfflineFailedSheet(context, ref),
+                child: Text('查看 ${queue.failedCount} 首'),
               ),
           ],
         ),
