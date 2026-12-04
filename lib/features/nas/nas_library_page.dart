@@ -278,6 +278,14 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
     setState(() => _groupFilter = null);
   }
 
+  /// 把当前列表（整库或某个分组）全部排进离线队列。
+  void _enqueueVisible() {
+    if (_tracks.isEmpty) return;
+    unawaited(ref.read(offlineDownloaderProvider).enqueue(_tracks));
+    final label = _groupFilter == null ? '当前列表' : _groupFilter!.name;
+    showAppToast(context, '已加入下载队列：$label（${_tracks.length} 首）');
+  }
+
   /// 让 NAS 重新扫描曲库。上游是异步任务，这里只能确认"已受理"。
   Future<void> _triggerReindex() async {
     final client = ref.read(gatewayClientProvider);
@@ -406,7 +414,12 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
         ),
         _ViewSwitcher(view: _view, onChanged: _switchView),
         if (_groupFilter != null)
-          _GroupFilterBar(group: _groupFilter!, onClear: _exitGroup),
+          _GroupFilterBar(
+            group: _groupFilter!,
+            onClear: _exitGroup,
+            onDownloadAll: _enqueueVisible,
+          ),
+        const _OfflineQueueBar(),
         if (_view == _NasView.all || _groupFilter != null)
           _SummaryBar(
             total: _total,
@@ -666,10 +679,15 @@ class _ViewSwitcher extends StatelessWidget {
 
 /// 分组筛选提示条：说清当前是按什么过滤的、以及能一键退出。
 class _GroupFilterBar extends StatelessWidget {
-  const _GroupFilterBar({required this.group, required this.onClear});
+  const _GroupFilterBar({
+    required this.group,
+    required this.onClear,
+    required this.onDownloadAll,
+  });
 
   final _NasGroup group;
   final VoidCallback onClear;
+  final VoidCallback onDownloadAll;
 
   @override
   Widget build(BuildContext context) {
@@ -687,6 +705,12 @@ class _GroupFilterBar extends StatelessWidget {
                 context,
               ).textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
+          ),
+          IconButton(
+            tooltip: '把这一组全部存到手机',
+            visualDensity: VisualDensity.compact,
+            onPressed: onDownloadAll,
+            icon: const Icon(Icons.download_for_offline_outlined, size: 20),
           ),
           TextButton(
             style: TextButton.styleFrom(
@@ -767,6 +791,79 @@ class _SummaryBar extends StatelessWidget {
   }
 }
 
+/// 下载队列的一行状态：正在下什么、还剩几首、失败了几首。
+///
+/// 只在有任务或失败时出现，空队列不占版面——常态下用户不需要知道队列存在。
+class _OfflineQueueBar extends ConsumerWidget {
+  const _OfflineQueueBar();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final queue = ref.watch(offlineQueueProvider);
+    final active = queue.activeTitle;
+    final busy = active != null || queue.pendingCount > 0;
+    if (!busy && queue.failedCount == 0) return const SizedBox.shrink();
+
+    final scheme = Theme.of(context).colorScheme;
+    final text = busy
+        ? [
+            if (active != null) '正在下载《$active》',
+            if (queue.pendingCount > 0) '还有 ${queue.pendingCount} 首在排队',
+          ].join(' · ')
+        : '${queue.failedCount} 首没下完';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            if (busy)
+              const SizedBox.square(
+                dimension: 15,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            else
+              Icon(
+                Icons.error_outline_rounded,
+                size: 17,
+                color: scheme.error,
+              ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: scheme.onSurfaceVariant,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            if (queue.failedCount > 0)
+              TextButton(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                onPressed: () => unawaited(
+                  ref.read(offlineDownloaderProvider).retryFailed(),
+                ),
+                child: Text('重试 ${queue.failedCount} 首'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _NasTrackRow extends ConsumerWidget {
   const _NasTrackRow({
     required this.track,
@@ -782,15 +879,9 @@ class _NasTrackRow extends ConsumerWidget {
   final bool playing;
   final VoidCallback onTap;
 
-  Future<void> _download(BuildContext context, WidgetRef ref) async {
-    try {
-      await ref.read(offlineDownloaderProvider).download(track);
-      if (!context.mounted) return;
-      showAppToast(context, '已存到手机：${track.title}', type: AppToastType.success);
-    } catch (error) {
-      if (!context.mounted) return;
-      showAppToast(context, '下载失败：$error', type: AppToastType.error);
-    }
+  void _download(BuildContext context, WidgetRef ref) {
+    unawaited(ref.read(offlineDownloaderProvider).enqueue([track]));
+    showAppToast(context, '已加入下载：${track.title}', type: AppToastType.info);
   }
 
   @override
@@ -804,6 +895,9 @@ class _NasTrackRow extends ConsumerWidget {
     final key = offlineKey('nas', track.id);
     final saved = ref.watch(offlineStoreProvider).any((e) => e.key == key);
     final progress = ref.watch(offlineProgressProvider).valueFor(key);
+    final queue = ref.watch(offlineQueueProvider);
+    final queued = queue.isQueued(key);
+    final failed = queue.hasFailed(key);
 
     return TrackRow(
       cover: _Cover(url: coverUrl, headers: coverHeaders),
@@ -824,18 +918,37 @@ class _NasTrackRow extends ConsumerWidget {
           const SizedBox(width: 8),
           SizedBox.square(
             dimension: 40,
-            child: switch ((progress, saved)) {
-              (final double value, _) => Padding(
+            child: switch ((progress, saved, failed, queued)) {
+              (final double value, _, _, _) => Padding(
                 padding: const EdgeInsets.all(11),
                 child: CircularProgressIndicator(
                   value: value <= 0 ? null : value,
                   strokeWidth: 2.2,
                 ),
               ),
-              (null, true) => Icon(
+              (_, true, _, _) => Icon(
                 Icons.offline_pin_rounded,
                 size: 20,
                 color: scheme.primary,
+              ),
+              (_, _, true, _) => IconButton(
+                key: ValueKey('nas-offline-retry-$key'),
+                tooltip: '上次没下完，点这里重试',
+                onPressed: () => _download(context, ref),
+                icon: Icon(
+                  Icons.error_outline_rounded,
+                  size: 20,
+                  color: scheme.error,
+                ),
+                visualDensity: VisualDensity.compact,
+              ),
+              (_, _, _, true) => Tooltip(
+                message: '已排队，等待下载',
+                child: Icon(
+                  Icons.schedule_rounded,
+                  size: 20,
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
               _ => IconButton(
                 key: ValueKey('nas-offline-$key'),

@@ -21,6 +21,114 @@ final offlineDownloaderProvider = Provider<OfflineDownloader>(
   OfflineDownloader.new,
 );
 
+/// 待下载队列与失败记录。
+///
+/// 为什么要串行：1 核 NAS 上并发抓取会把网关（以及上游）一起拖慢，用户看到的是
+/// 「每首都很慢」；串行至少能把一首完整下完。失败项单独留着，供用户重试——
+/// 半成品 `.partial` 还在，重试时走 Range 续传，不用从头来。
+final offlineQueueProvider = ChangeNotifierProvider<OfflineQueue>(
+  (ref) => OfflineQueue(ref),
+);
+
+class OfflineQueue extends ChangeNotifier {
+  OfflineQueue(this._ref);
+
+  final Ref _ref;
+
+  final List<NasTrack> _pending = <NasTrack>[];
+  final Map<String, NasTrack> _failed = <String, NasTrack>{};
+  String? _activeKey;
+  String? _activeTitle;
+  bool _paused = false;
+
+  /// 切到后台时置位：iOS 会挂起网络，继续跑只会把剩下的任务排成失败。
+  bool get paused => _paused;
+
+  List<NasTrack> get pending => List.unmodifiable(_pending);
+  Map<String, NasTrack> get failed => Map.unmodifiable(_failed);
+  int get pendingCount => _pending.length;
+  int get failedCount => _failed.length;
+  String? get activeKey => _activeKey;
+  String? get activeTitle => _activeTitle;
+
+  bool isQueued(String key) =>
+      _activeKey == key || _pending.any((t) => offlineKey('nas', t.id) == key);
+
+  bool hasFailed(String key) => _failed.containsKey(key);
+
+  void enqueue(Iterable<NasTrack> tracks) {
+    final store = _ref.read(offlineStoreProvider);
+    var changed = false;
+    for (final track in tracks) {
+      final key = offlineKey('nas', track.id);
+      if (store.any((e) => e.key == key)) continue;
+      if (isQueued(key)) continue;
+      _failed.remove(key);
+      _pending.add(track);
+      changed = true;
+    }
+    if (changed) notifyListeners();
+  }
+
+  NasTrack? takeNext() {
+    if (_pending.isEmpty) return null;
+    return _pending.removeAt(0);
+  }
+
+  void markActive(NasTrack track) {
+    _activeKey = offlineKey('nas', track.id);
+    _activeTitle = track.title;
+    notifyListeners();
+  }
+
+  void pause() {
+    if (_paused) return;
+    _paused = true;
+    notifyListeners();
+  }
+
+  void resumeState() {
+    if (!_paused) return;
+    _paused = false;
+    notifyListeners();
+  }
+
+  /// 被暂停打断的当前曲目放回队首，恢复后接着下（.partial 续传）。
+  void requeueFront(NasTrack track) {
+    _pending.insert(0, track);
+    notifyListeners();
+  }
+
+  void markIdle() {
+    _activeKey = null;
+    _activeTitle = null;
+    notifyListeners();
+  }
+
+  void markDone(String key) {
+    _failed.remove(key);
+    notifyListeners();
+  }
+
+  void markFailed(NasTrack track, String reason) {
+    _failed[offlineKey('nas', track.id)] = track;
+    AppLogger.write('offline', 'queued fail ${track.title}: $reason');
+    notifyListeners();
+  }
+
+  void removePending(String key) {
+    final before = _pending.length;
+    _pending.removeWhere((t) => offlineKey('nas', t.id) == key);
+    if (_pending.length != before) notifyListeners();
+  }
+
+  void clearFailed() {
+    if (_failed.isEmpty) return;
+    _failed.clear();
+    notifyListeners();
+  }
+}
+
 class OfflineProgress extends ChangeNotifier {
   final Map<String, double> _values = <String, double>{};
 
@@ -48,6 +156,28 @@ class OfflineDownloader {
 
   final Ref _ref;
 
+  /// 同一时刻只跑一条队列。用户连点「整组下载」不会叠出两条流水线。
+  bool _pumping = false;
+
+  /// 当前正在传输的请求。切后台时取消它，让出网络。
+  CancelToken? _activeToken;
+
+  /// 切到后台：停掉队列与当前请求。半成品保留，回前台续传。
+  void pause() {
+    final queue = _ref.read(offlineQueueProvider);
+    if (queue.paused) return;
+    queue.pause();
+    _activeToken?.cancel('paused');
+  }
+
+  /// 回到前台：接着下。
+  Future<void> resume() async {
+    final queue = _ref.read(offlineQueueProvider);
+    if (!queue.paused) return;
+    queue.resumeState();
+    await _pump();
+  }
+
   final Dio _dio = Dio(
     BaseOptions(
       connectTimeout: const Duration(seconds: 15),
@@ -57,7 +187,59 @@ class OfflineDownloader {
     ),
   );
 
-  Future<OfflineEntry> download(NasTrack track) async {
+  /// 把一批曲目排进队列，串行下载。已经在手机上或有排队的会被跳过。
+  Future<void> enqueue(Iterable<NasTrack> tracks) async {
+    _ref.read(offlineQueueProvider).enqueue(tracks);
+    await _pump();
+  }
+
+  /// 重试全部失败项（`.partial` 还在，走 Range 续传）。
+  Future<void> retryFailed() async {
+    final queue = _ref.read(offlineQueueProvider);
+    final tracks = queue.failed.values.toList();
+    if (tracks.isEmpty) return;
+    queue.enqueue(tracks);
+    await _pump();
+  }
+
+  Future<void> _pump() async {
+    if (_pumping) return;
+    _pumping = true;
+    final queue = _ref.read(offlineQueueProvider);
+    try {
+      while (true) {
+        if (queue.paused) break;
+        final track = queue.takeNext();
+        if (track == null) break;
+        final key = offlineKey('nas', track.id);
+        final token = CancelToken();
+        _activeToken = token;
+        queue.markActive(track);
+        try {
+          await download(track, cancelToken: token);
+          queue.markDone(key);
+        } catch (error) {
+          if (token.isCancelled) {
+            // 主动暂停不算失败：放回队首，回前台继续。
+            queue.requeueFront(track);
+            break;
+          }
+          // 单首失败不该中断整条队列：记下来，让用户稍后一键重试。
+          queue.markFailed(track, '$error');
+        } finally {
+          if (identical(_activeToken, token)) _activeToken = null;
+        }
+      }
+    } finally {
+      queue.markIdle();
+      _pumping = false;
+    }
+  }
+
+  Future<OfflineEntry> download(
+    NasTrack track, {
+    CancelToken? cancelToken,
+  }) async {
     final client = _ref.read(gatewayClientProvider);
     if (client == null) {
       throw StateError('还没配置音乐库网关，无法下载');
@@ -85,6 +267,7 @@ class OfflineDownloader {
         partial: partial,
         offset: offset,
         onProgress: (value) => progress.set(key, value),
+        cancelToken: cancelToken,
       );
 
       if (await target.exists()) await target.delete();
@@ -113,8 +296,10 @@ class OfflineDownloader {
       await AppLogger.write('offline', 'done ${track.title} bytes=$length');
       return entry;
     } catch (error) {
-      // 半成品故意保留：下一次点重试可以接着下。
-      await AppLogger.write('offline', 'fail ${track.title}: $error');
+      if (cancelToken?.isCancelled != true) {
+        // 半成品故意保留：下一次点重试可以接着下。
+        await AppLogger.write('offline', 'fail ${track.title}: $error');
+      }
       rethrow;
     } finally {
       progress.clear(key);
@@ -127,6 +312,7 @@ class OfflineDownloader {
     required File partial,
     required int offset,
     required ValueChanged<double> onProgress,
+    CancelToken? cancelToken,
   }) async {
     final response = await _dio.get<ResponseBody>(
       url,
@@ -135,6 +321,7 @@ class OfflineDownloader {
         followRedirects: true,
         headers: {if (offset > 0) 'Range': 'bytes=$offset-'},
       ),
+      cancelToken: cancelToken,
     );
 
     final status = response.statusCode ?? 0;

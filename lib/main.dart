@@ -11,6 +11,7 @@ import 'core/services/app_logger.dart';
 import 'core/services/native_log_bridge.dart';
 import 'core/debug/debug_paint_guard.dart';
 import 'core/storage/settings_store.dart';
+import 'features/offline/offline_lifecycle.dart';
 import 'features/offline/offline_store.dart';
 import 'features/player/player_audio_handler.dart';
 import 'features/player/live_activity_service.dart';
@@ -57,6 +58,8 @@ Future<void> main() async {
   await container.read(liveActivityProvider).initialize();
   // 离线索引与磁盘对账：系统清理/用户手动删除后，不要把「已离线」留在界面上。
   unawaited(container.read(offlineStoreProvider.notifier).reconcile());
+  // 下载队列跟随前后台：iOS 切后台会挂起网络，继续跑只会把剩下的任务排成失败。
+  installOfflineDownloadLifecycle(container);
   runApp(
     UncontrolledProviderScope(
       container: container,

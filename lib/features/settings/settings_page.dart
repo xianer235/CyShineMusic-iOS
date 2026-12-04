@@ -402,6 +402,18 @@ class SettingsPage extends ConsumerWidget {
                               onTap: () => context.go('/offline'),
                             ),
                             SettingsSwitchAction(
+                              key: const ValueKey('auto-probe-setting'),
+                              icon: Icons.radar_rounded,
+                              title: '列表自动检测音源',
+                              subtitle: settings.autoProbeTracks
+                                  ? '打开歌单或榜单时后台探测，暂时没源的会标灰'
+                                  : '关闭后不探测，打开大歌单更快，但看不出哪首没源',
+                              value: settings.autoProbeTracks,
+                              onChanged: (value) => ref
+                                  .read(settingsProvider.notifier)
+                                  .setAutoProbeTracks(value),
+                            ),
+                            SettingsSwitchAction(
                               key: const ValueKey(
                                 'download-notification-setting',
                               ),

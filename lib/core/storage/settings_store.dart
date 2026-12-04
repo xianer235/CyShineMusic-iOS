@@ -26,6 +26,7 @@ const String _kCustomThemeKey = 'custom_theme';
 const String _kPlaylistArtworkColorsEnabledKey =
     'playlist_artwork_colors_enabled';
 const String _kFlowingLightEnabledKey = 'flowing_light_enabled';
+const String _kAutoProbeTracksKey = 'auto_probe_tracks';
 const String _kLyricViewBlurDisabledKey = 'lyric_view_blur_disabled';
 const String _kSquareAlbumCoverEnabledKey = 'square_album_cover_enabled';
 const String _kLyricFontWeightKey = 'lyric_font_weight';
@@ -112,6 +113,7 @@ class AppSettings {
     required this.discoverySourceOrder,
     required this.onlinePlaybackQuality,
     required this.batchDownloadQuality,
+    this.autoProbeTracks = true,
     required this.showMiniLyrics,
     required this.allowMixWithOthers,
     required this.bluetoothLyricEnabled,
@@ -155,6 +157,10 @@ class AppSettings {
   final List<MusicSource> discoverySourceOrder;
   final OnlinePlaybackQuality onlinePlaybackQuality;
   final OnlinePlaybackQuality batchDownloadQuality;
+
+  /// 打开歌单/榜单时是否自动探测每首能不能播。
+  /// 1 核 NAS 上探测会占几十秒的后台请求，卡顿时可以关掉。
+  final bool autoProbeTracks;
   final bool showMiniLyrics;
 
   /// Whether playback should avoid taking exclusive audio focus so other apps
@@ -192,6 +198,7 @@ class AppSettings {
     List<MusicSource>? discoverySourceOrder,
     OnlinePlaybackQuality? onlinePlaybackQuality,
     OnlinePlaybackQuality? batchDownloadQuality,
+    bool? autoProbeTracks,
     bool? showMiniLyrics,
     bool? allowMixWithOthers,
     bool? bluetoothLyricEnabled,
@@ -233,6 +240,7 @@ class AppSettings {
     discoverySourceOrder: discoverySourceOrder ?? this.discoverySourceOrder,
     onlinePlaybackQuality: onlinePlaybackQuality ?? this.onlinePlaybackQuality,
     batchDownloadQuality: batchDownloadQuality ?? this.batchDownloadQuality,
+    autoProbeTracks: autoProbeTracks ?? this.autoProbeTracks,
     showMiniLyrics: showMiniLyrics ?? this.showMiniLyrics,
     allowMixWithOthers: allowMixWithOthers ?? this.allowMixWithOthers,
     bluetoothLyricEnabled: bluetoothLyricEnabled ?? this.bluetoothLyricEnabled,
@@ -260,6 +268,7 @@ class AppSettings {
     discoverySourceOrder: kDefaultDiscoverySourceOrder,
     onlinePlaybackQuality: OnlinePlaybackQuality.highest,
     batchDownloadQuality: OnlinePlaybackQuality.highest,
+    autoProbeTracks: true,
     showMiniLyrics: true,
     allowMixWithOthers: false,
     bluetoothLyricEnabled: false,
@@ -304,6 +313,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
           _prefs.getBool(_kLyricViewBlurDisabledKey) ?? false,
       squareAlbumCoverEnabled:
           _prefs.getBool(_kSquareAlbumCoverEnabledKey) ?? false,
+      autoProbeTracks: _prefs.getBool(_kAutoProbeTracksKey) ?? true,
       lyricFontWeight: _validLyricFontWeight(_prefs.get(_kLyricFontWeightKey))
           ? normalizeLyricFontWeight(
               (_prefs.get(_kLyricFontWeightKey) as num).toDouble(),
@@ -704,6 +714,11 @@ class SettingsNotifier extends Notifier<AppSettings> {
   Future<void> setBatchDownloadQuality(OnlinePlaybackQuality quality) async {
     await _prefs.setString(_kBatchDownloadQualityKey, quality.code);
     state = state.copyWith(batchDownloadQuality: quality);
+  }
+
+  Future<void> setAutoProbeTracks(bool value) async {
+    await _prefs.setBool(_kAutoProbeTracksKey, value);
+    state = state.copyWith(autoProbeTracks: value);
   }
 
   Future<void> setShowMiniLyrics(bool value) async {

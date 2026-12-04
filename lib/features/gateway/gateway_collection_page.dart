@@ -10,6 +10,7 @@ import '../../core/gateway/gateway_config.dart';
 import '../../core/gateway/gateway_models.dart';
 import '../../core/gateway/track_probe_controller.dart';
 import '../../core/models/track_key.dart';
+import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
@@ -129,7 +130,9 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
       });
       // 后台探测这一页能不能播：不阻塞列表显示，结论到了再标灰。
       // 已探过的曲目在控制器里会被跳过，滚动加载只探新增的部分。
-      unawaited(ref.read(trackProbeProvider.notifier).probe(result.songs));
+      if (ref.read(settingsProvider).autoProbeTracks) {
+        unawaited(ref.read(trackProbeProvider.notifier).probe(result.songs));
+      }
     } on GatewayException catch (error) {
       if (!mounted) return;
       setState(() {

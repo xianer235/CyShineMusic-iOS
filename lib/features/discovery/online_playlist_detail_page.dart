@@ -120,6 +120,7 @@ class _OnlinePlaylistDetailPageState
   /// 只有配了网关才能探（探测接口在网关侧）；没配网关时这里静默跳过，
   /// 界面也就不会出现「暂无音源」标记，行为和以前一致。
   void _maybeProbeTracks(PlaylistInfo playlist) {
+    if (!ref.read(settingsProvider).autoProbeTracks) return;
     if (playlist.tracks.length <= _probedTrackCount) return;
     _probedTrackCount = playlist.tracks.length;
 

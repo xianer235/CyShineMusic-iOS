@@ -4,7 +4,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/gateway/gateway_client.dart';
 import '../../core/ui/app_toast.dart';
-import '../../core/ui/cover_placeholder.dart';
+import '../../core/ui/empty_state.dart';
+import '../../core/ui/track_row.dart';
 import '../gateway/gateway_widgets.dart';
 import '../player/player_controller.dart';
 import '../shell/shell_bottom_area.dart';
@@ -19,6 +20,48 @@ import 'offline_store.dart';
 class OfflinePage extends ConsumerWidget {
   const OfflinePage({super.key});
 
+  /// 清空手机上所有离线文件。要二次确认：删了就断网听不了，
+  /// 而重新下载要走一遍 NAS。
+  Future<void> _clearAll(
+    BuildContext context,
+    WidgetRef ref,
+    List<OfflineEntry> entries,
+  ) async {
+    if (entries.isEmpty) return;
+    final totalBytes = entries.fold<int>(0, (sum, e) => sum + e.bytes);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('删除全部离线文件'),
+        content: Text(
+          '从手机删除 ${entries.length} 首（约 ${formatBytes(totalBytes)}）？'
+          'NAS 上的原文件不受影响，之后可以重新下载。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('全部删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    final downloader = ref.read(offlineDownloaderProvider);
+    final store = ref.read(offlineStoreProvider.notifier);
+    for (final entry in entries) {
+      await downloader.deleteFiles(entry);
+      await store.remove(entry.key);
+    }
+    ref.read(offlineQueueProvider).clearFailed();
+    if (!context.mounted) return;
+    showAppToast(context, '已删除 ${entries.length} 首离线文件');
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final entries = ref.watch(offlineStoreProvider);
@@ -26,16 +69,14 @@ class OfflinePage extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
 
     if (entries.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.all(16),
-        child: GatewayNoticeCard(
-          icon: Icons.download_done_rounded,
-          title: '还没有离线音乐',
-          message: '在「NAS 库」里点歌曲右侧的下载按钮，就会存到手机；'
-              '存好后这里能看到占用空间，断网也能直接播放。',
-          actionLabel: '去 NAS 库',
-          onAction: () => context.go('/nas'),
-        ),
+      return AppEmptyState(
+        icon: Icons.download_done_rounded,
+        title: '还没有离线音乐',
+        message: '在「NAS 库」里点歌曲右侧的下载按钮，就会存到手机；'
+            '存好后这里能看到占用空间，断网也能直接播放。',
+        actionLabel: '去 NAS 库',
+        onAction: () => context.go('/nas'),
+        bottomInset: ShellBottomArea.contentPadding(context, 108),
       );
     }
 
@@ -60,6 +101,7 @@ class OfflinePage extends ConsumerWidget {
           return _OfflineSummary(
             count: entries.length,
             totalBytes: totalBytes,
+            onClearAll: () => _clearAll(context, ref, entries),
           );
         }
         final entry = entries[index - 1];
@@ -73,42 +115,118 @@ class OfflinePage extends ConsumerWidget {
   }
 }
 
-class _OfflineSummary extends StatelessWidget {
-  const _OfflineSummary({required this.count, required this.totalBytes});
+class _OfflineSummary extends ConsumerWidget {
+  const _OfflineSummary({
+    required this.count,
+    required this.totalBytes,
+    required this.onClearAll,
+  });
 
   final int count;
   final int totalBytes;
+  final VoidCallback onClearAll;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
     final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.offline_pin_rounded, color: scheme.primary, size: 22),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              '共 $count 首 · 占用 ${formatBytes(totalBytes)}',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w600,
+    final queue = ref.watch(offlineQueueProvider);
+    final active = queue.activeTitle;
+    final busy = active != null || queue.pendingCount > 0;
+    final detail = busy
+        ? [
+            if (active != null) '正在下载《$active》',
+            if (queue.pendingCount > 0) '还有 ${queue.pendingCount} 首排队',
+            if (queue.failedCount > 0) '${queue.failedCount} 首失败',
+          ].join(' · ')
+        : (queue.failedCount > 0 ? '${queue.failedCount} 首没下完' : null);
+
+    return Column(
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainer,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.offline_pin_rounded, color: scheme.primary, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '共 $count 首 · 占用 ${formatBytes(totalBytes)}',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
+              Text(
+                '断网可听',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              PopupMenuButton<String>(
+                tooltip: '更多操作',
+                icon: const Icon(Icons.more_horiz_rounded, size: 20),
+                onSelected: (value) {
+                  if (value == 'clear') onClearAll();
+                },
+                itemBuilder: (context) => const [
+                  PopupMenuItem(
+                    value: 'clear',
+                    child: Text('删除全部离线文件'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        if (detail != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(
+              children: [
+                if (busy)
+                  const SizedBox.square(
+                    dimension: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else
+                  Icon(
+                    Icons.error_outline_rounded,
+                    size: 16,
+                    color: scheme.error,
+                  ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    detail,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: scheme.onSurfaceVariant,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                if (queue.failedCount > 0)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                    ),
+                    onPressed: () => ref
+                        .read(offlineDownloaderProvider)
+                        .retryFailed(),
+                    child: Text('重试 ${queue.failedCount} 首'),
+                  ),
+              ],
             ),
           ),
-          Text(
-            '断网可听',
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
+      ],
     );
   }
 }
@@ -161,42 +279,28 @@ class _OfflineRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final subtitle = [
       entry.artist.isEmpty ? '未知歌手' : entry.artist,
       if (entry.sizeLabel.isNotEmpty) entry.sizeLabel,
       entry.ext.toUpperCase(),
     ].join(' · ');
 
-    return ListTile(
+    return TrackRow(
       key: ValueKey('offline-row-${entry.key}'),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-      leading: GatewayCover(
+      cover: GatewayCover(
         url: coverUrl,
         headers: coverHeaders,
-        size: 48,
-        radius: 10,
+        size: trackRowCoverSize,
+        radius: trackRowCoverRadius,
       ),
-      title: Text(
-        entry.title.isEmpty ? '未知歌曲' : entry.title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      subtitle: Text(
-        subtitle,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: scheme.onSurfaceVariant,
-        ),
-      ),
+      title: entry.title.isEmpty ? '未知歌曲' : entry.title,
+      subtitle: subtitle,
+      onTap: () => _play(context, ref),
       trailing: IconButton(
         tooltip: '删除离线文件',
         onPressed: () => _delete(context, ref),
         icon: const Icon(Icons.delete_outline_rounded, size: 20),
       ),
-      onTap: () => _play(context, ref),
     );
   }
 }
