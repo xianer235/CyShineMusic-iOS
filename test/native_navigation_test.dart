@@ -17,7 +17,8 @@ import 'package:cy_shine_music/features/settings/settings_page.dart';
 import 'package:cy_shine_music/features/shell/app_shell.dart';
 import 'package:cy_shine_music/features/shell/player_transition.dart';
 import 'package:cy_shine_music/features/shell/shell_navigation.dart';
-import 'package:cy_shine_music/features/shell/widgets/bottom_toolbar.dart';
+import 'package:cy_shine_music/features/shell/widgets/dock_bottom_navigation.dart';
+import 'package:cy_shine_music/features/shell/widgets/toolbar_action.dart';
 import 'package:cy_shine_music/features/shell/widgets/dual_capsule_bottom_navigation.dart';
 import 'package:cy_shine_music/features/shell/widgets/mini_player_bar.dart';
 import 'package:cy_shine_music/features/songs/songs_toolbar_state.dart';
@@ -25,24 +26,18 @@ import 'package:cy_shine_music/router.dart';
 import 'package:cy_shine_music/theme/app_theme.dart';
 
 final _miniPlayer = find.byKey(const ValueKey('native-mini-player'));
+final _dockStrip = find.byKey(const ValueKey('dock-player-strip'));
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('legacy pager remains the default and settings switch live', (
-    tester,
-  ) async {
+  testWidgets('dock is the default and settings switch live', (tester) async {
     final harness = await _pumpApp(tester, native: false);
     expect(find.byType(NavigationBar), findsNothing);
-    expect(find.byTooltip('播放页'), findsOneWidget);
-
-    await tester.drag(find.byType(BottomToolbar), const Offset(-180, 0));
-    await _pumpUi(tester);
-    expect(find.byType(MiniPlayerBar), findsOneWidget);
+    // 播放条常驻，不再需要左右滑动才出现。
+    expect(find.byType(DockBottomNavigation), findsOneWidget);
+    expect(_dockStrip, findsOneWidget);
     expect(harness.controller.nextCalls, 0);
-    await tester.drag(find.byType(BottomToolbar), const Offset(180, 0));
-    await _pumpUi(tester);
-    expect(find.byTooltip('播放页'), findsOneWidget);
 
     final setting = find.byKey(const ValueKey('navigation-mode-menu-anchor'));
     await tester.ensureVisible(setting);
@@ -52,7 +47,7 @@ void main() {
     await tester.tap(find.text('原生导航').last);
     await _pumpUi(tester);
     expect(harness.location, '/settings');
-    expect(find.byType(BottomToolbar), findsNothing);
+    expect(find.byType(DockBottomNavigation), findsNothing);
     expect(find.byType(NavigationBar).hitTestable(), findsOneWidget);
     expect(_miniPlayer.hitTestable(), findsOneWidget);
     expect(harness.controller.snapshot.track?.id, _track.id);
@@ -62,14 +57,51 @@ void main() {
     await _pumpUi(tester);
     await tester.tap(setting);
     await _pumpUi(tester);
-    await tester.tap(find.text('单胶囊').last);
+    await tester.tap(find.text('浮层 Dock').last);
     await _pumpUi(tester);
     expect(find.byType(NavigationBar), findsNothing);
-    expect(find.byTooltip('播放页'), findsOneWidget);
+    expect(_dockStrip, findsOneWidget);
     expect(harness.location, '/settings');
     expect(harness.controller.snapshot.playing, isTrue);
     expect(tester.takeException(), isNull);
     await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('dock merges the player strip into the menu row while scrolling', (
+    tester,
+  ) async {
+    await _pumpApp(tester, native: false);
+    final expandedStrip = tester.getRect(_dockStrip);
+    final tabBar = tester.getRect(
+      find.descendant(
+        of: find.byType(DockBottomNavigation),
+        matching: find.byType(ToolbarSlidingIndicator),
+      ),
+    );
+
+    // 往下滚 = 内容向上走，播放条应缩进菜单行。
+    await tester.drag(find.byType(SettingsPage), const Offset(0, -320));
+    await _pumpUi(tester);
+
+    final mergedStrip = tester.getRect(_dockStrip);
+    expect(mergedStrip.height, lessThan(expandedStrip.height));
+    expect(mergedStrip.width, lessThan(expandedStrip.width));
+    // 播放条底边更靠近菜单行，但仍在其上方（不越界）。
+    expect(mergedStrip.bottom, greaterThan(expandedStrip.bottom));
+    final mergedTabBar = tester.getRect(
+      find.descendant(
+        of: find.byType(DockBottomNavigation),
+        matching: find.byType(ToolbarSlidingIndicator),
+      ),
+    );
+    expect(mergedTabBar.top, greaterThan(tabBar.top - 1));
+    expect(mergedStrip.bottom, lessThanOrEqualTo(mergedTabBar.bottom + 1));
+
+    // 往回滚，重新展开。
+    await tester.drag(find.byType(SettingsPage), const Offset(0, 320));
+    await _pumpUi(tester);
+    expect(tester.getRect(_dockStrip).height, closeTo(expandedStrip.height, 2));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
@@ -413,10 +445,6 @@ void main() {
       'a released player drag lets the list scroll through its remaining surface (native=$native)',
       (tester) async {
         final harness = await _pumpApp(tester, native: native);
-        if (!native) {
-          await tester.drag(find.byType(BottomToolbar), const Offset(-180, 0));
-          await _pumpUi(tester);
-        }
         await tester.tap(find.byTooltip('打开播放页'));
         await _pumpUi(tester);
         final player = tester.widget<PlayerPage>(find.byType(PlayerPage));
@@ -489,18 +517,19 @@ void main() {
           captureKey: captureKey,
         );
         if (!native) {
-          await tester.drag(find.byType(BottomToolbar), const Offset(-180, 0));
           await _pumpUi(tester);
         }
+        // Dock 模式用自绘播放条，其余两种模式都用 MiniPlayerBar。
+        final strip = native ? find.byType(MiniPlayerBar) : _dockStrip;
         await tester.runAsync(
           () => precacheImage(
             ResizeImage(MemoryImage(bytes), width: 480, height: 480),
-            tester.element(find.byType(MiniPlayerBar)),
+            tester.element(strip),
           ),
         );
         await tester.pump();
         final anchor = find.descendant(
-          of: find.byType(MiniPlayerBar),
+          of: strip,
           matching: find.byType(PlayerCoverAnchor),
         );
         expect(

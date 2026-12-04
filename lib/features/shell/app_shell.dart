@@ -24,8 +24,8 @@ import 'shell_bottom_area.dart';
 import 'shell_route_utils.dart';
 import 'shell_toolbar_visibility.dart';
 import 'tab_location_memory.dart';
-import 'widgets/bottom_toolbar.dart';
 import 'widgets/discovery_category_fab.dart';
+import 'widgets/dock_bottom_navigation.dart';
 import 'widgets/dual_capsule_bottom_navigation.dart';
 import 'widgets/native_bottom_navigation.dart';
 import 'widgets/search_paging_fab.dart';
@@ -597,15 +597,15 @@ class _AppShellState extends ConsumerState<AppShell>
     final navigationMode = ref.watch(
       settingsProvider.select((settings) => settings.navigationMode),
     );
-    final showPlayerBar =
-        navigationMode != AppNavigationMode.singleCapsule &&
-        ref.watch(
-          playerControllerProvider.select(
-            (state) => state.hasTrack || state.loading,
-          ),
-        );
+    // 播放条现在三种模式里都常驻（单胶囊改成 Dock 后不再靠左右滑动切换，
+    // 播放状态必须一直看得见）。
+    final showPlayerBar = ref.watch(
+      playerControllerProvider.select(
+        (state) => state.hasTrack || state.loading,
+      ),
+    );
+    // Dock 模式下菜单行不会整体收起，只把播放条并进来，所以始终可见。
     final shellControlsVisible =
-        navigationMode != AppNavigationMode.singleCapsule &&
         MediaQuery.viewInsetsOf(context).bottom == 0 &&
         ref.watch(shellToolbarVisibleProvider) &&
         !(isSongsLibraryLocation(contentLocation) &&
@@ -633,6 +633,11 @@ class _AppShellState extends ConsumerState<AppShell>
     final dualBottomExtent =
         shellControlsVisible && navigationMode == AppNavigationMode.dualCapsule
         ? dualCapsuleBottomAreaHeight(context, showPlayer: showPlayerBar)
+        : 0.0;
+    // Dock 只按菜单行留白；展开的播放条浮在内容上方，跟 Apple Music 一样。
+    final dockExtent =
+        shellControlsVisible && navigationMode == AppNavigationMode.singleCapsule
+        ? dockContentExtent(context)
         : 0.0;
 
     ref.listen<AppNavigationMode>(
@@ -683,12 +688,12 @@ class _AppShellState extends ConsumerState<AppShell>
             extent: switch (navigationMode) {
               AppNavigationMode.native => nativeBottomExtent,
               AppNavigationMode.dualCapsule => dualBottomExtent,
-              AppNavigationMode.singleCapsule => 0.0,
+              AppNavigationMode.singleCapsule => dockExtent,
             },
             floatingExtent: switch (navigationMode) {
               AppNavigationMode.native => nativeFloatingExtent,
               AppNavigationMode.dualCapsule => dualBottomExtent,
-              AppNavigationMode.singleCapsule => 0.0,
+              AppNavigationMode.singleCapsule => dockExtent,
             },
             child: Scaffold(
               extendBody: true,
@@ -770,11 +775,13 @@ class _AppShellState extends ConsumerState<AppShell>
                           visible: shellControlsVisible,
                           reveal: _toolbarRevealController,
                         ),
-                        AppNavigationMode.singleCapsule => BottomToolbar(
+                        AppNavigationMode.singleCapsule => DockBottomNavigation(
                           location: contentLocation,
                           routeLocation: contentRoute,
+                          showPlayer: showPlayerBar,
+                          visible: shellControlsVisible,
                           reveal: _toolbarRevealController,
-                          travelExtent: toolbarTravelExtent,
+                          isPlayer: isPlayer,
                         ),
                       },
                     ),

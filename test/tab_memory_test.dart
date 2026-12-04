@@ -81,7 +81,8 @@ void main() {
     await _usePhoneViewport(tester);
     final router = await _pumpApp(tester, initialLocation: '/playlists/night');
 
-    await tester.tap(find.byTooltip('播放页'));
+    // 没有在播曲目时 Dock 不显示播放条，直接走路由做往返，测的是 tab 记忆本身。
+    unawaited(router.push('/player'));
     await _pumpUi(tester);
     expect(router.routeInformationProvider.value.uri.path, '/player');
 

@@ -30,7 +30,10 @@ class ShellBottomArea extends InheritedWidget {
     final area = maybeOf(context);
     if (area == null) return legacyPadding;
     return switch (area.navigationMode) {
-      AppNavigationMode.singleCapsule => legacyPadding,
+      // Dock：菜单行浮在内容上，列表仍要能滚过它，所以按整块留白。
+      AppNavigationMode.singleCapsule => area.extent > 0
+          ? area.extent + 16
+          : legacyPadding,
       AppNavigationMode.native => 16 + area.floatingExtent,
       AppNavigationMode.dualCapsule =>
         area.extent > 0 ? area.extent + 16 : legacyPadding,

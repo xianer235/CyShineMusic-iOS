@@ -31,11 +31,6 @@ const double toolbarHideDirectionThreshold = 0.72;
 const double toolbarShowDirectionThreshold = 0.28;
 const double toolbarHitTestRevealThreshold = 0.02;
 const double toolbarFadeRevealExtent = 0.34;
-// Horizontal swipe that pages the capsule between the nav toolbar and the
-// mini player bar: finger travel for a full switch, and how far the pages
-// shift while cross-fading.
-const double toolbarPageDragExtent = 160;
-const double toolbarPageSlideExtent = 20;
 bool toolbarUsesWideMetrics(Size viewport) =>
     viewport.shortestSide >= toolbarWideLayoutBreakpoint;
 

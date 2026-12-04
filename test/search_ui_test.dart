@@ -242,7 +242,10 @@ void main() {
       );
       await _pumpUi(tester);
 
-      expect(tester.getSize(find.byTooltip('发现')), const Size(96, 60));
+      // Dock 在宽屏上按整块宽度封顶，单个入口随宽度放大而不是固定 96。
+      final discover = tester.getSize(find.byTooltip('发现'));
+      expect(discover.height, 60);
+      expect(discover.width, greaterThanOrEqualTo(96));
       final fabRect = tester.getRect(find.byType(FloatingActionButton));
       final downloadRect = tester.getRect(
         find.byType(ExpressiveDownloadButton).last,

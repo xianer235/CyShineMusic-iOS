@@ -1,0 +1,685 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/ui/liquid_glass.dart';
+import '../../../theme/app_motion.dart';
+import '../../player/player_controller.dart';
+import '../../player/widgets/spinning_cover_art.dart';
+import '../player_pull_scope.dart';
+import '../player_transition.dart';
+import '../shell_navigation.dart';
+import '../shell_route_utils.dart';
+import 'toolbar_action.dart';
+import 'toolbar_metrics.dart';
+
+/// 底部 Dock：播放条在上、菜单在下；内容向下滚动时播放条缩进菜单那一行。
+///
+/// 参照 iOS 26 的 Apple Music：标签栏浮在内容上方，浏览时收成一行，往上滚再
+/// 展开。区别是我们没有系统级 tab bar，所以两条胶囊都由这里画。
+///
+/// 为什么放弃原来的「左右滑动切换播放/菜单」：两件事挤在同一个位置，切过去
+/// 就看不到另一件，得来回划；而播放状态本来就该一直看得见。
+const double dockGap = 8;
+const double dockPlayerExpandedHeight = 58;
+const double dockHorizontalInset = 14;
+
+double dockNavigationHeight(BuildContext context) => toolbarHeightFor(context);
+
+/// 内容需要在底部留出的高度：只按「收起后的菜单行」算。
+/// 展开的播放条是浮在内容上方的，跟 Apple Music 一样不占列表空间。
+double dockContentExtent(BuildContext context) =>
+    dockNavigationHeight(context) +
+    math.max(MediaQuery.paddingOf(context).bottom, 10);
+
+/// 展开时整块底栏的总高度，用于滚动位移量的换算。
+double dockExpandedExtent(BuildContext context) =>
+    dockContentExtent(context) +
+    dockPlayerExpandedHeight +
+    dockGap;
+
+class DockBottomNavigation extends ConsumerWidget {
+  const DockBottomNavigation({
+    super.key,
+    required this.location,
+    required this.routeLocation,
+    required this.showPlayer,
+    required this.visible,
+    required this.reveal,
+    this.isPlayer = false,
+  });
+
+  final String location;
+  final String routeLocation;
+  final bool showPlayer;
+  final bool visible;
+
+  /// 1 = 完全展开（播放条在菜单上方），0 = 完全并入菜单行。
+  final Animation<double> reveal;
+  final bool isPlayer;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final transition = PlayerTransitionScope.maybeOf(context);
+    final fadeByPull = transition == null
+        ? const AlwaysStoppedAnimation<double>(1)
+        : ReverseAnimation(
+            transition.progress.drive(const PlayerPhase(0, 0.2)),
+          );
+
+    return ExcludeSemantics(
+      excluding: !visible,
+      child: IgnorePointer(
+        ignoring: !visible,
+        child: AnimatedOpacity(
+          opacity: visible ? 1 : 0,
+          duration: AppMotion.short,
+          child: FadeTransition(
+            opacity: fadeByPull,
+            child: AnimatedBuilder(
+              animation: reveal,
+              builder: (context, _) => _DockBody(
+                location: location,
+                routeLocation: routeLocation,
+                routeForPlayer: routeLocation,
+                showPlayer: showPlayer,
+                reveal: reveal.value.clamp(0.0, 1.0).toDouble(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DockBody extends StatelessWidget {
+  const _DockBody({
+    required this.location,
+    required this.routeLocation,
+    required this.routeForPlayer,
+    required this.showPlayer,
+    required this.reveal,
+  });
+
+  final String location;
+  final String routeLocation;
+  final String routeForPlayer;
+  final bool showPlayer;
+
+  /// 1 = 展开，0 = 并入。
+  final double reveal;
+
+  @override
+  Widget build(BuildContext context) {
+    final viewport = MediaQuery.sizeOf(context);
+    final tabHeight = dockNavigationHeight(context);
+    final mergedPlayerHeight = tabHeight - 16;
+
+    // 缓入缓出，避免滚动时两条胶囊的尺寸线性变化得像机械缩放。
+    final t = Curves.easeOutCubic.transform((1 - reveal).clamp(0.0, 1.0));
+
+    final bottomInset = math
+        .max(MediaQuery.paddingOf(context).bottom, 10.0)
+        .toDouble();
+    final maxWidth = math
+        .min(viewport.width - dockHorizontalInset * 2, 460.0)
+        .toDouble();
+    final playerWidth = showPlayer
+        ? _lerpDouble(maxWidth, 142, t)
+        : maxWidth;
+    final playerHeight = _lerpDouble(
+      dockPlayerExpandedHeight,
+      mergedPlayerHeight,
+      t,
+    );
+    final totalHeight = showPlayer
+        ? _lerpDouble(
+            dockPlayerExpandedHeight + dockGap + tabHeight,
+            tabHeight,
+            t,
+          )
+        : tabHeight;
+
+    return SizedBox(
+      height: totalHeight,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          dockHorizontalInset,
+          0,
+          dockHorizontalInset,
+          bottomInset,
+        ),
+        child: _DockPullSurface(
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+            // 菜单行永远贴底。
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: tabHeight,
+              child: _DockTabBar(
+                location: location,
+                routeLocation: routeLocation,
+                height: tabHeight,
+                width: maxWidth,
+                // 并入后给左侧播放条让出宽度。
+                leadingInset: showPlayer
+                    ? _lerpDouble(0, playerWidth + dockGap, t)
+                    : 0,
+              ),
+            ),
+            if (showPlayer)
+              Positioned(
+                left: 0,
+                bottom: _lerpDouble(tabHeight + dockGap, (tabHeight - playerHeight) / 2, t),
+                width: playerWidth,
+                height: playerHeight,
+                child: _DockPlayerStrip(
+                  routeLocation: routeForPlayer,
+                  width: playerWidth,
+                  height: playerHeight,
+                  merged: t,
+                ),
+              ),
+          ],
+        ),
+      ),
+      ),
+    );
+  }
+}
+
+/// 从底栏往上拖打开播放页、往下拖关回去。换成 Dock 之后这条手势必须显式
+/// 接上——原来它藏在那套左右滑动的翻页组件里，跟着一起被删掉了。
+class _DockPullSurface extends StatelessWidget {
+  const _DockPullSurface({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final pull = PlayerPullScope.maybeOf(context);
+    if (pull == null) return child;
+    return Listener(
+      // 指针一按下就预热播放层，等拖动越过阈值时它已经挂好、可以直接渲染。
+      onPointerDown: (_) => pull.onWarm(),
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onVerticalDragStart: (_) => pull.onStart(),
+        onVerticalDragUpdate: (details) => pull.onUpdate(details.delta.dy),
+        onVerticalDragEnd: (details) =>
+            pull.onEnd(details.velocity.pixelsPerSecond.dy),
+        onVerticalDragCancel: pull.onCancel,
+        child: child,
+      ),
+    );
+  }
+}
+
+double _lerpDouble(double a, double b, double t) => a + (b - a) * t;
+
+/// 菜单行：三个入口 + 滑动指示块。
+class _DockTabBar extends ConsumerWidget {
+  const _DockTabBar({
+    required this.location,
+    required this.routeLocation,
+    required this.height,
+    required this.width,
+    required this.leadingInset,
+  });
+
+  final String location;
+  final String routeLocation;
+  final double height;
+  final double width;
+  final double leadingInset;
+
+  int _indexFor(String loc) => switch (shellSectionFor(loc)) {
+    ShellSection.library => 1,
+    ShellSection.settings => 2,
+    // 播放页没有独立 tab，高亮沿用「发现」；胶囊在播放页本来就淡出了。
+    _ => 0,
+  };
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final selectedIndex = _indexFor(location);
+    const actionCount = 3;
+
+    return Center(
+      child: SizedBox(
+        width: width,
+        height: height,
+        child: LiquidGlassSurface(
+          borderRadius: BorderRadius.circular(999),
+          fallbackColor: solidCapsuleColor(scheme),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 5),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final available = math.max(
+                  constraints.maxWidth - leadingInset,
+                  1.0,
+                );
+                final actionWidth = available / actionCount;
+                final actionHeight = constraints.maxHeight - 8;
+                return Stack(
+                  alignment: Alignment.centerLeft,
+                  clipBehavior: Clip.none,
+                  children: [
+                    AnimatedPositioned(
+                      left: leadingInset + selectedIndex * actionWidth,
+                      top: (constraints.maxHeight - actionHeight) / 2,
+                      duration: AppMotion.medium,
+                      curve: AppMotion.emphasized,
+                      child: ToolbarSlidingIndicator(
+                        width: actionWidth,
+                        height: actionHeight,
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        if (leadingInset > 0.5) SizedBox(width: leadingInset),
+                        Expanded(
+                          child: ToolbarAction(
+                            tooltip: '发现',
+                            label: '发现',
+                            icon: Icons.explore_rounded,
+                            selected: selectedIndex == 0,
+                            width: actionWidth,
+                            height: actionHeight,
+                            onPressed: () => navigateToShellTab(
+                              context,
+                              ref,
+                              location,
+                              routeLocation,
+                              '/',
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: ToolbarAction(
+                            tooltip: '歌曲',
+                            label: '歌曲',
+                            icon: Icons.library_music_rounded,
+                            selected: selectedIndex == 1,
+                            width: actionWidth,
+                            height: actionHeight,
+                            onPressed: () => navigateToShellTab(
+                              context,
+                              ref,
+                              location,
+                              routeLocation,
+                              '/songs',
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: ToolbarAction(
+                            tooltip: '设置',
+                            label: '设置',
+                            icon: Icons.tune_rounded,
+                            selected: selectedIndex == 2,
+                            width: actionWidth,
+                            height: actionHeight,
+                            onPressed: () => navigateToShellTab(
+                              context,
+                              ref,
+                              location,
+                              routeLocation,
+                              '/settings',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 播放条：展开时信息完整并带上一首/下一首，并入后只剩封面、单行标题和播放键。
+/// 底部一条进度线始终在，这样收起时也能看出播到哪儿。
+class _DockPlayerStrip extends ConsumerStatefulWidget {
+  const _DockPlayerStrip({
+    required this.routeLocation,
+    required this.width,
+    required this.height,
+    required this.merged,
+  });
+
+  final String routeLocation;
+  final double width;
+  final double height;
+  final double merged;
+
+  @override
+  ConsumerState<_DockPlayerStrip> createState() => _DockPlayerStripState();
+}
+
+class _DockPlayerStripState extends ConsumerState<_DockPlayerStrip> {
+  static const double _swipeCommit = 42;
+
+  double _drag = 0;
+
+  void _endDrag(DragEndDetails details) {
+    final velocity = details.velocity.pixelsPerSecond.dx;
+    final delta = _drag;
+    _drag = 0;
+    final direction = delta.abs() > velocity.abs() ? delta : velocity;
+    if (direction.abs() < _swipeCommit) {
+      setState(() {});
+      return;
+    }
+    final controller = ref.read(playerControllerProvider.notifier);
+    final state = ref.read(playerControllerProvider);
+    if (state.loading) {
+      setState(() {});
+      return;
+    }
+    if (direction < 0) {
+      if (state.canPlayNext) controller.playNext();
+    } else if (state.canPlayPrevious) {
+      controller.playPrevious();
+    }
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final vm = ref.watch(
+      playerControllerProvider.select(
+        (s) => (
+          track: s.track,
+          playing: s.playing,
+          loading: s.loading,
+          buffering: s.buffering,
+          ended: s.processingState == PlayerProcessingState.completed,
+          canPrev: s.canPlayPrevious,
+          canNext: s.canPlayNext,
+        ),
+      ),
+    );
+    final controller = ref.read(playerControllerProvider.notifier);
+    final merge = widget.merged.clamp(0.0, 1.0);
+    final compactOnly = Curves.easeIn.transform(
+      ((merge - 0.35) / 0.4).clamp(0.0, 1.0),
+    );
+    final coverSize = _lerpDouble(40, 26, merge);
+    final playSize = _lerpDouble(34, 30, merge);
+
+    final leading = SizedBox.square(
+      dimension: coverSize,
+      child: Center(
+        child: PlayerCoverAnchor(
+          expanded: false,
+          child: SizedBox.square(
+            dimension: coverSize,
+            child: vm.track == null
+                ? DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(coverSize * 0.26),
+                    ),
+                    child: Icon(
+                      Icons.album_rounded,
+                      size: coverSize * 0.5,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  )
+                : SpinningCoverArt(
+                    track: vm.track!,
+                    size: coverSize,
+                    placeholder: ColoredBox(
+                      color: scheme.surfaceContainerHighest,
+                    ),
+                  ),
+          ),
+        ),
+      ),
+    );
+
+    final title = vm.track?.title ?? '暂无播放';
+    final artist = vm.track?.artist.trim() ?? '';
+
+    Widget labels({required bool showArtist}) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: vm.track == null
+                ? scheme.onSurfaceVariant.withValues(alpha: 0.72)
+                : scheme.onSurface,
+            fontSize: showArtist ? 13.5 : 13,
+            fontWeight: FontWeight.w600,
+            height: 1.2,
+          ),
+        ),
+        if (showArtist && artist.isNotEmpty) ...[
+          const SizedBox(height: 1),
+          Text(
+            artist,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: scheme.onSurfaceVariant,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w500,
+              height: 1.2,
+            ),
+          ),
+        ],
+      ],
+    );
+
+    final canControl = vm.track != null && !vm.loading;
+    final playButton = _DockIconButton(
+      tooltip: vm.ended ? '重播' : (vm.playing ? '暂停' : '播放'),
+      size: playSize,
+      onPressed: canControl
+          ? (vm.ended ? controller.replay : controller.toggle)
+          : null,
+      child: vm.loading || vm.buffering
+          ? SizedBox.square(
+              dimension: 15,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.2,
+                color: scheme.onSurfaceVariant,
+              ),
+            )
+          : Icon(
+              vm.ended
+                  ? Icons.replay_rounded
+                  : vm.playing
+                  ? Icons.pause_rounded
+                  : Icons.play_arrow_rounded,
+              size: playSize * 0.72,
+              color: scheme.onSurfaceVariant.withValues(
+                alpha: canControl ? 1 : 0.35,
+              ),
+            ),
+    );
+
+    return Tooltip(
+      message: '打开播放页',
+      child: GestureDetector(
+        key: const ValueKey('dock-player-strip'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => navigateShellTo(context, widget.routeLocation, '/player'),
+        onHorizontalDragUpdate: (details) {
+          _drag += details.delta.dx;
+        },
+        onHorizontalDragEnd: _endDrag,
+        onHorizontalDragCancel: () => setState(() => _drag = 0),
+        child: LiquidGlassSurface(
+        borderRadius: BorderRadius.circular(999),
+        fallbackColor: solidCapsuleColor(scheme),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 0, 8, 3),
+          child: Stack(
+            children: [
+              // 顶部 3px 留给进度线，内容区不压线。
+              Positioned.fill(
+                bottom: 3,
+                child: Row(
+                  children: [
+                    leading,
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Stack(
+                        alignment: Alignment.centerLeft,
+                        children: [
+                          // 展开态：标题 + 歌手 + 上一首/下一首。
+                          Opacity(
+                            opacity: 1 - compactOnly,
+                            child: Row(
+                              children: [
+                                Expanded(child: labels(showArtist: true)),
+                                _DockIconButton(
+                                  tooltip: '上一首',
+                                  size: 32,
+                                  onPressed: canControl && vm.canPrev
+                                      ? controller.playPrevious
+                                      : null,
+                                  child: Icon(
+                                    Icons.skip_previous_rounded,
+                                    size: 23,
+                                    color: scheme.onSurfaceVariant.withValues(
+                                      alpha: canControl && vm.canPrev
+                                          ? 1
+                                          : 0.35,
+                                    ),
+                                  ),
+                                ),
+                                playButton,
+                                _DockIconButton(
+                                  tooltip: '下一首',
+                                  size: 32,
+                                  onPressed: canControl && vm.canNext
+                                      ? controller.playNext
+                                      : null,
+                                  child: Icon(
+                                    Icons.skip_next_rounded,
+                                    size: 23,
+                                    color: scheme.onSurfaceVariant.withValues(
+                                      alpha: canControl && vm.canNext
+                                          ? 1
+                                          : 0.35,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          // 并入态：单行标题 + 播放键。
+                          Opacity(
+                            opacity: compactOnly,
+                            child: Row(
+                              children: [
+                                Expanded(child: labels(showArtist: false)),
+                                playButton,
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: 3,
+                child: _DockProgressLine(),
+              ),
+            ],
+          ),
+        ),
+      ),
+      ),
+    );
+  }
+}
+
+/// 底部进度线：已播部分实色，其余留一条淡轨。收起时也在，兼作「这条是播放器」的提示。
+class _DockProgressLine extends ConsumerWidget {
+  const _DockProgressLine();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final progress = ref.watch(
+      playerControllerProvider.select((state) {
+        final durationMs = state.duration.inMilliseconds;
+        if (!state.hasTrack || durationMs <= 0) return 0.0;
+        return (state.position.inMilliseconds / durationMs)
+            .clamp(0.0, 1.0)
+            .toDouble();
+      }),
+    );
+    if (progress <= 0) return const SizedBox.shrink();
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(2),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: ColoredBox(
+              color: scheme.onSurfaceVariant.withValues(alpha: 0.14),
+            ),
+          ),
+          FractionallySizedBox(
+            widthFactor: progress,
+            child: ColoredBox(
+              color: scheme.primary.withValues(
+                alpha: scheme.brightness == Brightness.light ? 0.72 : 0.86,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DockIconButton extends StatelessWidget {
+  const _DockIconButton({
+    required this.tooltip,
+    required this.size,
+    required this.onPressed,
+    required this.child,
+  });
+
+  final String tooltip;
+  final double size;
+  final VoidCallback? onPressed;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      padding: EdgeInsets.zero,
+      constraints: BoxConstraints.tightFor(width: size, height: size),
+      icon: child,
+    );
+  }
+}

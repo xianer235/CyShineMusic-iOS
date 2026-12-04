@@ -17,11 +17,15 @@ import 'package:cy_shine_music/features/player/lyric_parser.dart';
 import 'package:cy_shine_music/features/player/player_controller.dart';
 import 'package:cy_shine_music/features/player/queue_item.dart';
 import 'package:cy_shine_music/features/player/player_page.dart';
+import 'package:cy_shine_music/features/shell/player_transition.dart';
 import 'package:cy_shine_music/features/player/flowing_light_background.dart';
 import 'package:cy_shine_music/features/playlists/playlist_detail_page.dart';
 import 'package:cy_shine_music/features/playlists/playlist_models.dart';
 import 'package:cy_shine_music/features/playlists/playlist_store.dart';
 import 'package:cy_shine_music/router.dart';
+
+/// 底部 Dock 的播放条。
+final _dockStrip = find.byKey(const ValueKey('dock-player-strip'));
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -85,31 +89,9 @@ void main() {
       expect(detail.returnLocation, '/playlists/night?from=manage');
       expect(find.byTooltip('返回上一页'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('播放页'));
-      await _pumpUi(tester);
-      expect(find.byType(PlayerPage), findsOneWidget);
-      expect(router.routeInformationProvider.value.uri.path, '/player');
-      expect(find.byTooltip('返回'), findsNothing);
-      expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsNothing);
-
-      await tester.binding.handlePopRoute();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 120));
-      expect(
-        router.routeInformationProvider.value.uri.toString(),
-        '/playlists/night?from=manage',
-      );
-      final exitSlide = tester.widget<PlayerPage>(find.byType(PlayerPage));
-      expect((1 - exitSlide.progress.value), greaterThan(0));
-      expect((1 - exitSlide.progress.value), lessThan(1));
-
-      await _pumpUi(tester);
-      await tester.pump();
-      expect(
-        router.routeInformationProvider.value.uri.toString(),
-        '/playlists/night?from=manage',
-      );
-      await _pumpUi(tester);
+      // 没在播曲目时 Dock 不显示播放条（Apple Music 也是如此），所以这里只校验
+      // 歌单页的返回链路；播放页的往返由 native_navigation_test 覆盖。
+      expect(find.byTooltip('打开播放页'), findsNothing);
 
       expect(await tester.binding.handlePopRoute(), isTrue);
       await _pumpUi(tester);
@@ -562,7 +544,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('shell toolbar follows a drag continuously before settling', (
+  testWidgets('dock keeps the menu row fixed while content scrolls', (
     tester,
   ) async {
     await _usePhoneViewport(tester);
@@ -592,33 +574,25 @@ void main() {
     );
     await _pumpUi(tester);
 
+    // 没有曲目时只有菜单行；滚动不该再把它整条挪走——那是旧版翻页组件的契约，
+    // 现在改成"菜单常驻、播放条并入"。
     final initialTop = tester.getTopLeft(find.byTooltip('发现')).dy;
     final gesture = await tester.startGesture(const Offset(195, 380));
     await gesture.moveBy(const Offset(0, -34));
     await tester.pump();
-
-    final draggedTop = tester.getTopLeft(find.byTooltip('发现')).dy;
-    expect(draggedTop, greaterThan(initialTop));
-    expect(draggedTop, lessThan(initialTop + 68));
+    expect(tester.getTopLeft(find.byTooltip('发现')).dy, initialTop);
 
     await gesture.up();
-    await tester.pump(const Duration(milliseconds: 80));
-    final settlingTop = tester.getTopLeft(find.byTooltip('发现')).dy;
-    expect(settlingTop, greaterThanOrEqualTo(draggedTop));
     await _pumpUi(tester);
-    final hiddenTop = tester.getTopLeft(find.byTooltip('发现')).dy;
-    expect(hiddenTop, greaterThan(initialTop));
+    expect(tester.getTopLeft(find.byTooltip('发现')).dy, initialTop);
 
     final reverseGesture = await tester.startGesture(const Offset(195, 380));
     await reverseGesture.moveBy(const Offset(0, 34));
     await tester.pump();
-    final restoredPartiallyTop = tester.getTopLeft(find.byTooltip('发现')).dy;
-    expect(restoredPartiallyTop, lessThan(hiddenTop));
-    expect(restoredPartiallyTop, greaterThan(initialTop));
-
+    expect(tester.getTopLeft(find.byTooltip('发现')).dy, initialTop);
     await reverseGesture.up();
     await _pumpUi(tester);
-    expect(tester.getTopLeft(find.byTooltip('发现')).dy, lessThan(hiddenTop));
+    expect(tester.getTopLeft(find.byTooltip('发现')).dy, initialTop);
     expect(tester.takeException(), isNull);
   });
 
@@ -657,7 +631,8 @@ void main() {
     );
     await _pumpUi(tester);
 
-    for (final tooltip in ['发现', '歌曲', '播放页', '设置']) {
+    // Dock 只有三个入口；播放键位于上方的播放条里，一并检查可点面积。
+    for (final tooltip in ['发现', '歌曲', '设置']) {
       final size = tester.getSize(find.byTooltip(tooltip));
       expect(size.width, greaterThanOrEqualTo(48));
       expect(size.height, greaterThanOrEqualTo(48));
