@@ -10,6 +10,7 @@ import '../../core/gateway/gateway_models.dart';
 import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
+import '../../core/ui/track_row.dart';
 import '../gateway/gateway_media.dart';
 import '../gateway/gateway_widgets.dart';
 import '../player/player_controller.dart';
@@ -371,57 +372,30 @@ class _CollectionSongRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final subtitle = [
       track.displayArtist,
       if (track.album.isNotEmpty) track.album,
     ].join(' · ');
 
-    return InkWell(
+    return TrackRow(
+      cover: GatewayCover(
+        url: coverUrl,
+        headers: coverHeaders,
+        size: trackRowCoverSize,
+        radius: trackRowCoverRadius,
+      ),
+      title: track.title.isEmpty ? '(无标题)' : track.title,
+      subtitle: subtitle,
+      leadingIndicator: playing ? const PlayingEqualizer(active: true) : null,
+      playing: playing,
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(
-          children: [
-            GatewayCover(
-              url: coverUrl,
-              headers: coverHeaders,
-              playing: playing,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    track.title.isEmpty ? '(无标题)' : track.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                      color: playing ? scheme.primary : scheme.onSurface,
-                      fontWeight: playing ? FontWeight.w600 : FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              track.intervalLabel ?? '',
-              style: Theme.of(
-                context,
-              ).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-          ],
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      trailing: Text(
+        track.intervalLabel ?? '',
+        style: Theme.of(
+          context,
+        ).textTheme.labelSmall?.copyWith(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),
     );

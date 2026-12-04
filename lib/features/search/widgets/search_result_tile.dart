@@ -7,6 +7,7 @@ import '../../../core/services/app_logger.dart';
 import '../../../core/ui/cover_image_source.dart';
 import '../../../core/ui/cover_placeholder.dart';
 import '../../../core/ui/expressive_download_button.dart';
+import '../../../core/ui/track_row.dart';
 import '../../../theme/app_motion.dart';
 import '../../../theme/app_theme.dart';
 import '../../downloads/download_progress.dart';
@@ -77,155 +78,81 @@ class SearchResultTile extends StatelessWidget {
         ? scheme.errorContainer.withValues(alpha: 0.18)
         : Colors.transparent;
 
-    return AnimatedContainer(
-      duration: AppMotion.short,
-      curve: AppMotion.emphasized,
-      constraints: const BoxConstraints(minHeight: _resultRowMinHeight),
-      color: backgroundColor,
-      child: Material(
-        color: Colors.transparent,
-        child: Semantics(
-          button: true,
-          hint: '轻触播放',
-          child: InkWell(
-            onTap: onPlay,
-            onLongPress: onLongPress,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(4, 2, 2, 2),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  if (selectionMode) ...[
-                    Icon(
-                      selected
-                          ? Icons.check_circle_rounded
-                          : Icons.radio_button_unchecked_rounded,
-                      size: 21,
-                      color: selected ? scheme.primary : scheme.outlineVariant,
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  _Cover(
-                    picUrl: coverUrl ?? music.meta.picUrl,
-                    loading: coverLoading,
-                    onError: onCoverError,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                music.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: unplayable
-                                      ? scheme.onSurfaceVariant
-                                      : scheme.onSurface,
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 14,
-                                  height: 1.1,
-                                  letterSpacing: 0,
-                                ),
-                              ),
-                            ),
-                            if (unplayable) ...[
-                              const SizedBox(width: 6),
-                              _UnplayableBadge(),
-                            ],
-                          ],
-                        ),
-                        const SizedBox(height: 2),
-                        Row(
-                          children: [
-                            _SourceBadge(source: music.source),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                metadata,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: scheme.onSurfaceVariant,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w500,
-                                  height: 1.08,
-                                ),
-                              ),
-                            ),
-                            if (music.interval?.trim().isNotEmpty ?? false) ...[
-                              const SizedBox(width: 5),
-                              Container(
-                                width: 2,
-                                height: 2,
-                                decoration: BoxDecoration(
-                                  color: scheme.onSurfaceVariant.withValues(
-                                    alpha: 0.46,
-                                  ),
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                              const SizedBox(width: 5),
-                              Text(
-                                music.interval!,
-                                style: TextStyle(
-                                  color: scheme.onSurfaceVariant.withValues(
-                                    alpha: 0.78,
-                                  ),
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w500,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (!selectionMode) ...[
-                    const SizedBox(width: 4),
-                    FavoriteIconButton(track: favoriteFromMusic(music)),
-                    if (onAddToPlaylist != null)
-                      ExpressiveDownloadButton(
-                        key: ValueKey(
-                          'search-result-add-to-playlist-${music.id}',
-                        ),
-                        isLoading: false,
-                        onPressed: onAddToPlaylist,
-                        tooltip: '添加到歌单',
-                        size: 36,
-                        tapTargetSize: 40,
-                        tonal: true,
-                        idleIcon: Icons.playlist_add_rounded,
-                      ),
-                    if (onAddToPlaylist != null) const SizedBox(width: 2),
-                    ExpressiveDownloadButton(
-                      key: ValueKey('search-result-download-${music.id}'),
-                      isLoading: busy,
-                      isDone: done,
-                      progress: task?.fraction,
-                      onPressed: busy || done ? null : onDownload,
-                      tooltip: buttonTooltip,
-                      size: 36,
-                      tapTargetSize: 40,
-                      tonal: true,
-                    ),
-                  ] else
-                    const SizedBox(width: 6),
-                ],
+    return TrackRow(
+      leading: selectionMode
+          ? Padding(
+              padding: const EdgeInsets.only(left: 4, right: 4),
+              child: Icon(
+                selected
+                    ? Icons.check_circle_rounded
+                    : Icons.radio_button_unchecked_rounded,
+                size: 21,
+                color: selected ? scheme.primary : scheme.outlineVariant,
               ),
-            ),
-          ),
-        ),
+            )
+          : null,
+      cover: _Cover(
+        picUrl: coverUrl ?? music.meta.picUrl,
+        loading: coverLoading,
+        onError: onCoverError,
       ),
+      title: music.name,
+      titleBadge: unplayable ? const _UnplayableBadge() : null,
+      subtitle: metadata,
+      subtitleLeading: _SourceBadge(source: music.source),
+      subtitleTrailing: (music.interval?.trim().isNotEmpty ?? false)
+          ? Text(
+              music.interval!,
+              style: TextStyle(
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.78),
+                fontSize: 10.5,
+                fontWeight: FontWeight.w500,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            )
+          : null,
+      background: backgroundColor,
+      titleStyle: const TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+        height: 1.1,
+        letterSpacing: 0,
+      ),
+      minHeight: _resultRowMinHeight,
+      padding: const EdgeInsets.fromLTRB(4, 2, 2, 2),
+      onTap: onPlay,
+      onLongPress: onLongPress,
+      trailing: !selectionMode
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FavoriteIconButton(track: favoriteFromMusic(music)),
+                if (onAddToPlaylist != null)
+                  ExpressiveDownloadButton(
+                    key: ValueKey('search-result-add-to-playlist-${music.id}'),
+                    isLoading: false,
+                    onPressed: onAddToPlaylist,
+                    tooltip: '添加到歌单',
+                    size: 36,
+                    tapTargetSize: 40,
+                    tonal: true,
+                    idleIcon: Icons.playlist_add_rounded,
+                  ),
+                if (onAddToPlaylist != null) const SizedBox(width: 2),
+                ExpressiveDownloadButton(
+                  key: ValueKey('search-result-download-${music.id}'),
+                  isLoading: busy,
+                  isDone: done,
+                  progress: task?.fraction,
+                  onPressed: busy || done ? null : onDownload,
+                  tooltip: buttonTooltip,
+                  size: 36,
+                  tapTargetSize: 40,
+                  tonal: true,
+                ),
+              ],
+            )
+          : null,
     );
   }
 }

@@ -6,6 +6,7 @@ import '../../core/models/enums.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/car_display_layout.dart';
+import '../../core/ui/empty_state.dart';
 import '../../theme/app_motion.dart';
 import '../shell/shell_bottom_area.dart';
 import 'lx_playlist_import.dart';
@@ -606,52 +607,12 @@ class _EmptyManagement extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        28,
-        26,
-        28,
-        ShellBottomArea.contentPadding(context, 108),
-      ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            width: 84,
-            height: 84,
-            decoration: BoxDecoration(
-              color: scheme.secondaryContainer,
-              borderRadius: BorderRadius.circular(28),
-            ),
-            alignment: Alignment.center,
-            child: Icon(
-              Icons.playlist_add_rounded,
-              color: scheme.onSecondaryContainer,
-              size: 38,
-            ),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            '从第一个歌单开始',
-            style: TextStyle(
-              color: scheme.onSurface,
-              fontSize: 18,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            '新建空歌单，或从酷我、酷狗、QQ、网易云和咪咕导入公开歌单。',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: scheme.onSurfaceVariant,
-              fontSize: 13,
-              height: 1.45,
-            ),
-          ),
-        ],
-      ),
+    return AppEmptyState(
+      icon: Icons.playlist_add_rounded,
+      title: '从第一个歌单开始',
+      message: '新建空歌单，或从酷我、酷狗、QQ、网易云和咪咕导入公开歌单。',
+      bottomInset: ShellBottomArea.contentPadding(context, 108),
     );
   }
 }
+

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -8,12 +7,11 @@ import 'package:flutter_slidable/flutter_slidable.dart';
 
 import '../../../core/services/embedded_artwork_cache.dart';
 import '../../../core/ui/cover_image_source.dart';
-import '../../../theme/app_motion.dart';
+import '../../../core/ui/track_row.dart';
 import '../../downloads/download_history_store.dart';
 
-const double _songRowCoverSize = 52;
-const double _songRowMinHeight = 68;
-const double _songCoverRadius = 10;
+const double _songRowCoverSize = trackRowCoverSize;
+const double _songCoverRadius = trackRowCoverRadius;
 
 class SongRow extends StatelessWidget {
   const SongRow({
@@ -49,146 +47,35 @@ class SongRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final subtitle = _subtitle(entry);
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final shortDuration = reduceMotion ? Duration.zero : AppMotion.short;
-    final mediumDuration = reduceMotion ? Duration.zero : AppMotion.medium;
-    final backgroundColor = selected
-        ? scheme.primaryContainer.withValues(alpha: 0.56)
-        : playing
-        ? scheme.primaryContainer.withValues(alpha: 0.2)
-        : Colors.transparent;
-    final titleColor = selected
-        ? scheme.onPrimaryContainer
-        : playing
-        ? scheme.primary
-        : scheme.onSurface;
-    final supportingColor = selected
-        ? scheme.onPrimaryContainer.withValues(alpha: 0.8)
-        : playing
-        ? scheme.primary.withValues(alpha: 0.86)
-        : scheme.onSurfaceVariant;
 
-    final row = AnimatedContainer(
-      duration: shortDuration,
-      curve: AppMotion.emphasized,
-      constraints: const BoxConstraints(minHeight: _songRowMinHeight),
-      color: backgroundColor,
-      child: Material(
-        color: Colors.transparent,
-        child: Semantics(
-          button: true,
-          selected: batchMode && selected,
-          hint: batchMode ? '轻触选择歌曲' : '轻触播放',
-          child: InkWell(
-            onTap: batchMode ? onToggleSelected : onPlay,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(4, 8, 2, 8),
-              child: Row(
-                children: [
-                  _SongCover(entry: entry, artworkVersion: artworkVersion),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            if (playing) ...[
-                              _PlayingEqualizer(
-                                key: ValueKey('song-playing-${entry.id}'),
-                                active: playingActive,
-                              ),
-                              const SizedBox(width: 6),
-                            ],
-                            Expanded(
-                              child: Text(
-                                entry.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: titleColor,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w500,
-                                  height: 1.1,
-                                  letterSpacing: 0,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 2),
-                        Row(
-                          children: [
-                            _QualityBadge(code: entry.qualityCode),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                subtitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: supportingColor,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w500,
-                                  height: 1.08,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  AnimatedSize(
-                    duration: mediumDuration,
-                    curve: AppMotion.emphasized,
-                    alignment: Alignment.centerRight,
-                    child: AnimatedSwitcher(
-                      duration: mediumDuration,
-                      switchInCurve: AppMotion.emphasizedDecelerate,
-                      switchOutCurve: AppMotion.emphasizedAccelerate,
-                      transitionBuilder: (child, animation) {
-                        final offset = Tween<Offset>(
-                          begin: const Offset(0.18, 0),
-                          end: Offset.zero,
-                        ).animate(animation);
-                        return FadeTransition(
-                          opacity: animation,
-                          child: SlideTransition(
-                            position: offset,
-                            child: child,
-                          ),
-                        );
-                      },
-                      child: batchMode
-                          ? SizedBox.square(
-                              key: const ValueKey('song-select-action'),
-                              dimension: 44,
-                              child: Center(
-                                child: Checkbox(
-                                  value: selected,
-                                  visualDensity: VisualDensity.compact,
-                                  materialTapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                  onChanged: (_) => onToggleSelected(),
-                                ),
-                              ),
-                            )
-                          : _SongActionButton(
-                              key: const ValueKey('song-play-actions'),
-                              tooltip: '添加到下一首播放',
-                              icon: Icons.playlist_add_rounded,
-                              onPressed: onAddNext,
-                            ),
-                    ),
-                  ),
-                ],
+    final row = TrackRow(
+      cover: _SongCover(entry: entry, artworkVersion: artworkVersion),
+      title: entry.name,
+      subtitle: subtitle,
+      leadingIndicator: playing
+          ? PlayingEqualizer(
+              key: ValueKey('song-playing-${entry.id}'),
+              active: playingActive,
+            )
+          : null,
+      subtitleLeading: _QualityBadge(code: entry.qualityCode),
+      playing: playing,
+      selected: batchMode && selected,
+      semanticHint: batchMode ? '轻触选择歌曲' : null,
+      onTap: batchMode ? onToggleSelected : onPlay,
+      trailing: TrackRowTrailingSwitcher(
+        child: batchMode
+            ? TrackRowCheckbox(
+                key: const ValueKey('song-select-action'),
+                selected: selected,
+                onChanged: onToggleSelected,
+              )
+            : TrackRowActionButton(
+                key: const ValueKey('song-play-actions'),
+                tooltip: '添加到下一首播放',
+                icon: Icons.playlist_add_rounded,
+                onPressed: onAddNext,
               ),
-            ),
-          ),
-        ),
       ),
     );
 
@@ -237,147 +124,6 @@ class SongRow extends StatelessWidget {
     final singer = entry.singer.trim().isEmpty ? '未知歌手' : entry.singer.trim();
     final album = entry.albumName.trim();
     return album.isEmpty ? singer : '$singer · $album';
-  }
-}
-
-class _SongActionButton extends StatelessWidget {
-  const _SongActionButton({
-    super.key,
-    required this.tooltip,
-    required this.icon,
-    required this.onPressed,
-  });
-
-  final String tooltip;
-  final IconData icon;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final backgroundColor = scheme.surfaceContainerHighest;
-    final foregroundColor = scheme.onSurfaceVariant;
-    const visualSize = 32.0;
-
-    return SizedBox.square(
-      dimension: 44,
-      child: IconButton(
-        tooltip: tooltip,
-        onPressed: onPressed,
-        padding: const EdgeInsets.all(6),
-        style: ButtonStyle(
-          fixedSize: const WidgetStatePropertyAll(Size.square(44)),
-          shape: const WidgetStatePropertyAll(CircleBorder()),
-          overlayColor: WidgetStatePropertyAll(
-            foregroundColor.withValues(alpha: 0.08),
-          ),
-        ),
-        icon: Container(
-          width: visualSize,
-          height: visualSize,
-          decoration: BoxDecoration(
-            color: backgroundColor,
-            shape: BoxShape.circle,
-          ),
-          child: Icon(icon, color: foregroundColor, size: 18),
-        ),
-      ),
-    );
-  }
-}
-
-class _PlayingEqualizer extends StatefulWidget {
-  const _PlayingEqualizer({super.key, required this.active});
-
-  final bool active;
-
-  @override
-  State<_PlayingEqualizer> createState() => _PlayingEqualizerState();
-}
-
-class _PlayingEqualizerState extends State<_PlayingEqualizer>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 920),
-  );
-  bool _motionDisabled = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _syncAnimation();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final disabled = MediaQuery.disableAnimationsOf(context);
-    if (_motionDisabled != disabled) {
-      _motionDisabled = disabled;
-    }
-    _syncAnimation();
-  }
-
-  @override
-  void didUpdateWidget(covariant _PlayingEqualizer oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.active != widget.active) _syncAnimation();
-  }
-
-  void _syncAnimation() {
-    if (widget.active && !_motionDisabled) {
-      if (!_controller.isAnimating) _controller.repeat();
-    } else {
-      _controller
-        ..stop()
-        ..value = 0.32;
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.primary;
-    return ExcludeSemantics(
-      child: SizedBox(
-        width: 14,
-        height: 16,
-        child: AnimatedBuilder(
-          animation: _controller,
-          builder: (context, _) {
-            final phase = _controller.value * math.pi * 2;
-            final heights = _motionDisabled
-                ? const [7.0, 13.0, 9.0]
-                : [
-                    6 + 5 * (0.5 + 0.5 * math.sin(phase)),
-                    7 + 7 * (0.5 + 0.5 * math.sin(phase + 2.1)),
-                    5 + 6 * (0.5 + 0.5 * math.sin(phase + 4.2)),
-                  ];
-            return Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                for (final height in heights)
-                  Container(
-                    width: 2.6,
-                    height: height,
-                    decoration: BoxDecoration(
-                      color: color,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
-              ],
-            );
-          },
-        ),
-      ),
-    );
   }
 }
 

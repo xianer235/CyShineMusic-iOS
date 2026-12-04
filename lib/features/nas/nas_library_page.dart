@@ -14,6 +14,8 @@ import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/cover_placeholder.dart';
+import '../../core/ui/track_row.dart';
+import '../gateway/gateway_widgets.dart';
 import '../offline/offline_downloader.dart';
 import '../offline/offline_models.dart';
 import '../offline/offline_store.dart';
@@ -373,7 +375,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
 
     if (config == null) {
       if (configAsync.hasError) {
-        return _CenteredCard(
+        return GatewayNoticeCard(
           icon: Icons.error_outline_rounded,
           title: '读取网关配置失败',
           message: '${configAsync.error}',
@@ -384,7 +386,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
       return const Center(child: CircularProgressIndicator());
     }
     if (!config.isConfigured) {
-      return _CenteredCard(
+      return GatewayNoticeCard(
         icon: Icons.lan_outlined,
         title: '还没有连接网关',
         message: 'NAS 音乐库通过网关读取。填好网关地址和令牌，这里就会列出你存进 NAS 的歌。',
@@ -429,7 +431,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_groupsError != null && _groups.isEmpty) {
-      return _CenteredCard(
+      return GatewayNoticeCard(
         icon: Icons.cloud_off_rounded,
         title: '没读到曲库',
         message: _groupsError!,
@@ -440,7 +442,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
       );
     }
     if (_groups.isEmpty) {
-      return _CenteredCard(
+      return GatewayNoticeCard(
         icon: Icons.library_music_outlined,
         title: '还没有可聚合的曲目',
         message: 'NAS 曲库还是空的。先在「探索全网」里存几首歌，再回来按歌手或专辑看。',
@@ -493,7 +495,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_error != null && _tracks.isEmpty) {
-      return _CenteredCard(
+      return GatewayNoticeCard(
         icon: Icons.cloud_off_rounded,
         title: '没读到曲库',
         message: _error!,
@@ -505,7 +507,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
     }
     if (_tracks.isEmpty) {
       final filtered = _groupFilter != null;
-      return _CenteredCard(
+      return GatewayNoticeCard(
         icon: Icons.library_music_outlined,
         title: filtered
             ? '这个${_groupFilter!.label}下没找到歌'
@@ -803,89 +805,60 @@ class _NasTrackRow extends ConsumerWidget {
     final saved = ref.watch(offlineStoreProvider).any((e) => e.key == key);
     final progress = ref.watch(offlineProgressProvider).valueFor(key);
 
-    return InkWell(
+    return TrackRow(
+      cover: _Cover(url: coverUrl, headers: coverHeaders),
+      title: track.title.isEmpty ? '(无标题)' : track.title,
+      subtitle: saved ? '$subtitle · 已离线' : subtitle,
+      leadingIndicator: playing ? const PlayingEqualizer(active: true) : null,
+      playing: playing,
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(
-          children: [
-            _Cover(url: coverUrl, headers: coverHeaders, playing: playing),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    track.title.isEmpty ? '(无标题)' : track.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                      color: playing ? scheme.primary : scheme.onSurface,
-                      fontWeight: playing ? FontWeight.w600 : FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    saved ? '$subtitle · 已离线' : subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: saved ? scheme.primary : scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            track.intervalLabel ?? '',
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(width: 8),
+          SizedBox.square(
+            dimension: 40,
+            child: switch ((progress, saved)) {
+              (final double value, _) => Padding(
+                padding: const EdgeInsets.all(11),
+                child: CircularProgressIndicator(
+                  value: value <= 0 ? null : value,
+                  strokeWidth: 2.2,
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              track.intervalLabel ?? '',
-              style: Theme.of(
-                context,
-              ).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-            SizedBox.square(
-              dimension: 40,
-              child: switch ((progress, saved)) {
-                (final double value, _) => Padding(
-                  padding: const EdgeInsets.all(11),
-                  child: CircularProgressIndicator(
-                    value: value <= 0 ? null : value,
-                    strokeWidth: 2.2,
-                  ),
-                ),
-                (null, true) => Icon(
-                  Icons.offline_pin_rounded,
-                  size: 20,
-                  color: scheme.primary,
-                ),
-                _ => IconButton(
-                  key: ValueKey('nas-offline-$key'),
-                  tooltip: '存到手机（离线听）',
-                  onPressed: () => _download(context, ref),
-                  icon: const Icon(Icons.download_for_offline_outlined, size: 21),
-                  visualDensity: VisualDensity.compact,
-                ),
-              },
-            ),
-          ],
-        ),
+              (null, true) => Icon(
+                Icons.offline_pin_rounded,
+                size: 20,
+                color: scheme.primary,
+              ),
+              _ => IconButton(
+                key: ValueKey('nas-offline-$key'),
+                tooltip: '存到手机（离线听）',
+                onPressed: () => _download(context, ref),
+                icon: const Icon(Icons.download_for_offline_outlined, size: 21),
+                visualDensity: VisualDensity.compact,
+              ),
+            },
+          ),
+        ],
       ),
     );
   }
 }
 
 class _Cover extends StatelessWidget {
-  const _Cover({
-    required this.url,
-    required this.headers,
-    required this.playing,
-  });
+  const _Cover({required this.url, required this.headers});
 
-  static const double _size = 44;
+  static const double _size = trackRowCoverSize;
 
   final String? url;
   final Map<String, String>? headers;
-  final bool playing;
 
   @override
   Widget build(BuildContext context) {
@@ -900,9 +873,7 @@ class _Cover extends StatelessWidget {
         borderRadius: radius,
       ),
       alignment: Alignment.center,
-      child: playing
-          ? Icon(Icons.graphic_eq_rounded, size: 20, color: scheme.primary)
-          : const CoverUnavailablePlaceholder(iconSize: 18),
+      child: const CoverUnavailablePlaceholder(iconSize: 18),
     );
 
     if (url == null || url!.isEmpty) return placeholder;
@@ -920,71 +891,6 @@ class _Cover extends StatelessWidget {
         memCacheHeight: 132,
         placeholder: (_, _) => placeholder,
         errorWidget: (_, _, _) => placeholder,
-      ),
-    );
-  }
-}
-
-class _CenteredCard extends StatelessWidget {
-  const _CenteredCard({
-    required this.icon,
-    required this.title,
-    required this.message,
-    this.actionLabel,
-    this.onAction,
-    this.secondaryLabel,
-    this.onSecondary,
-  });
-
-  final IconData icon;
-  final String title;
-  final String message;
-  final String? actionLabel;
-  final VoidCallback? onAction;
-  final String? secondaryLabel;
-  final VoidCallback? onSecondary;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 44, color: scheme.onSurfaceVariant),
-            const SizedBox(height: 16),
-            Text(
-              title,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 320),
-              child: Text(
-                message,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                  height: 1.5,
-                ),
-                textAlign: TextAlign.center,
-              ),
-            ),
-            if (actionLabel != null) ...[
-              const SizedBox(height: 20),
-              FilledButton(onPressed: onAction, child: Text(actionLabel!)),
-            ],
-            if (secondaryLabel != null) ...[
-              const SizedBox(height: 8),
-              TextButton(onPressed: onSecondary, child: Text(secondaryLabel!)),
-            ],
-          ],
-        ),
       ),
     );
   }
