@@ -937,6 +937,9 @@ final class CyShineAppTaskChannel {
     var parts: [String] = []
     parts.append("后台音频=\(Self.backgroundModes().contains("audio") ? "已声明" : "未声明⚠")")
     parts.append("会话分类=\(session.category.rawValue)")
+    // 0x1 = mixWithOthers：一旦混音，系统**故意**不在锁屏/控制中心显示本 App，
+    // 也不会被其他 App 打断 —— 这两个现象同时出现时基本就是它。
+    parts.append("会话选项=\(session.categoryOptions.rawValue)")
     parts.append("会话活动=\(session.isOtherAudioPlaying ? "他人有声" : "独占")")
     // nowPlayingInfo 为 nil 时系统不会画卡片，这里是最直接的判据。
     parts.append("nowPlaying=\(info == nil ? "空⚠" : "有\(info!.count)项")")
