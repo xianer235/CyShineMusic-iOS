@@ -344,6 +344,19 @@ class BassPlayer {
     await _errorController.close();
   }
 
+  /// 引擎运行时快照：BASS mixer 的 CPU 占用、各级缓冲长度、源采样率。
+  ///
+  /// 只在排查卡顿/滋声时读一次，不要放进播放循环。平台没实现这个接口时
+  /// （例如 Android 侧或单元测试环境）返回空表，不抛异常。
+  Future<Map<Object?, Object?>> diagnostics() async {
+    if (_disposed) return const {};
+    try {
+      return await _invokeMap('diagnostics');
+    } on MissingPluginException {
+      return const {};
+    }
+  }
+
   Future<Map<Object?, Object?>> _invokeMap(
     String method, [
     Object? arguments,

@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'app.dart';
 import 'core/services/app_logger.dart';
 import 'core/services/native_log_bridge.dart';
+import 'core/services/ui_health.dart';
 import 'core/debug/debug_paint_guard.dart';
 import 'core/storage/settings_store.dart';
 import 'features/offline/offline_lifecycle.dart';
@@ -23,6 +24,8 @@ Future<void> main() async {
   // 尽早装上这条桥，后面原生一有问题就直接出现在 App 内的「日志」页。
   if (Platform.isIOS) NativeLogBridge.install();
   await AppLogger.logEnvironment();
+  // 掉帧诊断：真机上「一操作就卡」靠猜定位不了，先让卡顿留下记录。
+  UiHealth.install();
   DebugPaintGuard.install();
   if (Platform.isAndroid) {
     SystemChrome.setSystemUIOverlayStyle(

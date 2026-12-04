@@ -584,7 +584,17 @@ class PlayerAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> seek(Duration position) {
-    if (_trackTransitionActive) return Future<void>.value();
+    if (_trackTransitionActive) {
+      // 控制器层已经把加载期的拖动记成 pending，走到这里说明两边状态有偏差，
+      // 记一笔便于排查"拖了进度条没反应"的复现。
+      unawaited(
+        AppLogger.write(
+          'transport',
+          'seek_dropped_transition target=${position.inMilliseconds}',
+        ),
+      );
+      return Future<void>.value();
+    }
     _logTransport('seek', target: position);
     return _player.seek(position);
   }
@@ -654,6 +664,22 @@ class PlayerAudioHandler extends BaseAudioHandler with SeekHandler {
     await _interruptionSubscription?.cancel();
     await _becomingNoisySubscription?.cancel();
     await _player.dispose();
+  }
+
+  /// 一行音频引擎快照，交给界面掉帧记录一起落盘。
+  ///
+  /// `cpu` 高 → 音频线程在跟界面抢 CPU（重采样/解码太贵）；`cpu` 低而 `devBuf`
+  /// 也小 → 设备缓冲不够，界面一忙就来不及补数据，两者都会听成滋滋声。
+  Future<String> diagnosticsLine() async {
+    final raw = await _player.diagnostics();
+    if (raw.isEmpty) return 'bass=none';
+    String number(Object? value) => value?.toString() ?? '?';
+    return 'bassCpu=${number(raw['cpuPercent'])}% '
+        'devBuf=${number(raw['devBufferMs'])}ms '
+        'mixerBuf=${number(raw['mixerBufferMs'])}ms '
+        'srcQ=${number(raw['srcQuality'])} '
+        'srcRate=${number(raw['sourceRate'])} '
+        'decoding=${raw['decoding']}';
   }
 
   void _clearTransitionSnapshot() {

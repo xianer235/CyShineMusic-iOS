@@ -6,10 +6,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/services/ui_health.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/cover_image_source.dart';
 import '../../theme/app_motion.dart';
+import '../player/player_audio_handler.dart';
 import '../player/player_page.dart';
 import '../player/widgets/spinning_cover_art.dart';
 import '../player/player_controller.dart';
@@ -117,6 +119,9 @@ class _AppShellState extends ConsumerState<AppShell>
       onClose: _dismissPlayer,
     );
     _rememberTabLocation();
+    // 掉帧记录里带上音频引擎快照：卡顿和滋声是否同源，看一条日志就够了。
+    UiHealth.audioProbe = () =>
+        ref.read(playerAudioHandlerProvider).diagnosticsLine();
   }
 
   void _syncCoverRotation() {
@@ -565,6 +570,7 @@ class _AppShellState extends ConsumerState<AppShell>
   @override
   Widget build(BuildContext context) {
     final contentLocation = _contentLocation;
+    UiHealth.setRoute(contentLocation);
     final contentRoute = widget.location == '/player'
         ? _playerReturnLocation
         : widget.routeLocation;

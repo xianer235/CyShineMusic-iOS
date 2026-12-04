@@ -196,6 +196,12 @@ public final class BassPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
         DispatchQueue.main.async { result([String: Any?]()) }
       }
 
+    case "diagnostics":
+      engineQueue.async {
+        let value = self.engineDiagnostics()
+        DispatchQueue.main.async { result(value) }
+      }
+
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -300,6 +306,31 @@ public final class BassPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
 
   private func engineInfo() -> [String: Any?] {
     ["version": bassVersion, "fxVersion": fxVersion, "plugins": pluginVersions]
+  }
+
+  /// 卡顿诊断用的运行时快照。
+  ///
+  /// 界面一动就卡并伴随滋滋声时，只有两种可能：音频线程被 CPU 抢掉，或者
+  /// 设备输出缓冲太小、来不及补数据。前者看 `cpuPercent`，后者看 `devBufferMs`。
+  /// 两个值都很低却仍然滋声，就说明要往音频会话/重采样那侧查，而不是加缓冲。
+  private func engineDiagnostics() -> [String: Any] {
+    var info: [String: Any] = ["initialized": initialized]
+    info["decoding"] = stream != 0
+    if stream != 0 {
+      var channelInfo = BASS_CHANNELINFO()
+      if BASS_ChannelGetInfo(stream, &channelInfo) != 0 {
+        info["sourceRate"] = Int(channelInfo.freq)
+        info["sourceChannels"] = Int(channelInfo.chans)
+      }
+    }
+    guard initialized else { return info }
+    info["cpuPercent"] = Double(BASS_GetCPU())
+    info["mixerBufferMs"] = Int(BASS_GetConfig(UInt32(BASS_CONFIG_BUFFER)))
+    info["updatePeriodMs"] = Int(BASS_GetConfig(UInt32(BASS_CONFIG_UPDATEPERIOD)))
+    info["devBufferMs"] = Int(BASS_GetConfig(UInt32(BASS_CONFIG_DEV_BUFFER)))
+    info["srcQuality"] = Int(BASS_GetConfig(UInt32(BASS_CONFIG_SRC)))
+    info["srcQualitySample"] = Int(BASS_GetConfig(UInt32(BASS_CONFIG_SRC_SAMPLE)))
+    return info
   }
 
   private func configureAudioSession() throws {
