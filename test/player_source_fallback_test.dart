@@ -376,6 +376,36 @@ void main() {
     expect(harness.resolver.requestedQualities, [Quality.k128, Quality.k320]);
   });
 
+  test('加载期拖动进度条先停在松手处，流就绪后再补跳', () async {
+    final harness = await _Harness.create(
+      loadFailures: 0,
+      resolveDelay: const Duration(milliseconds: 150),
+    );
+    addTearDown(harness.dispose);
+
+    final loading = harness.controller.playFromMusic(_music());
+    await _waitUntil(
+      () => harness.container.read(playerControllerProvider).loading,
+    );
+
+    await harness.controller.seek(const Duration(seconds: 77));
+
+    expect(
+      harness.container.read(playerControllerProvider).position,
+      const Duration(seconds: 77),
+      reason: '加载期拖动应先按目标位置显示，不能弹回起点',
+    );
+    expect(
+      harness.audio.seekPositions,
+      isEmpty,
+      reason: '流还没就绪时不应该直接向 BASS 发 seek',
+    );
+
+    await loading;
+    await _waitUntil(() => harness.audio.seekPositions.isNotEmpty);
+    expect(harness.audio.seekPositions.last, const Duration(seconds: 77));
+  });
+
   test(
     'quality switch succeeds even if restore seek fails with error 7',
     () async {
@@ -629,10 +659,14 @@ class _Harness {
   static Future<_Harness> create({
     required int loadFailures,
     Duration stallRecoveryDelay = const Duration(seconds: 12),
+    Duration resolveDelay = Duration.zero,
   }) async {
     final preferences = await SharedPreferences.getInstance();
     final audio = _FakeAudioHandler(loadFailures: loadFailures);
-    final resolver = _ScriptedResolver([_record('first'), _record('second')]);
+    final resolver = _ScriptedResolver(
+      [_record('first'), _record('second')],
+      resolveDelay: resolveDelay,
+    );
     final api = _FakeMusicApi();
     final container = ProviderContainer(
       overrides: [
@@ -661,9 +695,12 @@ class _Harness {
 }
 
 class _ScriptedResolver implements MusicUrlResolver {
-  _ScriptedResolver(this.sources);
+  _ScriptedResolver(this.sources, {this.resolveDelay = Duration.zero});
 
   final List<MusicSourceRecord> sources;
+
+  /// 用来把「加载中」这个窗口拉长，便于测试加载期拖动进度条的行为。
+  final Duration resolveDelay;
   final List<String> attemptedIds = [];
   final List<Quality> requestedQualities = [];
   final Set<Quality> failingQualities = {};
@@ -694,6 +731,9 @@ class _ScriptedResolver implements MusicUrlResolver {
     bool Function(Object error)? shouldFallbackOnConsumerError,
   }) async {
     requestedQualities.add(quality);
+    if (resolveDelay > Duration.zero) {
+      await Future<void>.delayed(resolveDelay);
+    }
     final failures = <MusicSourceAttemptFailure>[];
     final attempted = <String>[];
     for (final source in sources) {

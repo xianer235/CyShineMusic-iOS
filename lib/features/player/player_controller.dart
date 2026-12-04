@@ -281,6 +281,8 @@ class PlayerController extends StateNotifier<PlayerState>
   Future<void> _persistChain = Future<void>.value();
   Object? _requestToken;
   Object? _transportSuppressionToken;
+  /// 用户在加载/切源期间拖过的进度条目标，流就绪后补执行。
+  Duration? _pendingSeekPosition;
   PlayerSessionSnapshot? _pendingRestoredSession;
   Future<void>? _sessionRestoreFuture;
   MusicInfo? _currentMusic;
@@ -406,6 +408,8 @@ class PlayerController extends StateNotifier<PlayerState>
     final token = Object();
     _requestToken = token;
     _transportSuppressionToken = token;
+    // 换曲时清掉上一首残留的"待跳转目标"，否则会把位置带到新曲目上。
+    _pendingSeekPosition = null;
     final selectedQuality =
         quality ??
         music.playbackQualityFor(
@@ -580,6 +584,7 @@ class PlayerController extends StateNotifier<PlayerState>
       if (!identical(_requestToken, token)) return false;
       _audioHandler.failTrackTransition(e);
       _endTransportSuppression(token);
+      _pendingSeekPosition = null;
       state = state.copyWith(
         loading: false,
         lyricLoading: preservePresentation ? state.lyricLoading : false,
@@ -1083,6 +1088,7 @@ class PlayerController extends StateNotifier<PlayerState>
     final token = Object();
     _requestToken = token;
     _transportSuppressionToken = token;
+    _pendingSeekPosition = null;
     _pausedBySleepTimer = false;
     final pauseGeneration = _sleepTimerPauseGeneration;
     _currentMusic = fallbackMusic;
@@ -1204,6 +1210,7 @@ class PlayerController extends StateNotifier<PlayerState>
       if (!identical(_requestToken, token)) return false;
       _audioHandler.failTrackTransition(e);
       _endTransportSuppression(token);
+      _pendingSeekPosition = null;
       state = state.copyWith(
         loading: false,
         lyricLoading: false,
@@ -1259,17 +1266,52 @@ class PlayerController extends StateNotifier<PlayerState>
   }
 
   Future<void> seek(Duration position) async {
-    if (state.loading ||
-        state.track == null ||
-        _transportSuppressionToken != null) {
+    final clamped = _clampSeekTarget(position);
+    // 还在加载 / 切换音源时不能立即 seek：BASS 那边还没有可定位的流。
+    // 直接丢弃会让滑块弹回原位，用户看到的就是「点了没反应」，所以先记住
+    // 目标位置并让 UI 停在松手处，流就绪后由 _seekAfterRestore 补上。
+    // 注意这时 state.track 可能仍是 null，不能因为没曲目就把请求丢了。
+    if (state.loading || _transportSuppressionToken != null) {
+      _pendingSeekPosition = clamped;
+      state = state.copyWith(position: clamped);
+      unawaited(
+        AppLogger.write(
+          'player-control',
+          'seek_deferred positionMs=${clamped.inMilliseconds} '
+              'loading=${state.loading} suppressing=${_transportSuppressionToken != null}',
+        ),
+      );
       return;
     }
+    if (state.track == null) return;
     final trackId = state.track!.id;
-    await _audioHandler.seek(position);
+    try {
+      await _audioHandler.seek(clamped);
+    } catch (error) {
+      // 远端流没缓冲到那里时 BASS 会拒绝定位。不要静默弹回，记一笔，
+      // 并把进度对齐到真实播放位置，免得界面停在一个到不了的进度上。
+      await AppLogger.write(
+        'player-control',
+        'seek_failed positionMs=${clamped.inMilliseconds}: $error',
+      );
+      if (!mounted || state.track?.id != trackId) return;
+      state = state.copyWith(position: _audioHandler.position);
+      return;
+    }
     if (!mounted || state.track?.id != trackId) return;
-    state = state.copyWith(position: _audioHandler.position);
+    // BASS 的位置读数有 50ms 粒度，seek 刚结束时可能还读到旧值。
+    // 先按拖动目标显示，下一个 tick 再用真实位置校准，避免"弹回再跳"。
+    state = state.copyWith(position: clamped);
     _resetStallRecovery(position: state.position);
     _persistPositionCheckpoint();
+  }
+
+  /// 进度条目标位置对齐到 [0, duration]，duration 未知时不截断。
+  Duration _clampSeekTarget(Duration position) {
+    if (position <= Duration.zero) return Duration.zero;
+    final duration = state.duration;
+    if (duration > Duration.zero && position > duration) return duration;
+    return position;
   }
 
   void cyclePlaybackMode() {
@@ -1960,14 +2002,24 @@ class PlayerController extends StateNotifier<PlayerState>
   }
 
   Future<void> _seekAfterRestore(Duration requested, Object token) async {
-    if (requested <= Duration.zero || !identical(_requestToken, token)) return;
+    // 加载途中用户拖过进度条：以那个目标为准，而不是「上次听到哪」。
+    final pending = _pendingSeekPosition;
+    _pendingSeekPosition = null;
+    final wanted = pending ?? requested;
+    if (wanted <= Duration.zero || !identical(_requestToken, token)) return;
     final duration = _audioHandler.duration;
     final target =
-        duration != null && duration > Duration.zero && requested > duration
+        duration != null && duration > Duration.zero && wanted > duration
         ? duration
-        : requested;
+        : wanted;
     try {
       await _audioHandler.seek(target);
+      if (pending != null) {
+        await AppLogger.write(
+          'player',
+          'seek_flushed positionMs=${target.inMilliseconds}',
+        );
+      }
     } catch (error, stackTrace) {
       await AppLogger.write(
         'player',
