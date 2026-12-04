@@ -380,6 +380,12 @@ class _OfflineRow extends ConsumerWidget {
       if (entry.sizeLabel.isNotEmpty) entry.sizeLabel,
       entry.ext.toUpperCase(),
     ].join(' · ');
+    // 正在播的一定是磁盘上的绝对路径，索引用的是相对路径，比后缀即可。
+    final currentPath = ref.watch(
+      playerControllerProvider.select((state) => state.track?.localPath),
+    );
+    final playing =
+        currentPath != null && currentPath.endsWith(entry.relativePath);
 
     return TrackRow(
       key: ValueKey('offline-row-${entry.key}'),
@@ -391,6 +397,8 @@ class _OfflineRow extends ConsumerWidget {
       ),
       title: entry.title.isEmpty ? '未知歌曲' : entry.title,
       subtitle: subtitle,
+      playing: playing,
+      leadingIndicator: playing ? const PlayingEqualizer(active: true) : null,
       onTap: () => _play(context, ref),
       trailing: IconButton(
         tooltip: '删除离线文件',
