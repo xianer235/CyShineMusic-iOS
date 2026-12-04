@@ -62,6 +62,24 @@ class FailedTrackStore {
     await _write(_trim(alive));
   }
 
+  /// 批量记失败：一次读盘一次写盘。
+  ///
+  /// 列表探测一次可能返回十几首没音源的歌，逐条 [markFailed] 会把同一份
+  /// JSON 读写十几遍，没必要。
+  Future<void> markAllFailed(Iterable<String> ids, {String? reason}) async {
+    final now = _clock();
+    final alive = _prune(_readRaw(), now);
+    var changed = false;
+    for (final id in ids) {
+      final key = id.trim();
+      if (key.isEmpty) continue;
+      alive[key] = _FailedEntry(failedAt: now, reason: reason);
+      changed = true;
+    }
+    if (!changed) return;
+    await _write(_trim(alive));
+  }
+
   /// 24 小时内失败过则返回 true。读取时顺手清掉过期项，
   /// 这样就算用户很久不播放，黑名单也不会无限增长。
   Future<bool> isBlocked(String id) async {
@@ -134,7 +152,8 @@ class FailedTrackStore {
     final sorted = entries.entries.toList()
       ..sort((a, b) => b.value.failedAt.compareTo(a.value.failedAt));
     return {
-      for (final entry in sorted.take(kFailedTrackLimit)) entry.key: entry.value,
+      for (final entry in sorted.take(kFailedTrackLimit))
+        entry.key: entry.value,
     };
   }
 

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import '../../core/models/enums.dart';
 import '../../core/models/music_info.dart';
+import '../../core/models/track_key.dart';
 import '../downloads/download_history_entry.dart';
 
 /// 队列里的一项。
@@ -48,9 +49,8 @@ class QueueItem {
   bool get isLocal => kind == QueueItemKind.localFile;
 
   /// 这一项是否还有播出来的可能。本地项要求路径存在，远程项要求有源引用。
-  bool get isPlayable => isLocal
-      ? (localPath?.trim().isNotEmpty ?? false)
-      : music != null;
+  bool get isPlayable =>
+      isLocal ? (localPath?.trim().isNotEmpty ?? false) : music != null;
 
   String get displayTitle => title.trim().isEmpty ? '未知歌曲' : title.trim();
   String get displayArtist => artist.trim().isEmpty ? '未知歌手' : artist.trim();
@@ -75,7 +75,7 @@ class QueueItem {
         (trustSavedPath || File(path).existsSync());
     if (hasLocalFile) {
       return QueueItem(
-        id: '${entry.id}:local',
+        id: localTrackKey(entry.id),
         kind: QueueItemKind.localFile,
         title: entry.name,
         artist: entry.singer,
@@ -101,7 +101,7 @@ class QueueItem {
     final musicId = music.id.trim();
     if (musicId.isEmpty) return null;
     return QueueItem(
-      id: '${music.source.code}:$musicId:remote',
+      id: remoteTrackKey(music.source.code, musicId),
       kind: QueueItemKind.remote,
       title: music.name,
       artist: music.singer,

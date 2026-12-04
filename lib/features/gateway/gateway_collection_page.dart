@@ -8,6 +8,8 @@ import 'package:go_router/go_router.dart';
 import '../../core/gateway/gateway_client.dart';
 import '../../core/gateway/gateway_config.dart';
 import '../../core/gateway/gateway_models.dart';
+import '../../core/gateway/track_probe_controller.dart';
+import '../../core/models/track_key.dart';
 import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
@@ -125,6 +127,9 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
         _loading = false;
         _loadingMore = false;
       });
+      // 后台探测这一页能不能播：不阻塞列表显示，结论到了再标灰。
+      // 已探过的曲目在控制器里会被跳过，滚动加载只探新增的部分。
+      unawaited(ref.read(trackProbeProvider.notifier).probe(result.songs));
     } on GatewayException catch (error) {
       if (!mounted) return;
       setState(() {
@@ -556,6 +561,9 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
       );
     }
 
+    // 探测结果整页 watch 一次，避免每个行 widget 各订阅一遍。
+    final probes = ref.watch(trackProbeProvider);
+
     return AppRefreshIndicator(
       onRefresh: () async => _load(reset: true),
       child: AppScrollbar(
@@ -584,13 +592,14 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
             final source = musicSourceFromGateway(track.source);
             final playing =
                 source != null &&
-                currentId == '${source.code}:${track.id}:remote';
+                currentId == remoteTrackKey(source.code, track.id);
             return GatewayTrackTile(
               track: track,
               indexLabel: _isToplist ? '${index + 1}' : null,
               coverUrl: client.coverUrl(track.coverPath),
               coverHeaders: client.imageHeaders,
               playing: playing,
+              unplayable: probes[gatewayTrackProbeKey(track)]?.isDead ?? false,
               saving: _saving.contains(_key(track)),
               selectionMode: _selectionMode,
               selected: _selected.contains(_key(track)),

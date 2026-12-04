@@ -30,6 +30,7 @@ class SearchResultTile extends StatelessWidget {
     this.onLongPress,
     this.selectionMode = false,
     this.selected = false,
+    this.unplayable = false,
   });
 
   final MusicInfo music;
@@ -46,6 +47,10 @@ class SearchResultTile extends StatelessWidget {
   /// 避免「想勾选却点到下载」。点击行为由调用方改成切换选中。
   final bool selectionMode;
   final bool selected;
+
+  /// 探测确认「所有平台都取不到音源」。只做视觉提示，不禁用点击：
+  /// 结论 6 小时过期，用户想再试一次要允许；自动续播会跳过这类曲目。
+  final bool unplayable;
 
   @override
   Widget build(BuildContext context) {
@@ -111,17 +116,29 @@ class SearchResultTile extends StatelessWidget {
                       mainAxisAlignment: MainAxisAlignment.center,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          music.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: scheme.onSurface,
-                            fontWeight: FontWeight.w600,
-                            fontSize: 14,
-                            height: 1.1,
-                            letterSpacing: 0,
-                          ),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                music.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: unplayable
+                                      ? scheme.onSurfaceVariant
+                                      : scheme.onSurface,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 14,
+                                  height: 1.1,
+                                  letterSpacing: 0,
+                                ),
+                              ),
+                            ),
+                            if (unplayable) ...[
+                              const SizedBox(width: 6),
+                              _UnplayableBadge(),
+                            ],
+                          ],
                         ),
                         const SizedBox(height: 2),
                         Row(
@@ -283,6 +300,32 @@ class _Cover extends StatelessWidget {
           }
           return placeholder;
         },
+      ),
+    );
+  }
+}
+
+/// 「暂无音源」标记。中性灰而不是红色：这是状态提示，不是报错。
+class _UnplayableBadge extends StatelessWidget {
+  const _UnplayableBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        '暂无音源',
+        style: TextStyle(
+          color: scheme.onSurfaceVariant,
+          fontSize: 10,
+          fontWeight: FontWeight.w500,
+          height: 1.2,
+        ),
       ),
     );
   }

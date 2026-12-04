@@ -88,6 +88,7 @@ class GatewayTrackTile extends StatelessWidget {
     this.selectionMode = false,
     this.selected = false,
     this.onLongPress,
+    this.unplayable = false,
   });
 
   final GatewayTrack track;
@@ -106,6 +107,12 @@ class GatewayTrackTile extends StatelessWidget {
   /// 避免「想勾选却点到下载」。点击行为由调用方改成切换选中。
   final bool selectionMode;
   final bool selected;
+
+  /// 探测确认「所有平台都取不到音源」。
+  ///
+  /// 只做视觉标记，不禁用点击：结论 6 小时就过期，用户想再试一次应该允许。
+  /// 自动续播会跳过这类曲目，这才是真正省时间的地方。
+  final bool unplayable;
 
   @override
   Widget build(BuildContext context) {
@@ -171,13 +178,19 @@ class GatewayTrackTile extends StatelessWidget {
                                 ?.copyWith(
                                   color: playing
                                       ? scheme.primary
-                                      : scheme.onSurface,
+                                      : (unplayable
+                                            ? scheme.onSurfaceVariant
+                                            : scheme.onSurface),
                                   fontWeight: playing
                                       ? FontWeight.w600
                                       : FontWeight.w500,
                                 ),
                           ),
                         ),
+                        if (unplayable) ...[
+                          const SizedBox(width: 6),
+                          const _UnplayableBadge(),
+                        ],
                         if (track.previewOnly) ...[
                           const SizedBox(width: 6),
                           _PreviewBadge(),
@@ -223,6 +236,32 @@ class GatewayTrackTile extends StatelessWidget {
               ],
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 「暂无音源」标记。用中性灰而不是红色：这是提示，不是错误，
+/// 满屏红字会让整个歌单看起来像坏了。
+class _UnplayableBadge extends StatelessWidget {
+  const _UnplayableBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        '暂无音源',
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: scheme.onSurfaceVariant,
+          fontSize: 10,
+          height: 1.2,
         ),
       ),
     );

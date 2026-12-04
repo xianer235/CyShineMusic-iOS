@@ -7,6 +7,7 @@ import '../api/dio_factory.dart';
 import '../storage/settings_store.dart';
 import 'gateway_config.dart';
 import 'gateway_models.dart';
+import 'track_probe.dart';
 
 /// 网关错误分类。
 ///
@@ -390,6 +391,49 @@ class GatewayClient {
     } on GatewayException {
       // 上报失败不能影响播放流程。
     }
+  }
+
+  // ---- B2 批量可播性探测 ----
+
+  /// 问网关「这批歌到底能不能播」。
+  ///
+  /// 网关侧会解析直链、必要时换源，结论会缓存（能播 12 小时、不能播 6 小时），
+  /// 所以整页重开不会重新探一遍。单批上限 50 首，调用方自己分批。
+  ///
+  /// 返回的 key 与播放队列的 id 一致（`source:id:remote`，见 `remoteTrackKey`），
+  /// 播放器可以直接拿它去跳过。
+  Future<Map<String, TrackProbeResult>> probeTracks(
+    List<GatewayTrack> tracks, {
+    bool force = false,
+  }) async {
+    if (tracks.isEmpty) return const {};
+    final json = await _postJson(
+      '/api/tracks/probe',
+      body: {
+        'songs': [
+          for (final t in tracks)
+            {
+              'source': t.source,
+              'id': t.id,
+              'name': t.title,
+              'artist': t.artist,
+              'album': t.album,
+              'duration': t.duration,
+              'extra': _jsonEncode(t.extra),
+            },
+        ],
+        if (force) 'force': true,
+      },
+    );
+
+    final raw = json['results'];
+    if (raw is! Map) return const {};
+    final out = <String, TrackProbeResult>{};
+    raw.forEach((key, value) {
+      if (key is! String || value is! Map) return;
+      out[key] = TrackProbeResult.fromJson(Map<String, dynamic>.from(value));
+    });
+    return out;
   }
 
   // ---- C 存到 NAS ----

@@ -12,6 +12,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/music_api.dart';
 import '../../core/gateway/gateway_client.dart';
 import '../../core/gateway/gateway_cover.dart';
+import '../../core/gateway/track_probe.dart';
+import '../../core/gateway/track_probe_controller.dart';
 import '../../core/models/enums.dart';
 import '../../core/models/lyric_info.dart';
 import '../../core/models/music_info.dart';
@@ -139,6 +141,12 @@ class PlayerController extends StateNotifier<PlayerState>
     WidgetsBinding.instance.addObserver(this);
     unawaited(_refreshBlockedTracks());
 
+    // 列表页探测出「确实没音源」后立刻并入跳过集合：顺序播放/自动续播
+    // 不用再在坏歌上各等一次 1~4 秒的超时。
+    _ref.listen<Map<String, TrackProbeResult>>(trackProbeProvider, (_, next) {
+      _applyProbedUnplayable(next);
+    });
+
     final restored = _sessionStore.read();
     if (restored == null) {
       _publishPlaybackMode();
@@ -169,9 +177,7 @@ class PlayerController extends StateNotifier<PlayerState>
   /// 读失败就当空集合：跳过坏曲目只是体验优化，不能因为它挡住播放。
   Future<void> _refreshBlockedTracks() async {
     try {
-      _blockedTrackIds = await _ref
-          .read(failedTrackStoreProvider)
-          .blockedIds();
+      _blockedTrackIds = await _ref.read(failedTrackStoreProvider).blockedIds();
     } catch (error) {
       unawaited(
         AppLogger.write('player', 'load failed-track list failed: $error'),
@@ -220,15 +226,47 @@ class PlayerController extends StateNotifier<PlayerState>
     unawaited(_persistFailedTrack(item.id, state.error));
   }
 
-  Future<void> _persistFailedTrack(String id, String? reason) async {
+  /// 把探测确认「没音源」的曲目并入跳过集合。
+  ///
+  /// 只影响「下一首」和自动续播：用户手动点这类歌仍会尝试播放一次。
+  /// 探测结论在网关只缓存 6 小时，把它当永久封禁会让用户永远点不进去。
+  void _applyProbedUnplayable(Map<String, TrackProbeResult> results) {
+    if (results.isEmpty) return;
+    final incoming = <String>[
+      for (final entry in results.entries)
+        if (entry.value.isDead) entry.key,
+    ];
+    if (incoming.isEmpty) return;
+
+    final next = {..._blockedTrackIds, ...incoming};
+    if (next.length == _blockedTrackIds.length) return;
+    _blockedTrackIds = next;
+
+    unawaited(_persistProbedFailures(incoming));
+    // 队列可用性要跟着变：跳过后「下一首」按钮该亮就亮。
+    _syncQueueAvailability();
+  }
+
+  /// 探测结论落盘，重启后不用重探就能跳过。
+  ///
+  /// 和播放失败共用一份名单（24 小时），理由一致：都代表「最近确认播不出来」。
+  Future<void> _persistProbedFailures(Iterable<String> ids) async {
     try {
       await _ref
           .read(failedTrackStoreProvider)
-          .markFailed(id, reason: reason);
+          .markAllFailed(ids, reason: 'probe');
     } catch (error) {
       unawaited(
-        AppLogger.write('player', 'mark failed track error: $error'),
+        AppLogger.write('player', 'persist probed failures error: $error'),
       );
+    }
+  }
+
+  Future<void> _persistFailedTrack(String id, String? reason) async {
+    try {
+      await _ref.read(failedTrackStoreProvider).markFailed(id, reason: reason);
+    } catch (error) {
+      unawaited(AppLogger.write('player', 'mark failed track error: $error'));
     }
   }
 
@@ -304,6 +342,12 @@ class PlayerController extends StateNotifier<PlayerState>
       if (!item.isPlayable) {
         // 被点的那首本身不可播时，顺延到它后面第一个可播项。
         if (index == startIndex) startFilteredOut = true;
+        continue;
+      }
+      // 已确认播不出来的曲目（探测结论或 24 小时内的失败记录）不进队列：
+      // 用户点「播放全部」时，不该先在一首注定失败的歌上卡一下。
+      // 被点的那一首例外——用户明确点了它，就给他一次机会。
+      if (index != startIndex && _blockedTrackIds.contains(item.id)) {
         continue;
       }
       if (index == startIndex) mappedIndex = playable.length;

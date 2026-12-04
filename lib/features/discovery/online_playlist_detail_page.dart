@@ -10,11 +10,13 @@ import '../shell/shell_bottom_area.dart';
 import '../../core/gateway/gateway_client.dart';
 import '../../core/gateway/gateway_models.dart';
 import '../../core/gateway/gateway_track_mapper.dart';
+import '../../core/gateway/track_probe_controller.dart';
 import '../../core/models/enums.dart';
 import '../../core/models/music_info.dart';
 import '../../core/models/online_collection_kind.dart';
 import '../../core/models/playlist_info.dart';
 import '../../core/models/playlist_summary.dart';
+import '../../core/models/track_key.dart';
 import '../../core/services/app_logger.dart';
 import '../../core/services/download_service.dart';
 import '../../core/storage/settings_store.dart';
@@ -67,6 +69,9 @@ class _OnlinePlaylistDetailPageState
   bool _removingFavorite = false;
   final ScrollController _scrollController = ScrollController();
 
+  /// 已经送去探测的曲目数量。翻页只探新增部分，重进页面也能复用网关缓存。
+  int _probedTrackCount = 0;
+
   /// 多选：长按曲目进入后，点行是勾选而不是播放。
   ///
   /// 这个页面（在线歌单与榜单共用）以前每首只能单独下载，想存十首要
@@ -105,6 +110,27 @@ class _OnlinePlaylistDetailPageState
   void _exitSelection() {
     if (!_selectionMode && _selected.isEmpty) return;
     setState(_clearSelection);
+  }
+
+  /// 把新增曲目提交给可播性探测。
+  ///
+  /// 只有配了网关才能探（探测接口在网关侧）；没配网关时这里静默跳过，
+  /// 界面也就不会出现「暂无音源」标记，行为和以前一致。
+  void _maybeProbeTracks(PlaylistInfo playlist) {
+    if (playlist.tracks.length <= _probedTrackCount) return;
+    _probedTrackCount = playlist.tracks.length;
+
+    final tracks = <GatewayTrack>[];
+    for (final music in playlist.tracks) {
+      final track = musicInfoToGatewayTrack(music);
+      if (track != null) tracks.add(track);
+    }
+    if (tracks.isEmpty) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(ref.read(trackProbeProvider.notifier).probe(tracks));
+    });
   }
 
   List<MusicInfo> _selectedMusics(PlaylistInfo playlist) => [
@@ -347,6 +373,10 @@ class _OnlinePlaylistDetailPageState
       playlist,
     );
     final queue = _onlinePlaylistQueue(playlist);
+    // 曲目由 provider 直接给到界面，没有单独的回调点，所以在这里判断是否需要
+    // 探一批新的。探测本身异步，不阻塞首帧。
+    final probes = ref.watch(trackProbeProvider);
+    _maybeProbeTracks(playlist);
 
     final artworkProvider = networkPlaylistArtworkProvider(
       playlist.coverUrl,
@@ -457,6 +487,13 @@ class _OnlinePlaylistDetailPageState
                           selected: _selected.contains(_selectionKey(music)),
                           onToggleSelection: () => _toggleSelection(music),
                           onLongPress: () => _enterSelection(music),
+                          unplayable:
+                              probes[remoteTrackKey(
+                                    music.source.code,
+                                    music.id,
+                                  )]
+                                  ?.isDead ??
+                              false,
                         ),
                       ),
                     );
@@ -770,12 +807,14 @@ class _OnlinePlaylistTrackTile extends ConsumerStatefulWidget {
     this.selected = false,
     this.onToggleSelection,
     this.onLongPress,
+    this.unplayable = false,
   });
 
   final MusicInfo music;
   final VoidCallback? onPlay;
   final bool selectionMode;
   final bool selected;
+  final bool unplayable;
   final VoidCallback? onToggleSelection;
   final VoidCallback? onLongPress;
 
@@ -821,6 +860,7 @@ class _OnlinePlaylistTrackTileState
       coverLoading: fallback?.isLoading ?? false,
       onCoverError: _requestFallbackCover,
       downloadTask: task,
+      unplayable: widget.unplayable,
       onDownload: () => showQualityPickerSheet(context, widget.music),
       // 多选时点击是勾选；即使这首当前播不了（onPlay 为空）也要能选中。
       onPlay: widget.selectionMode

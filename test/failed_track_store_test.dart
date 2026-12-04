@@ -100,4 +100,33 @@ void main() {
 
     expect(await store.isBlocked('a'), isFalse);
   });
+
+  test('批量标记一次写入，全部生效', () async {
+    final now = DateTime(2026, 1, 1, 12);
+    final prefs = await SharedPreferences.getInstance();
+    final store = FailedTrackStore(prefs, clock: () => now);
+
+    await store.markAllFailed([
+      'wy:1:remote',
+      'qq:2:remote',
+      '  ',
+      'wy:1:remote',
+    ], reason: 'probe');
+
+    expect(await store.isBlocked('wy:1:remote'), isTrue);
+    expect(await store.isBlocked('qq:2:remote'), isTrue);
+    expect(await store.isBlocked('kugou:3:remote'), isFalse);
+
+    final blocked = await store.blockedIds();
+    // 空串与重复项都不该进名单。
+    expect(blocked, {'wy:1:remote', 'qq:2:remote'});
+  });
+
+  test('批量标记空集合不写盘', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final store = FailedTrackStore(prefs, clock: () => DateTime(2026, 1, 1));
+
+    await store.markAllFailed(const []);
+    expect(prefs.getString(_kStorageKey), isNull);
+  });
 }
