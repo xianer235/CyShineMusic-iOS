@@ -27,8 +27,13 @@ Future<void> main() async {
   await AppLogger.logEnvironment();
   // 掉帧诊断：真机上「一操作就卡」靠猜定位不了，先让卡顿留下记录。
   UiHealth.install();
-  // 预编译液态玻璃着色器，避免底栏第一帧闪白。
-  await LiquidGlassWidgets.initialize();
+  // 预编译液态玻璃着色器，避免底栏第一帧闪白。失败只影响观感（控件会自动降级），
+  // 不能因此起不来，所以吞掉异常并记一笔。
+  try {
+    await LiquidGlassWidgets.initialize();
+  } catch (error, stackTrace) {
+    await AppLogger.write('startup', 'liquid glass 着色器预热失败: $error\n$stackTrace');
+  }
   DebugPaintGuard.install();
   if (Platform.isAndroid) {
     SystemChrome.setSystemUIOverlayStyle(
