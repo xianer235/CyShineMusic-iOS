@@ -151,6 +151,20 @@ final class CyShineLiveActivityBridge: NSObject {
       pendingStart = nil
       result(nil)
 
+    // ★ 只写锁屏/控制中心播放卡片，不碰 ActivityKit。
+    //
+    //   卡片由 MPNowPlayingInfoCenter 驱动，与「实时活动」开关、Widget 扩展、
+    //   App Groups 全部无关。之前它只写在 start/update 里面，于是
+    //   「设置 → 栖弦 → 实时活动」关掉时整条链路不执行 ⇒ 卡片永远不出现。
+    //   现在 Dart 每次播放状态变化都会单独调这个方法，卡片不再被灵动岛绑架。
+    case "nowPlaying":
+      guard let args = call.arguments as? [String: Any] else {
+        result(FlutterError(code: "INVALID_ARGS", message: "缺少参数", details: nil))
+        return
+      }
+      publishNowPlayingInfo(args, artworkPath: nil)
+      result(true)
+
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -361,22 +375,46 @@ final class CyShineLiveActivityBridge: NSObject {
     info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
     info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
 
-    if let artworkPath, let image = Self.loadArtwork(relativePath: artworkPath) {
+    // 封面：每次调用都会整体替换 nowPlayingInfo，所以没带封面的那一次要
+    // 复用上一张图，否则「播放中每 10 秒推一次进度」会把卡片封面刷没。
+    let trackId = (args["trackId"] as? String) ?? ""
+    if let image = Self.resolveArtwork(args, artworkPath: artworkPath) {
+      Self.cachedArtwork = image
+      Self.cachedArtworkTrackId = trackId
       info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in
         image
       }
-    } else if let cover = args["cover"] as? String,
-              cover.hasPrefix("file://"),
-              let url = URL(string: cover),
-              let data = try? Data(contentsOf: url),
-              let image = UIImage(data: data) {
-      // Dart 侧缓存到沙盒临时目录的封面（同一 App 内可直接读）。
+    } else if !trackId.isEmpty,
+              Self.cachedArtworkTrackId == trackId,
+              let image = Self.cachedArtwork {
       info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in
         image
       }
     }
 
-    MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    let center = MPNowPlayingInfoCenter.default()
+    center.nowPlayingInfo = info
+    // iOS 13 起可以显式声明播放态，卡片据此显示播放/暂停按钮与实时进度。
+    center.playbackState = playing ? .playing : .paused
+  }
+
+  /// 上一张成功解码的封面。同一首歌的后续更新复用它，避免卡片封面闪掉。
+  private static var cachedArtwork: UIImage?
+  private static var cachedArtworkTrackId: String?
+
+  /// 取封面：优先 App Group 里已落盘的文件，其次 Dart 给的 `file://` 文件。
+  private static func resolveArtwork(
+    _ args: [String: Any],
+    artworkPath: String?
+  ) -> UIImage? {
+    if let artworkPath, let image = loadArtwork(relativePath: artworkPath) {
+      return image
+    }
+    guard let cover = args["cover"] as? String,
+          cover.hasPrefix("file://"),
+          let url = URL(string: cover),
+          let data = try? Data(contentsOf: url) else { return nil }
+    return UIImage(data: data)
   }
 
   /// 从 App Group 容器读封面；容器不可用时返回 nil（卡片仍会显示，只是没缩略图）。

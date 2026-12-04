@@ -162,11 +162,6 @@ Future<dynamic> _handleNativeCall(MethodCall call) async {
 
   /// 曲目变化（可能是换歌，也可能是首次播放）。
   void publish(PlayerState state) {
-    if (!_available) {
-      // 可能只是「实时活动开关后来才打开」，重试一次而不是永远放弃。
-      unawaited(_ensureAvailable());
-      return;
-    }
     final track = state.track;
     if (track == null) {
       _end();
@@ -174,17 +169,31 @@ Future<dynamic> _handleNativeCall(MethodCall call) async {
     }
     final changed = track.id != _activeTrackId;
     _activeTrackId = track.id;
+    // ★ 锁屏/控制中心的播放卡片由 MPNowPlayingInfoCenter 驱动，与实时活动
+    //   （灵动岛）是两套机制。卡片不该被「实时活动」开关挡住，所以先无条件写。
+    unawaited(() async {
+      await _pushNowPlaying(force: changed);
+      if (changed) {
+        await AppLogger.logIosMediaSession('track-change');
+      }
+    }());
+    if (!_available) {
+      // 可能只是「实时活动开关后来才打开」，重试一次而不是永远放弃。
+      unawaited(_ensureAvailable());
+      return;
+    }
     unawaited(_push(afterArtwork: changed));
   }
 
   void _onPlaybackState(PlaybackState state) {
-    if (!_available) {
-      unawaited(_ensureAvailable());
-      return;
-    }
     final playerState = _ref.read(playerControllerProvider);
     if (playerState.track == null) {
       _end();
+      return;
+    }
+    unawaited(_pushNowPlaying());
+    if (!_available) {
+      unawaited(_ensureAvailable());
       return;
     }
     final processing = state.processingState;
@@ -279,6 +288,58 @@ Future<dynamic> _handleNativeCall(MethodCall call) async {
   }
 
   bool _activeStarted = false;
+
+  // MARK: - 锁屏 / 控制中心播放卡片
+
+  String? _nowPlayingSignature;
+  String? _nowPlayingCoverTrackId;
+  String _nowPlayingCover = '';
+  Map<String, String> _nowPlayingHeaders = const {};
+
+  /// 只写 `MPNowPlayingInfoCenter`，不涉及实时活动。
+  ///
+  /// 卡片要显示必须同时具备：后台音频已声明、音频会话处于活动状态、
+  /// `nowPlayingInfo` 至少有标题（iOS 用 playbackRate 判断在播/暂停）。
+  /// 这里只负责第三项，前两项由 audio_service / audio_session 保证。
+  ///
+  /// 位置按 10 秒量化去重：进度条由系统自己走，不需要每帧都推。
+  Future<void> _pushNowPlaying({bool force = false}) async {
+    if (!Platform.isIOS) return;
+    final payload = _payload();
+    if (payload == null) return;
+
+    final trackId = payload['trackId'] as String? ?? '';
+    final signature = [
+      trackId,
+      payload['playing'],
+      (payload['positionMs'] as int) ~/ 10000,
+      payload['durationMs'],
+    ].join('|');
+    if (!force && signature == _nowPlayingSignature) return;
+    _nowPlayingSignature = signature;
+
+    // 封面只在换歌时重新取（要 await 缓存/下载），其余更新复用上一次的，
+    // 否则每次都去解文件，播放中会白白掉帧。
+    if (_nowPlayingCoverTrackId != trackId) {
+      final art = await _coverPayload();
+      _nowPlayingCoverTrackId = trackId;
+      _nowPlayingCover = (art['cover'] as String?) ?? '';
+      _nowPlayingHeaders =
+          (art['headers'] as Map<String, String>?) ?? const <String, String>{};
+    }
+
+    try {
+      await _channel.invokeMethod<dynamic>('nowPlaying', {
+        ...payload,
+        'cover': _nowPlayingCover,
+        'headers': _nowPlayingHeaders,
+      });
+    } on MissingPluginException {
+      // 旧包没有这个方法：静默跳过，不影响播放。
+    } catch (error) {
+      await AppLogger.write('now-playing', '写入失败: $error');
+    }
+  }
 
   Future<Map<String, dynamic>> _coverPayload() async {
     try {
