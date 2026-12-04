@@ -316,19 +316,9 @@ class _DiscoveryListState extends State<_DiscoveryList> {
           ShellBottomArea.contentPadding(context, 156),
         ),
         children: [
-          // 入口卡放在最上面、随内容一起滚走：它是发现页的另一条找歌路径，
-          // 但没必要长期占据固定高度，避免挤压下面的榜单和歌单。
-          Center(
-            child: ConstrainedBox(
-              constraints: CarDisplayLayout.contentConstraints(
-                context,
-                maxWidth: 960,
-              ),
-              child: const GatewayEntryCard(),
-            ),
-          ),
-          const SizedBox(height: 16),
-          // 最近播放放最上面：用户回首页最常见的动作是接着听上次那首。
+          // 首屏顺序：接着听 → 找歌入口 → 榜单 → 精选。
+          // 最近播放放第一：回首页最常见的动作是继续上次那首；没有播放记录时
+          // 这个组件自己会隐藏，不会留一块空白。
           Center(
             child: ConstrainedBox(
               constraints: CarDisplayLayout.contentConstraints(
@@ -336,6 +326,17 @@ class _DiscoveryListState extends State<_DiscoveryList> {
                 maxWidth: 960,
               ),
               child: const RecentPlaybackStrip(),
+            ),
+          ),
+          const SizedBox(height: 16),
+          // 两个网关入口：探索全网 / 存歌队列。随内容一起滚走，不长期占固定高度。
+          Center(
+            child: ConstrainedBox(
+              constraints: CarDisplayLayout.contentConstraints(
+                context,
+                maxWidth: 960,
+              ),
+              child: const GatewayEntryCard(),
             ),
           ),
           const SizedBox(height: 20),

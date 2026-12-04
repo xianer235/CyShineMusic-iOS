@@ -419,7 +419,7 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
 
     return Column(
       children: [
-        _selectionMode ? _buildSelectionHeader() : _buildHeader(),
+        _selectionMode ? _buildSelectionHeader() : _buildHeader(client),
         Expanded(child: _buildBody(client, currentId)),
         if (_selectionMode) _buildSelectionActionBar(),
       ],
@@ -484,18 +484,30 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
     );
   }
 
-  Widget _buildHeader() {
+  Widget _buildHeader(GatewayClient client) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final subtitle = [
       gatewaySourceLabel(widget.source),
       if (_total > 0) '$_total 首',
     ].join(' · ');
+    final coverUrl = _songs.isEmpty
+        ? null
+        : client.coverUrl(_songs.first.coverPath);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 2, 8, 6),
+      padding: const EdgeInsets.fromLTRB(16, 2, 8, 8),
       child: Row(
         children: [
+          // 封面取自首曲（歌单接口不单独返回封面），让这一页与在线歌单详情
+          // 的观感一致，不再只有两行文字。
+          GatewayCover(
+            url: coverUrl,
+            headers: client.imageHeaders,
+            size: 56,
+            radius: 12,
+          ),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -508,7 +520,7 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(height: 3),
                 Text(
                   subtitle,
                   style: textTheme.labelSmall?.copyWith(
@@ -517,6 +529,13 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
                 ),
               ],
             ),
+          ),
+          IconButton.filledTonal(
+            key: const ValueKey('gateway-collection-play-all'),
+            tooltip: '播放全部',
+            onPressed: _songs.isEmpty ? null : _playAll,
+            icon: const Icon(Icons.play_arrow_rounded, size: 22),
+            visualDensity: VisualDensity.compact,
           ),
           IconButton(
             key: const ValueKey('gateway-collection-select'),
@@ -540,6 +559,12 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
         ],
       ),
     );
+  }
+
+  /// 从头开始播放整个歌单/榜单。
+  Future<void> _playAll() async {
+    if (_songs.isEmpty) return;
+    await _play(_songs.first);
   }
 
   Widget _buildBody(GatewayClient client, String? currentId) {

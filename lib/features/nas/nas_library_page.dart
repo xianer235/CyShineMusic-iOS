@@ -618,16 +618,6 @@ class _SearchBar extends StatelessWidget {
             onPressed: onCollections,
             icon: const Icon(Icons.collections_bookmark_outlined),
           ),
-          IconButton(
-            tooltip: '探索全网',
-            onPressed: () => context.go('/gateway'),
-            icon: const Icon(Icons.travel_explore_rounded),
-          ),
-          IconButton(
-            tooltip: '本机歌曲',
-            onPressed: () => context.go('/songs'),
-            icon: const Icon(Icons.smartphone_rounded),
-          ),
         ],
       ),
     );

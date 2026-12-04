@@ -39,6 +39,9 @@ import '../search/widgets/search_result_tile.dart';
 import 'discovery_controller.dart';
 import '../shell/shell_navigation.dart';
 
+/// 骨架态按钮的占位回调：`const` 组件里不能用闭包，用顶层函数顶一下。
+void _noop() {}
+
 class OnlinePlaylistDetailPage extends ConsumerStatefulWidget {
   const OnlinePlaylistDetailPage({
     super.key,
@@ -157,17 +160,57 @@ class _OnlinePlaylistDetailPageState
 
   /// 批量存 NAS。网关单批 100 首，超过拆开发。
   Future<void> _saveSelectedToNas(PlaylistInfo playlist) async {
+    final saved = await _enqueueToNas(_selectedMusics(playlist));
+    if (saved && mounted) setState(_clearSelection);
+  }
+
+  /// 一键把整个歌单/榜单存到 NAS。上千首的榜单先确认一次，避免误触。
+  Future<void> _saveAllToNas(PlaylistInfo playlist) async {
+    final musics = playlist.tracks;
+    if (musics.isEmpty) return;
+    if (ref.read(gatewayClientProvider) == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('全部存到 NAS'),
+        content: Text(
+          '把 ${musics.length} 首加入存歌队列？由网关在后台下载，'
+          '可在「存歌队列」查看进度。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('全部存入'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _enqueueToNas(musics);
+  }
+
+  /// 把一批曲目交给网关入队。返回 true 表示请求已提交（允许部分跳过）。
+  Future<bool> _enqueueToNas(List<MusicInfo> musics) async {
     final client = ref.read(gatewayClientProvider);
-    final musics = _selectedMusics(playlist);
-    if (client == null || musics.isEmpty) return;
+    if (client == null || musics.isEmpty) return false;
 
     final tracks = musics
         .map(musicInfoToGatewayTrack)
         .whereType<GatewayTrack>()
         .toList();
     if (tracks.isEmpty) {
-      showAppToast(context, '选中的歌曲没有可入库的平台信息', type: AppToastType.warning);
-      return;
+      if (mounted) {
+        showAppToast(
+          context,
+          '选中的歌曲没有可入库的平台信息',
+          type: AppToastType.warning,
+        );
+      }
+      return false;
     }
 
     setState(() => _batchBusy = true);
@@ -180,17 +223,19 @@ class _OnlinePlaylistDetailPageState
         accepted += result.accepted;
         skipped += result.skipped;
       }
-      if (!mounted) return;
+      if (!mounted) return true;
       showAppToast(
         context,
         '已加入队列 $accepted 首，跳过 $skipped 首',
         type: accepted > 0 ? AppToastType.success : AppToastType.info,
       );
-      setState(_clearSelection);
+      return true;
     } on GatewayException catch (error) {
-      if (!mounted) return;
-      setState(() => _batchBusy = false);
+      if (!mounted) return false;
       showAppToast(context, error.displayMessage, type: AppToastType.error);
+      return false;
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
     }
   }
 
@@ -418,6 +463,11 @@ class _OnlinePlaylistDetailPageState
               onFavorite: _saving
                   ? null
                   : () => _toggleFavorite(playlist, local),
+              // 始终传（哪怕曲目还没到），否则加载完成后多出一个按钮，
+              // 会把「播放全部/收藏」挤走 —— 头部在加载前后必须保持稳定。
+              // 空歌单时方法内部会直接返回，按钮靠 loading/saveAllBusy 置灰。
+              onSaveAll: () => _saveAllToNas(playlist),
+              saveAllBusy: _batchBusy,
               saving: _saving,
               removingFavorite: _removingFavorite,
               saved: local != null,
@@ -954,6 +1004,7 @@ class _DetailLoading extends StatelessWidget {
                       descriptionLoading: descriptionLoading,
                       actions: const PlaylistDetailActions(
                         loading: true,
+                        onSaveAll: _noop,
                         padding: EdgeInsets.only(top: 4),
                       ),
                     ),
@@ -997,7 +1048,12 @@ class _DetailLoading extends StatelessWidget {
                         ),
                       ),
                       const SliverToBoxAdapter(
-                        child: PlaylistDetailActions(loading: true),
+                        // 加载骨架也要占满三个按钮：否则数据到位后按钮从两个
+                        // 变三个，下方曲目区整体往下跳。
+                        child: PlaylistDetailActions(
+                          loading: true,
+                          onSaveAll: _noop,
+                        ),
                       ),
                       SliverToBoxAdapter(
                         child: _PlaylistTracksHeading(count: item?.trackCount),

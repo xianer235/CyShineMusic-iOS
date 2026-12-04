@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../theme/app_motion.dart';
 import '../../songs/songs_toolbar_state.dart';
+import '../../songs/widgets/library_scope_switch.dart';
 import '../page_dismiss_scope.dart';
 import '../shell_back_target.dart';
 import '../shell_route_utils.dart';
@@ -41,9 +42,44 @@ class ShellHeader extends ConsumerWidget {
 
     if (location == '/songs') {
       final songsToolbar = ref.watch(songsToolbarStateProvider);
-      return Padding(
-        padding: EdgeInsets.fromLTRB(16, top + 10, 16, 8),
-        child: SongsHeader(state: songsToolbar, scheme: scheme),
+      return Column(
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(16, top + 10, 16, 6),
+            child: SongsHeader(state: songsToolbar, scheme: scheme),
+          ),
+          // 本机 / NAS 库一眼可见，不再藏在溢出菜单里。
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: LibraryScopeSwitch(active: LibraryScope.local),
+            ),
+          ),
+        ],
+      );
+    }
+
+    if (location == '/nas') {
+      return Column(
+        children: [
+          ShellSectionHeader(
+            title: headerTitle,
+            compact: compact,
+            onBack: () => shellDismissPage(
+              context,
+              location: location,
+              playlistBackLocation: playlistBackLocation,
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: LibraryScopeSwitch(active: LibraryScope.nas),
+            ),
+          ),
+        ],
       );
     }
 
@@ -406,29 +442,21 @@ class _LibraryOverflowMenu extends StatelessWidget {
           onPressed: onOpenHistory ?? () => context.go('/downloads'),
           child: const Text('下载历史'),
         ),
-        // 本机扫描的歌曲和 NAS 库是两个数据源，用同一个 tab 承载，
-        // 从歌曲页的溢出菜单切换过去，返回同理。
-        MenuItemButton(
-          leadingIcon: const Icon(Icons.lan_outlined, size: 20),
-          onPressed: () => context.go('/nas'),
-          child: const Text('NAS 音乐库'),
-        ),
-        // 探索全网只走网关，不依赖 JS 音源脚本。
-        MenuItemButton(
-          leadingIcon: const Icon(Icons.travel_explore_rounded, size: 20),
-          onPressed: () => context.go('/gateway'),
-          child: const Text('探索全网'),
-        ),
-        MenuItemButton(
-          leadingIcon: const Icon(Icons.downloading_rounded, size: 20),
-          onPressed: () => context.go('/gateway/downloads'),
-          child: const Text('存歌队列'),
-        ),
         // 收藏是纯本地数据，和下载历史、歌单并列放在这里。
         MenuItemButton(
           leadingIcon: const Icon(Icons.favorite_border_rounded, size: 20),
           onPressed: () => context.go('/favorites'),
           child: const Text('我的收藏'),
+        ),
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.queue_music_rounded, size: 20),
+          onPressed: () => context.go('/playlists'),
+          child: const Text('我的歌单'),
+        ),
+        MenuItemButton(
+          leadingIcon: const Icon(Icons.settings_outlined, size: 20),
+          onPressed: () => context.go('/settings'),
+          child: const Text('设置'),
         ),
       ],
       builder: (context, controller, child) => SizedBox.square(

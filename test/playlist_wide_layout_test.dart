@@ -243,12 +243,17 @@ void main() {
     await tester.pump();
 
     final skeletons = find.byKey(_skeletonKey);
-    expect(skeletons, findsNWidgets(5));
+    // 头部多了一行「全部存 NAS」，同样高度下能塞下的骨架行少一行，
+    // 这里只校验「够铺满视口」，不再钉死具体条数。
+    expect(skeletons, findsAtLeastNWidgets(4));
     final size = tester.getSize(skeletons.first);
     expect(size.height, 62);
     // SliverPadding 左右各 12，与数据行同宽。
     expect(size.width, 390 - 24);
-    expect(find.byType(Divider), findsNWidgets(4));
+    expect(
+      find.byType(Divider),
+      findsNWidgets(skeletons.evaluate().length - 1),
+    );
     expect(tester.takeException(), isNull);
   });
 }

@@ -12,25 +12,28 @@ class PlaylistDetailActions extends StatelessWidget {
     super.key,
     this.onPlay,
     this.onFavorite,
+    this.onSaveAll,
     this.showFavorite = true,
     this.saving = false,
     this.removingFavorite = false,
     this.saved = false,
     this.loading = false,
+    this.saveAllBusy = false,
     this.favoriteLabel,
     this.padding = const EdgeInsets.fromLTRB(16, 4, 16, 8),
   });
 
   final VoidCallback? onPlay;
   final VoidCallback? onFavorite;
+
+  /// 非空时多出「全部存 NAS」按钮（在线歌单/榜单详情用）。
+  final VoidCallback? onSaveAll;
   final bool showFavorite;
   final bool saving;
   final bool removingFavorite;
   final bool saved;
   final bool loading;
-
-  /// 覆盖收藏按钮的静态文案（本地导入歌单传「取消收藏」）；
-  /// saving 期间仍显示「收藏中/取消中」。
+  final bool saveAllBusy;
   final String? favoriteLabel;
   final EdgeInsetsGeometry padding;
 
@@ -90,17 +93,56 @@ class PlaylistDetailActions extends StatelessWidget {
           ),
           child: LayoutBuilder(
             builder: (context, constraints) {
-              // 窄栏（如宽屏分栏 ~308px 的左列）里两个按钮并排放不下，
-              // 收藏按钮换到下一行各占整行。
-              final stacked =
-                  showFavorite && constraints.maxWidth < _kStackedBreakpoint;
-              if (stacked) {
+              final showSaveAllButton = onSaveAll != null;
+              final saveAllButton = SizedBox(
+                height: 48,
+                child: FilledButton.tonalIcon(
+                  key: const ValueKey('playlist-save-all'),
+                  onPressed: loading || saveAllBusy ? null : onSaveAll,
+                  icon: saveAllBusy
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.cloud_upload_outlined),
+                  label: const Text('全部存 NAS'),
+                ),
+              );
+              // 极窄（宽屏分栏 ~308px 的左列）：每个按钮占整行。
+              if ((showFavorite || showSaveAllButton) &&
+                  constraints.maxWidth < _kStackedBreakpoint) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     playButton,
+                    if (showFavorite) ...[
+                      const SizedBox(height: 10),
+                      favoriteButton,
+                    ],
+                    if (showSaveAllButton) ...[
+                      const SizedBox(height: 10),
+                      saveAllButton,
+                    ],
+                  ],
+                );
+              }
+              // 手机宽度：播放/收藏保持同一行（这是原来的手感），
+              // 只在下面多一行「全部存 NAS」，不去挤前两个按钮。
+              if (showSaveAllButton && constraints.maxWidth < _kThreeUpBreakpoint) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(flex: 3, child: playButton),
+                        if (showFavorite) ...[
+                          const SizedBox(width: 10),
+                          Expanded(flex: 2, child: favoriteButton),
+                        ],
+                      ],
+                    ),
                     const SizedBox(height: 10),
-                    favoriteButton,
+                    saveAllButton,
                   ],
                 );
               }
@@ -110,6 +152,10 @@ class PlaylistDetailActions extends StatelessWidget {
                   if (showFavorite) ...[
                     const SizedBox(width: 10),
                     Expanded(flex: 2, child: favoriteButton),
+                  ],
+                  if (showSaveAllButton) ...[
+                    const SizedBox(width: 10),
+                    Expanded(flex: 2, child: saveAllButton),
                   ],
                 ],
               );
@@ -123,3 +169,6 @@ class PlaylistDetailActions extends StatelessWidget {
 
 /// 低于该可用宽度时操作按钮改为上下两行。
 const double _kStackedBreakpoint = 340;
+
+/// 三个按钮并排所需的最小宽度；低于它时「全部存 NAS」单独占一行。
+const double _kThreeUpBreakpoint = 520;
