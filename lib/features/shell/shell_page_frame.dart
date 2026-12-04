@@ -38,6 +38,7 @@ class _ShellPageFrameState extends State<ShellPageFrame>
   late final PageDismissController _controller;
   late String? _backLocation;
   bool _scrolledPastHeader = false;
+  bool _contentScrolled = false;
 
   @override
   void initState() {
@@ -58,6 +59,7 @@ class _ShellPageFrameState extends State<ShellPageFrame>
         oldWidget.playlistBackLocation != widget.playlistBackLocation) {
       _backLocation = _resolveBack();
       _scrolledPastHeader = false;
+      _contentScrolled = false;
       _controller.reset();
     }
   }
@@ -77,7 +79,18 @@ class _ShellPageFrameState extends State<ShellPageFrame>
       _backLocation != null;
 
   bool _handleScroll(ScrollNotification notification) {
-    if (!_immersive) return false;
+    // 顶栏是常驻的，列表从它下面滚过。内容一动就给顶栏补一条分割线和
+    // 轻阴影，否则顶栏与背景同色，看不出哪里是"固定"、哪里是"在滚"。
+    final contentScrolled = notification.metrics.pixels > 0.5;
+    if (!_immersive) {
+      if (contentScrolled != _contentScrolled) {
+        setState(() => _contentScrolled = contentScrolled);
+      }
+      return false;
+    }
+    if (!_contentScrolled && contentScrolled) {
+      setState(() => _contentScrolled = true);
+    }
     final viewport = MediaQuery.sizeOf(context).height;
     final headerHeight = (viewport * 0.4).clamp(320.0, 460.0);
     final threshold =
@@ -113,9 +126,12 @@ class _ShellPageFrameState extends State<ShellPageFrame>
       child: Column(
         children: [
           if (!hidesHeader)
-            ShellHeader(
-              location: widget.location,
-              playlistBackLocation: widget.playlistBackLocation,
+            _PinnedHeaderSurface(
+              scrolled: _contentScrolled,
+              child: ShellHeader(
+                location: widget.location,
+                playlistBackLocation: widget.playlistBackLocation,
+              ),
             ),
           Expanded(
             child: Stack(
@@ -209,6 +225,50 @@ class _ShellPageFrameState extends State<ShellPageFrame>
               )
             : const SizedBox.shrink(key: ValueKey('shell-scrolled-chrome-empty')),
       ),
+    );
+  }
+}
+
+/// 常驻顶栏的底板。页面底色是单一色，顶栏直接铺在上面会与内容糊成一片，
+/// 这里只做三件轻量的事：底色比页面提一档、底部一条极细分割线、内容开始
+/// 滚动后补一层很淡的阴影（不用模糊，避免每帧都重绘高斯）。
+class _PinnedHeaderSurface extends StatelessWidget {
+  const _PinnedHeaderSurface({required this.scrolled, required this.child});
+
+  final bool scrolled;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final pageBackground = theme.scaffoldBackgroundColor;
+    final tint = Color.alphaBlend(
+      scheme.onSurface.withValues(alpha: 0.032),
+      pageBackground,
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tint,
+        border: Border(
+          bottom: BorderSide(
+            color: scheme.outlineVariant.withValues(
+              alpha: scrolled ? 0.62 : 0.34,
+            ),
+            width: 0.6,
+          ),
+        ),
+        boxShadow: scrolled
+            ? [
+                BoxShadow(
+                  color: scheme.shadow.withValues(alpha: 0.05),
+                  blurRadius: 10,
+                  offset: const Offset(0, 2),
+                ),
+              ]
+            : null,
+      ),
+      child: child,
     );
   }
 }
