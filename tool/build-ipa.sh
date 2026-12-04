@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# 本机出一条未签名 IPA（和 CI 产物一致，带灵动岛实时活动与桌面小组件）。
+#
+# 为什么需要这个脚本：灵动岛不是 Runner.xcodeproj 里的 target，而是
+# tool/build_widget_extension.sh 独立编译后塞进 Runner.app/PlugIns/ 的
+# （原因见那个脚本头部的注释）。所以 `flutter run` 装的调试包**永远没有
+# 灵动岛**，只能用正式包验证。
+#
+# 出包后：把 build/CyShineMusic-unsigned.ipa 拖进 SideStore / AltStore 自签安装。
+#
+# 用法：
+#   bash tool/build-ipa.sh              # 版本号取 tool/ios_version.txt，构建号取当前时间
+#   IOS_BUILD_NUMBER=123 bash tool/build-ipa.sh   # 指定构建号
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+export PATH="$HOME/development/flutter/bin:$PATH"
+export FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn
+export PUB_HOSTED_URL=https://pub.flutter-io.cn
+
+NAME="$(tr -d '[:space:]' < tool/ios_version.txt)"
+if [ -z "$NAME" ]; then
+  echo "[error] tool/ios_version.txt 是空的" >&2
+  exit 1
+fi
+# iOS 的 CFBundleVersion 必须是递增整数。用 yyyymmddHHMM 既递增又能看出出包时间。
+NUMBER="${IOS_BUILD_NUMBER:-$(date +%Y%m%d%H%M)}"
+
+echo "==> 版本 $NAME ($NUMBER)"
+
+# 与 CI 同一套工程修补：把新增 Swift 文件接进 Compile Sources、部署目标对齐 16.2。
+# 幂等，正常情况下不会产生改动。
+echo "==> 检查 Xcode 工程接线"
+python3 tool/patch_xcodeproj.py
+
+echo "==> 构建 release（不签名）"
+flutter build ios --release --no-codesign \
+  --build-name="$NAME" \
+  --build-number="$NUMBER"
+
+echo "==> 编译并嵌入扩展"
+IOS_BUILD_NAME="$NAME" IOS_BUILD_NUMBER="$NUMBER" \
+  bash tool/build_widget_extension.sh build/ios/iphoneos/Runner.app
+
+if [ ! -d build/ios/iphoneos/Runner.app/PlugIns/CyShineMusicWidget.appex ]; then
+  echo "[error] 扩展没有进到 Runner.app/PlugIns/，灵动岛不会出现" >&2
+  exit 1
+fi
+
+echo "==> 打包未签名 IPA"
+rm -rf build/ipa
+mkdir -p build/ipa/Payload
+cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/
+( cd build/ipa && zip -qry ../CyShineMusic-unsigned.ipa Payload )
+
+echo
+ls -lh build/CyShineMusic-unsigned.ipa
+echo
+echo "[done] 用 SideStore / AltStore 装这个 IPA：build/CyShineMusic-unsigned.ipa"
