@@ -32,6 +32,32 @@ bool isSongsLibraryLocation(String location) {
   return location == '/songs' || location == '/songs/search';
 }
 
+/// App 的四个顶层区。每个路由归属哪个区只在这里判断一次：底部导航（胶囊 /
+/// 宽屏工具栏）和滚动收回状态机都从这里取，避免各写一份路由清单后互相漂移
+/// ——历史上 `/nas`、`/offline`、`/gateway`、`/favorites` 就因为漏加而在
+/// 进页面时把高亮打到了「发现」。
+enum ShellSection { discovery, library, player, settings }
+
+ShellSection shellSectionFor(String location) {
+  if (isDiscoveryLocation(location)) return ShellSection.discovery;
+  if (isSongsLibraryLocation(location) ||
+      // 下载、NAS、探索全网、收藏、离线都是从「歌曲」的库范围点进去的。
+      location == '/downloads' ||
+      location == '/nas' ||
+      location.startsWith('/nas/collections') ||
+      location.startsWith('/gateway') ||
+      location == '/favorites' ||
+      location == '/offline' ||
+      isPlaylistLocation(location)) {
+    return ShellSection.library;
+  }
+  if (location.startsWith('/settings') || location == '/debug') {
+    return ShellSection.settings;
+  }
+  if (location == '/player') return ShellSection.player;
+  return ShellSection.discovery;
+}
+
 /// 跨 tab 切换时随 `context.go` 传入的路由 extra。目标 tab 记住的可能是
 /// 发现区详情页，这时它是被「切回」而不是被打开，页面应直接出现、不播放
 /// 进场动画。保留的栏目通过 goBranch 切换时不需要这个标记。

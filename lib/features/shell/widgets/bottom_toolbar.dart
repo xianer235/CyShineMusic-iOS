@@ -389,9 +389,7 @@ class _MainToolbar extends ConsumerWidget {
                 label: '歌曲',
                 icon: Icons.library_music_rounded,
                 selected:
-                    isSongsLibraryLocation(location) ||
-                    location == '/downloads' ||
-                    isPlaylistLocation(location),
+                    shellSectionFor(location) == ShellSection.library,
                 width: actionWidth,
                 height: actionHeight,
                 onPressed: () => navigateToShellTab(
@@ -406,7 +404,8 @@ class _MainToolbar extends ConsumerWidget {
                 tooltip: '播放页',
                 label: '播放',
                 icon: Icons.graphic_eq_rounded,
-                selected: location == '/player',
+                selected:
+                    shellSectionFor(location) == ShellSection.player,
                 animatedPlayback: playerPlaying,
                 width: actionWidth,
                 height: actionHeight,
@@ -418,7 +417,7 @@ class _MainToolbar extends ConsumerWidget {
                 label: '设置',
                 icon: Icons.tune_rounded,
                 selected:
-                    location.startsWith('/settings') || location == '/debug',
+                    shellSectionFor(location) == ShellSection.settings,
                 width: actionWidth,
                 height: actionHeight,
                 onPressed: () => navigateToShellTab(

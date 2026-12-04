@@ -62,6 +62,41 @@ void main() {
     expect(toolbarIndexFor('/songs/search'), 1);
     expect(toolbarIndexFor('/playlists/example'), 1);
   });
+
+  // 回归：这几条路由曾经漏在"歌曲"tab的清单外，进页面时高亮掉到"发现"。
+  test('library-area routes all resolve to the songs section', () {
+    for (final location in [
+      '/songs',
+      '/songs/search',
+      '/downloads',
+      '/nas',
+      '/nas/collections',
+      '/nas/collections/abc',
+      '/gateway',
+      '/gateway/search',
+      '/favorites',
+      '/offline',
+      '/playlists',
+      '/playlists/example',
+    ]) {
+      expect(
+        shellSectionFor(location),
+        ShellSection.library,
+        reason: '$location 应归属歌曲区',
+      );
+      expect(toolbarIndexFor(location), 1, reason: '$location 的高亮下标应为 1');
+    }
+  });
+
+  test('other sections keep their own index', () {
+    expect(shellSectionFor('/'), ShellSection.discovery);
+    expect(shellSectionFor('/discover/playlists/x'), ShellSection.discovery);
+    expect(shellSectionFor('/player'), ShellSection.player);
+    expect(shellSectionFor('/settings'), ShellSection.settings);
+    expect(shellSectionFor('/debug'), ShellSection.settings);
+    expect(toolbarIndexFor('/player'), 2);
+    expect(toolbarIndexFor('/'), 0);
+  });
 }
 
 Future<void> _pumpHeader(

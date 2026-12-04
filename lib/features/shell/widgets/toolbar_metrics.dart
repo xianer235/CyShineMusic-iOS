@@ -85,22 +85,10 @@ double toolbarOpacityFor(double reveal) {
   return Curves.easeOut.transform(fadeProgress);
 }
 
-int toolbarIndexFor(String location) {
-  if (isDiscoveryLocation(location)) return 0;
-  if (isSongsLibraryLocation(location) ||
-      location == '/downloads' ||
-      // NAS 音乐库和本机歌曲同属"歌曲"tab，切 tab 时高亮不能跑到发现页。
-      location == '/nas' ||
-      location.startsWith('/nas/collections') ||
-      // 探索全网 / 存歌队列 / 我的收藏也挂在"歌曲"tab 下。
-      location.startsWith('/gateway') ||
-      location == '/favorites' ||
-      isPlaylistLocation(location)) {
-    return 1;
-  }
-  if (location.startsWith('/settings') || location == '/debug') return 3;
-  return switch (location) {
-    '/player' => 2,
-    _ => 0,
-  };
-}
+int toolbarIndexFor(String location) =>
+    switch (shellSectionFor(location)) {
+      ShellSection.discovery => 0,
+      ShellSection.library => 1,
+      ShellSection.player => 2,
+      ShellSection.settings => 3,
+    };

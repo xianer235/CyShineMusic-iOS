@@ -174,14 +174,13 @@ class _DualCapsuleNavBar extends ConsumerWidget {
   final PlayerTransition? transition;
 
   int _dualCapsuleIndexFor(String loc) {
-    if (isDiscoveryLocation(loc)) return 0;
-    if (isSongsLibraryLocation(loc) ||
-        loc == '/downloads' ||
-        isPlaylistLocation(loc)) {
-      return 1;
-    }
-    if (loc.startsWith('/settings') || loc == '/debug') return 2;
-    return 0;
+    // 三个胶囊：发现 / 歌曲 / 我的。归属判断统一走 shellSectionFor，
+    // 播放页仍高亮「发现」（胶囊在播放页被迷你播放条替换，不影响）。
+    return switch (shellSectionFor(loc)) {
+      ShellSection.library => 1,
+      ShellSection.settings => 2,
+      _ => 0,
+    };
   }
 
   @override
