@@ -9,6 +9,8 @@ import '../../../core/ui/cover_image_source.dart';
 import '../../../core/ui/cover_placeholder.dart';
 import '../../../theme/app_motion.dart';
 import '../../../theme/app_theme.dart';
+import '../../shell/page_dismiss_scope.dart';
+import '../../shell/widgets/shell_back_button.dart';
 
 ImageProvider<Object>? networkPlaylistArtworkProvider(
   String? rawUrl, {
@@ -249,7 +251,7 @@ class ImmersivePlaylistHeader extends StatelessWidget {
       Positioned(left: 0, right: 0, top: 0, child: topBar),
     ];
 
-    return SizedBox(
+    final header = SizedBox(
       key: const ValueKey('immersive-playlist-header'),
       height: height,
       child: Stack(
@@ -284,6 +286,10 @@ class ImmersivePlaylistHeader extends StatelessWidget {
         ],
       ),
     );
+    // 头图在滚动视图内部，拖拽区必须包在这里而不是整页：内层识别器才会
+    // 先于列表赢得竞技场，且只接受向下，向上仍然交给列表滚动。
+    if (PageDismissScope.maybeOf(context) == null) return header;
+    return PageDismissDragArea(child: header);
   }
 }
 
@@ -454,6 +460,17 @@ class ImmersivePlaylistTopBar extends StatelessWidget {
     final top = MediaQuery.viewPaddingOf(context).top;
     final scheme = Theme.of(context).colorScheme;
     final foreground = onImage ? Colors.white : scheme.onSurface;
+    // 可收起的二级页才画返回箭头与抓取横条；宽屏分栏里没有页面壳作用域，
+    // 保持原样。
+    final dismissible = PageDismissScope.maybeOf(context) != null;
+    final resolvedLeading =
+        leading ??
+        (dismissible
+            ? ShellBackButton(
+                onImage: onImage,
+                onPressed: () => PageDismissScope.dismiss(context),
+              )
+            : null);
     return IconTheme(
       data: IconThemeData(color: foreground),
       child: DefaultTextStyle(
@@ -466,22 +483,38 @@ class ImmersivePlaylistTopBar extends StatelessWidget {
               : null,
         ),
         child: Padding(
-          padding: EdgeInsets.fromLTRB(16, top, 12, 8),
-          child: SizedBox(
-            height: 48,
-            child: Row(
-              children: [
-                if (leading != null) ...[leading!, const SizedBox(width: 4)],
-                Expanded(
-                  child: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+          padding: EdgeInsets.fromLTRB(16, top + (dismissible ? 8 : 0), 12, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (dismissible) ...[
+                PageDragHandle(
+                  color: onImage
+                      ? Colors.white.withValues(alpha: 0.7)
+                      : scheme.onSurfaceVariant.withValues(alpha: 0.5),
                 ),
-                ...actions,
+                const SizedBox(height: 6),
               ],
-            ),
+              SizedBox(
+                height: 48,
+                child: Row(
+                  children: [
+                    if (resolvedLeading != null) ...[
+                      resolvedLeading,
+                      const SizedBox(width: 4),
+                    ],
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    ...actions,
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),

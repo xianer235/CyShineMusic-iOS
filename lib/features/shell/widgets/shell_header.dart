@@ -4,8 +4,11 @@ import 'package:go_router/go_router.dart';
 
 import '../../../theme/app_motion.dart';
 import '../../songs/songs_toolbar_state.dart';
+import '../page_dismiss_scope.dart';
+import '../shell_back_target.dart';
 import '../shell_route_utils.dart';
 import 'library_view_menu.dart';
+import 'shell_back_button.dart';
 
 class ShellHeader extends ConsumerWidget {
   const ShellHeader({
@@ -48,40 +51,18 @@ class ShellHeader extends ConsumerWidget {
       title: headerTitle,
       compact: compact,
       fontSize: onlineCollectionDetail ? 18 : (compact ? 22 : null),
-      leading: switch (_backLocationFor(location)) {
-        final back? => IconButton(
-          tooltip: '返回上一页',
-          onPressed: () {
-            if (context.canPop()) {
-              context.pop();
-            } else {
-              context.go(back);
-            }
-          },
-          icon: Icon(
-            Icons.arrow_back_ios_new_rounded,
-            color: scheme.onSurface,
-            size: 21,
-          ),
-        ),
+      onBack: switch (shellBackLocationFor(
+        location,
+        playlistBackLocation: playlistBackLocation,
+      )) {
         null => null,
+        _ => () => shellDismissPage(
+          context,
+          location: location,
+          playlistBackLocation: playlistBackLocation,
+        ),
       },
     );
-  }
-
-  /// 需要左上角返回箭头的页面。返回目标写死不靠 pop：这些页面能被
-  /// 深链直接打开，栈里没有上一页时 pop 会退出 App。
-  String? _backLocationFor(String location) {
-    if (location == '/playlists/import') return playlistBackLocation;
-    if (location == '/favorites') return '/songs';
-    if (location == '/nas/collections') return '/nas';
-    if (location.startsWith('/nas/collections/')) return '/nas/collections';
-    if (location == '/gateway/downloads' ||
-        location == '/gateway/playlist' ||
-        location == '/gateway/toplist') {
-      return '/gateway';
-    }
-    return null;
   }
 
   String _titleFor(String location) {
@@ -137,6 +118,7 @@ class ShellSectionHeader extends StatelessWidget {
     this.compact = false,
     this.fontSize,
     this.leading,
+    this.onBack,
   });
 
   final String title;
@@ -149,40 +131,68 @@ class ShellSectionHeader extends StatelessWidget {
 
   final Widget? leading;
 
+  /// 传了就在左上角画返回箭头；不传则看有没有可收起的页面作用域。
+  final VoidCallback? onBack;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final top = MediaQuery.viewPaddingOf(context).top;
-    return Padding(
+    // 只有可收起的二级页才有这个作用域；顶层 tab 没有，就不画箭头与横条。
+    final scopePresent = PageDismissScope.maybeOf(context) != null;
+    final dismissible = scopePresent || onBack != null;
+    final resolvedLeading =
+        leading ??
+        switch (onBack) {
+          final back? => ShellBackButton(onPressed: back),
+          null when scopePresent => ShellBackButton(
+            onPressed: () => PageDismissScope.dismiss(context),
+          ),
+          null => null,
+        };
+    final content = Padding(
       padding: EdgeInsets.fromLTRB(
         18,
         top + (compact ? 10 : 16),
         18,
         compact ? 8 : 12,
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (leading case final leading?) ...[
-            leading,
-            const SizedBox(width: 4),
-          ],
-          Expanded(
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.headlineSmall?.copyWith(
-                color: scheme.onSurface,
-                fontSize: fontSize,
-                fontWeight: FontWeight.w600,
-                height: 1.05,
-              ),
+          if (dismissible) ...[
+            PageDragHandle(
+              color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
             ),
+            const SizedBox(height: 6),
+          ],
+          Row(
+            children: [
+              if (resolvedLeading case final leading?) ...[
+                leading,
+                const SizedBox(width: 4),
+              ],
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.headlineSmall?.copyWith(
+                    color: scheme.onSurface,
+                    fontSize: fontSize,
+                    fontWeight: FontWeight.w600,
+                    height: 1.05,
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
     );
+    if (!dismissible) return content;
+    return PageDismissDragArea(child: content);
   }
 }
 

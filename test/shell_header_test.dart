@@ -9,7 +9,7 @@ import 'package:cy_shine_music/features/shell/widgets/shell_header.dart';
 import 'package:cy_shine_music/features/shell/widgets/toolbar_metrics.dart';
 
 void main() {
-  testWidgets('standard section headers have no visible back arrow', (
+  testWidgets('secondary section headers expose a back affordance', (
     tester,
   ) async {
     for (final entry in <String, String>{
@@ -19,12 +19,21 @@ void main() {
       '/downloads': '下载',
       '/songs/search': '搜索本地歌曲',
       '/discover/leaderboards/kw': '排行榜',
+      '/gateway': '探索全网',
+      '/nas': 'NAS 音乐库',
     }.entries) {
       await _pumpHeader(tester, entry.key);
       expect(find.text(entry.value), findsOneWidget);
-      expect(find.byIcon(Icons.arrow_back_ios_new_rounded), findsNothing);
+      expect(find.byTooltip('返回上一页'), findsOneWidget);
+      expect(find.bySemanticsLabel('下拉关闭页面'), findsOneWidget);
+    }
+  });
+
+  testWidgets('tab roots do not show a back affordance', (tester) async {
+    for (final location in <String>['/', '/settings']) {
+      await _pumpHeader(tester, location);
       expect(find.byTooltip('返回上一页'), findsNothing);
-      expect(find.byTooltip('返回歌曲列表'), findsNothing);
+      expect(find.bySemanticsLabel('下拉关闭页面'), findsNothing);
     }
   });
 

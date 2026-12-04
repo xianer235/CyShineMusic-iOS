@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/gateway/gateway_client.dart';
-import '../../../core/gateway/gateway_config.dart';
 import '../../../core/gateway/gateway_track_mapper.dart';
 import '../../../core/models/music_info.dart';
 import '../../../core/ui/app_toast.dart';

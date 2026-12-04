@@ -28,6 +28,7 @@ import 'features/nas/nas_library_page.dart';
 import 'features/settings/gateway_settings_page.dart';
 import 'features/shell/app_shell.dart';
 import 'features/shell/player_pull_scope.dart';
+import 'features/shell/shell_back_target.dart';
 import 'features/shell/shell_navigation.dart';
 import 'features/shell/shell_page_storage.dart';
 import 'features/shell/shell_page_frame.dart';
@@ -91,6 +92,7 @@ GoRouter createAppRouter({
                       return _containerTransformPage(
                         context,
                         key: state.pageKey,
+                        location: state.matchedLocation,
                         extra: state.extra,
                         child: _shellPageContent(
                           state,
@@ -116,6 +118,7 @@ GoRouter createAppRouter({
                       return _fadeThroughPage(
                         context,
                         key: state.pageKey,
+                        location: state.matchedLocation,
                         extra: state.extra,
                         child: _shellPageContent(
                           state,
@@ -145,6 +148,7 @@ GoRouter createAppRouter({
                       return _containerTransformPage(
                         context,
                         key: state.pageKey,
+                        location: state.matchedLocation,
                         extra: state.extra,
                         child: _shellPageContent(
                           state,
@@ -427,6 +431,7 @@ class _PlayerRouteBackdrop extends StatelessWidget {
 CustomTransitionPage<void> _containerTransformPage(
   BuildContext context, {
   required LocalKey key,
+  required String location,
   required Object? extra,
   required Widget child,
 }) {
@@ -440,7 +445,9 @@ CustomTransitionPage<void> _containerTransformPage(
     reverseTransitionDuration: reduceMotion ? Duration.zero : AppMotion.medium,
     transitionsBuilder: (_, animation, _, child) => SkippableExitTransition(
       animation: animation,
-      skipExit: _leavesDiscovery,
+      skipExit: (exitContext) =>
+          _leavesDiscovery(exitContext) ||
+          PageDismissRegistry.peek(location),
       child: ContainerTransformTransition(
         animation: animation,
         origin: origin,
@@ -457,6 +464,7 @@ CustomTransitionPage<void> _containerTransformPage(
 CustomTransitionPage<void> _fadeThroughPage(
   BuildContext context, {
   required LocalKey key,
+  required String location,
   required Object? extra,
   required Widget child,
 }) {
@@ -471,7 +479,9 @@ CustomTransitionPage<void> _fadeThroughPage(
       final eased = animation.drive(CurveTween(curve: AppMotion.emphasized));
       return SkippableExitTransition(
         animation: animation,
-        skipExit: _leavesDiscovery,
+        skipExit: (exitContext) =>
+          _leavesDiscovery(exitContext) ||
+          PageDismissRegistry.peek(location),
         child: FadeTransition(
           opacity: eased,
           child: SlideTransition(

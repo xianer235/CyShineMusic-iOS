@@ -59,7 +59,7 @@ void main() {
       expect(find.text('音源管理'), findsOneWidget);
       expect(find.byType(SliverAppBar), findsNothing);
       expect(find.byIcon(Icons.arrow_back_rounded), findsNothing);
-      expect(find.byIcon(Icons.arrow_back_ios_new_rounded), findsNothing);
+      expect(find.byIcon(Icons.arrow_back_ios_new_rounded), findsOneWidget);
       final localImport = find.widgetWithText(FilledButton, '本地导入');
       final buttonTheme = FilledButtonTheme.of(
         tester.element(localImport),
