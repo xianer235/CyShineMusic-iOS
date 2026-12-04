@@ -25,6 +25,7 @@ import 'features/settings/webdav_sync_page.dart';
 import 'features/music_sources/music_source_page.dart';
 import 'features/nas/nas_collections_page.dart';
 import 'features/nas/nas_library_page.dart';
+import 'features/offline/offline_page.dart';
 import 'features/settings/gateway_settings_page.dart';
 import 'features/shell/app_shell.dart';
 import 'features/shell/player_pull_scope.dart';
@@ -206,6 +207,16 @@ GoRouter createAppRouter({
                       child: _shellPageContent(
                         state,
                         child: const NasLibraryPage(),
+                      ),
+                    ),
+                  ),
+                  // 离线音乐：已下载到手机的曲目，断网可听。
+                  GoRoute(
+                    path: '/offline',
+                    pageBuilder: (context, state) => NoTransitionPage(
+                      child: _shellPageContent(
+                        state,
+                        child: const OfflinePage(),
                       ),
                     ),
                   ),

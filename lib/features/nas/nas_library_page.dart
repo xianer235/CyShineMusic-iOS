@@ -14,6 +14,9 @@ import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/cover_placeholder.dart';
+import '../offline/offline_downloader.dart';
+import '../offline/offline_models.dart';
+import '../offline/offline_store.dart';
 import '../player/player_controller.dart';
 import '../player/queue_item.dart';
 import '../shell/shell_navigation.dart';
@@ -762,7 +765,7 @@ class _SummaryBar extends StatelessWidget {
   }
 }
 
-class _NasTrackRow extends StatelessWidget {
+class _NasTrackRow extends ConsumerWidget {
   const _NasTrackRow({
     required this.track,
     required this.coverUrl,
@@ -777,13 +780,28 @@ class _NasTrackRow extends StatelessWidget {
   final bool playing;
   final VoidCallback onTap;
 
+  Future<void> _download(BuildContext context, WidgetRef ref) async {
+    try {
+      await ref.read(offlineDownloaderProvider).download(track);
+      if (!context.mounted) return;
+      showAppToast(context, '已存到手机：${track.title}', type: AppToastType.success);
+    } catch (error) {
+      if (!context.mounted) return;
+      showAppToast(context, '下载失败：$error', type: AppToastType.error);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
     final subtitle = [
       track.displayArtist,
       if (track.album.isNotEmpty) track.album,
     ].join(' · ');
+
+    final key = offlineKey('nas', track.id);
+    final saved = ref.watch(offlineStoreProvider).any((e) => e.key == key);
+    final progress = ref.watch(offlineProgressProvider).valueFor(key);
 
     return InkWell(
       onTap: onTap,
@@ -808,11 +826,11 @@ class _NasTrackRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    subtitle,
+                    saved ? '$subtitle · 已离线' : subtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
+                      color: saved ? scheme.primary : scheme.onSurfaceVariant,
                     ),
                   ),
                 ],
@@ -824,6 +842,30 @@ class _NasTrackRow extends StatelessWidget {
               style: Theme.of(
                 context,
               ).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+            SizedBox.square(
+              dimension: 40,
+              child: switch ((progress, saved)) {
+                (final double value, _) => Padding(
+                  padding: const EdgeInsets.all(11),
+                  child: CircularProgressIndicator(
+                    value: value <= 0 ? null : value,
+                    strokeWidth: 2.2,
+                  ),
+                ),
+                (null, true) => Icon(
+                  Icons.offline_pin_rounded,
+                  size: 20,
+                  color: scheme.primary,
+                ),
+                _ => IconButton(
+                  key: ValueKey('nas-offline-$key'),
+                  tooltip: '存到手机（离线听）',
+                  onPressed: () => _download(context, ref),
+                  icon: const Icon(Icons.download_for_offline_outlined, size: 21),
+                  visualDensity: VisualDensity.compact,
+                ),
+              },
             ),
           ],
         ),

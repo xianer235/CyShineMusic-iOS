@@ -60,7 +60,10 @@ class ShellHeader extends ConsumerWidget {
       );
     }
 
-    if (location == '/nas') {
+    if (location == '/nas' || location == '/offline') {
+      final active = location == '/nas'
+          ? LibraryScope.nas
+          : LibraryScope.offline;
       return Column(
         children: [
           ShellSectionHeader(
@@ -72,11 +75,11 @@ class ShellHeader extends ConsumerWidget {
               playlistBackLocation: playlistBackLocation,
             ),
           ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: LibraryScopeSwitch(active: LibraryScope.nas),
+              child: LibraryScopeSwitch(active: active),
             ),
           ),
         ],
@@ -113,6 +116,7 @@ class ShellHeader extends ConsumerWidget {
     if (location.startsWith('/playlists/')) return '歌单详情';
     if (location == '/songs/search') return '搜索本地歌曲';
     if (location == '/nas') return 'NAS 音乐库';
+    if (location == '/offline') return '离线音乐';
     if (location == '/nas/collections') return '集合';
     if (location.startsWith('/nas/collections/')) return '集合曲目';
     if (location == '/gateway') return '探索全网';

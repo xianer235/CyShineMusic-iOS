@@ -27,6 +27,7 @@ import '../../core/ui/cover_image_source.dart';
 import '../downloads/download_history_store.dart';
 import '../equalizer/equalizer_store.dart';
 import '../gateway/gateway_media.dart';
+import '../offline/offline_store.dart';
 import 'bluetooth_lyric_metadata.dart';
 import 'lyric_parser.dart';
 import 'player_audio_handler.dart';
@@ -1317,7 +1318,7 @@ class PlayerController extends StateNotifier<PlayerState>
   /// - 远程项只有源引用，走 [_playRemoteMusic] 现解析直链。
   ///
   /// 返回 false 表示这一项没能播起来，由调用方决定是否顺延到下一项。
-  Future<bool> _playQueueEntry(QueueItem item) {
+  Future<bool> _playQueueEntry(QueueItem item) async {
     _pendingRestoredSession = null;
     if (item.isLocal) {
       final path = item.localPath?.trim();
@@ -1342,11 +1343,44 @@ class PlayerController extends StateNotifier<PlayerState>
     if (state.track?.id == item.id) {
       return _restartCurrentTrack();
     }
+    // 已经下到手机的曲目优先播本地文件：飞行模式、弱网下都能听，也不占带宽。
+    // 队列项本身仍然是「远程」类型，所以下载/删除不影响队列结构。
+    final offlinePath = await _offlinePathFor(music);
+    if (offlinePath != null) {
+      return _playLocal(
+        PlayerTrack(
+          id: item.id,
+          kind: PlayerTrackKind.localFile,
+          title: item.displayTitle,
+          artist: item.displayArtist,
+          album: item.album,
+          sourceLabel: item.sourceLabel,
+          qualityLabel: item.qualityCode ?? '',
+          coverUrl: item.coverUrl,
+          localPath: offlinePath,
+        ),
+        fallbackMusic: music,
+      );
+    }
     final qualityCode = item.qualityCode;
     return _playRemoteMusic(
       music,
       quality: qualityCode == null ? null : Quality.tryFromCode(qualityCode),
     );
+  }
+
+  /// 查离线索引并确认文件真的在；不在就返回 null（照常走网络）。
+  Future<String?> _offlinePathFor(MusicInfo music) async {
+    final entry = _ref
+        .read(offlineStoreProvider.notifier)
+        .find(music.source.code, music.id);
+    if (entry == null) return null;
+    try {
+      final file = await entry.resolveFile();
+      return await file.exists() ? file.path : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 加载失败后顺延到下一个可播项。

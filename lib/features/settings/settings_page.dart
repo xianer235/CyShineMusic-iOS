@@ -20,6 +20,8 @@ import '../../core/services/download_notification_service.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/sync/webdav_sync_controller.dart';
 import '../../core/ui/app_toast.dart';
+import '../offline/offline_page.dart' show formatBytes;
+import '../offline/offline_store.dart';
 import '../../core/ui/car_display_layout.dart';
 import '../../theme/dynamic_color_status.dart';
 import '../discovery/discovery_controller.dart';
@@ -56,6 +58,7 @@ class SettingsPage extends ConsumerWidget {
       downloadNotificationEnabledProvider,
     );
     final appIcon = supportsCustomAppIcons ? ref.watch(appIconProvider) : null;
+    final offlineEntries = ref.watch(offlineStoreProvider);
     final versionLabel = ref.watch(appVersionLabelProvider);
     final baseTheme = Theme.of(context);
     final scheme = baseTheme.colorScheme;
@@ -386,6 +389,17 @@ class SettingsPage extends ConsumerWidget {
                               subtitle: settings.downloadDir,
                               trailing: Symbols.chevron_right,
                               onTap: () => _pickDownloadDir(context, ref),
+                            ),
+                            SettingsAction(
+                              key: const ValueKey('settings-offline-music'),
+                              icon: Icons.offline_pin_outlined,
+                              title: '离线音乐',
+                              subtitle: offlineEntries.isEmpty
+                                  ? '还没有下载到手机的歌'
+                                  : '${offlineEntries.length} 首 · '
+                                        '${formatBytes(offlineEntries.fold<int>(0, (sum, e) => sum + e.bytes))}',
+                              trailing: Symbols.chevron_right,
+                              onTap: () => context.go('/offline'),
                             ),
                             SettingsSwitchAction(
                               key: const ValueKey(

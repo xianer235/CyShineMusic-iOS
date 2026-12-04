@@ -11,6 +11,7 @@ import 'core/services/app_logger.dart';
 import 'core/services/native_log_bridge.dart';
 import 'core/debug/debug_paint_guard.dart';
 import 'core/storage/settings_store.dart';
+import 'features/offline/offline_store.dart';
 import 'features/player/player_audio_handler.dart';
 import 'features/player/live_activity_service.dart';
 import 'features/player/music_home_widget_service.dart';
@@ -54,6 +55,8 @@ Future<void> main() async {
   // iOS 的灵动岛 / 锁屏实时活动：与桌面小组件同理，尽早建立通道监听，
   // 免得从锁屏直接点播放时错过第一次状态变化。
   await container.read(liveActivityProvider).initialize();
+  // 离线索引与磁盘对账：系统清理/用户手动删除后，不要把「已离线」留在界面上。
+  unawaited(container.read(offlineStoreProvider.notifier).reconcile());
   runApp(
     UncontrolledProviderScope(
       container: container,
