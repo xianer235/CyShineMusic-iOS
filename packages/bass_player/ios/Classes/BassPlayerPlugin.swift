@@ -268,8 +268,16 @@ public final class BassPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
     _ = BASS_SetConfig(UInt32(BASS_CONFIG_NET_BUFFER), 60_000)
     _ = BASS_SetConfig(UInt32(BASS_CONFIG_NET_PREBUF), 20)
     _ = BASS_SetConfig(UInt32(BASS_CONFIG_FLOATDSP), 1)
+    // 重采样质量：默认 1（8 point sinc）对 48k/96k -> 44.1k 这种非整数比
+    // 转换抑制混叠不够，无损音源的高频会听成持续的沙沙/滋滋声。
+    // 4 = 64 point sinc（最高档）。输出与通道两条都设，前者管「源 -> 设备」，
+    // 后者管 mixer/重采样通道；必须在 BASS_Init 之前设置。
+    _ = BASS_SetConfig(UInt32(BASS_CONFIG_SRC_SAMPLE), 4)
+    _ = BASS_SetConfig(UInt32(BASS_CONFIG_SRC), 4)
 
     // device = -1 表示默认设备；Apple 平台不需要额外的 win/clsid。
+    // 固定 44.1kHz 与 CD 音源 1:1，无需重采样；hi-res 源由上面的高质量
+    // SRC 降采样。不要改成 48k：那会让绝大多数 44.1k 曲目都过一遍重采样。
     if BASS_Init(-1, 44_100, 0, nil, nil) == 0 {
       throw BassError.fromLastError(operation: "initialize output")
     }
