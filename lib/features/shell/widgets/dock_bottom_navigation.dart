@@ -134,7 +134,8 @@ class _DockBody extends StatelessWidget {
       mergedPlayerHeight,
       t,
     );
-    final totalHeight = showPlayer
+    // 播放条 + 间距 + 菜单行的内容高度（不含底部安全区）。
+    final contentHeight = showPlayer
         ? _lerpDouble(
             dockPlayerExpandedHeight + dockGap + tabHeight,
             tabHeight,
@@ -143,7 +144,11 @@ class _DockBody extends StatelessWidget {
         : tabHeight;
 
     return SizedBox(
-      height: totalHeight,
+      // 一定要把底部安全区算进盒子高度：播放条和菜单行都是相对盒子底边
+      // 定位的，盒子少算这一截，它们就会画到盒子外面。露在盒子外的像素
+      // 照样能看见，但收不到触摸——点上去会穿到下面的列表（表现为「播放条
+      // 点不动、菜单图标点不准、还误触了后面的内容」）。
+      height: contentHeight + bottomInset,
       child: Padding(
         padding: EdgeInsets.fromLTRB(
           dockHorizontalInset,

@@ -28,6 +28,18 @@ import 'package:cy_shine_music/theme/app_theme.dart';
 final _miniPlayer = find.byKey(const ValueKey('native-mini-player'));
 final _dockStrip = find.byKey(const ValueKey('dock-player-strip'));
 
+/// Dock 菜单行的三个图标（发现 / 歌曲 / 设置）。
+Finder _tabIcons(Finder dock) => find.descendant(
+  of: dock,
+  matching: find.byWidgetPredicate(
+    (widget) =>
+        widget is Icon &&
+        (widget.icon == Icons.explore_rounded ||
+            widget.icon == Icons.library_music_rounded ||
+            widget.icon == Icons.tune_rounded),
+  ),
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -103,6 +115,45 @@ void main() {
     expect(tester.getRect(_dockStrip).height, closeTo(expandedStrip.height, 2));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'dock keeps the strip and menu icons tappable above the home indicator',
+    (tester) async {
+      // 底部安全区 34pt（带 Home 指示条的 iPhone）：Dock 的盒子必须把这一截
+      // 算进去，否则播放条和菜单图标会画在盒子外面——看得见、点不到，点上去
+      // 还会穿到下面的列表。
+      final harness = await _pumpApp(
+        tester,
+        native: false,
+        bottomInset: 34,
+      );
+      final dock = find.byType(DockBottomNavigation);
+      final dockRect = tester.getRect(dock);
+      expect(tester.getRect(_dockStrip).top, greaterThanOrEqualTo(dockRect.top));
+      expect(_dockStrip.hitTestable(), findsOneWidget);
+      expect(_tabIcons(dock).hitTestable(), findsNWidgets(3));
+
+      // 滚下去并入菜单行之后，两个胶囊仍然要能点到。
+      await tester.drag(find.byType(SettingsPage), const Offset(0, -320));
+      await _pumpUi(tester);
+      final mergedDock = tester.getRect(dock);
+      expect(
+        tester.getRect(_dockStrip).top,
+        greaterThanOrEqualTo(mergedDock.top),
+      );
+      expect(_tabIcons(dock).hitTestable(), findsNWidgets(3));
+      expect(_dockStrip.hitTestable(), findsOneWidget);
+
+      // 滚回来展开，点播放条要能打开播放页。
+      await tester.drag(find.byType(SettingsPage), const Offset(0, 320));
+      await _pumpUi(tester);
+      await tester.tap(_dockStrip);
+      await _pumpUi(tester);
+      expect(harness.location, '/player');
+      expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(seconds: 4));
+    },
+  );
 
   testWidgets(
     'dual capsule navigation renders mini player and navigation capsule',
@@ -693,12 +744,13 @@ Future<_Harness> _pumpApp(
   PlayerState initialState = _playing,
   Size size = const Size(390, 844),
   double textScale = 1,
+  double bottomInset = 24,
   GlobalKey? captureKey,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
-  tester.view.padding = const FakeViewPadding(bottom: 24);
-  tester.view.viewPadding = const FakeViewPadding(bottom: 24);
+  tester.view.padding = FakeViewPadding(bottom: bottomInset);
+  tester.view.viewPadding = FakeViewPadding(bottom: bottomInset);
   addTearDown(() {
     tester.view.resetDevicePixelRatio();
     tester.view.resetPhysicalSize();
