@@ -2,13 +2,18 @@ import 'package:flutter/material.dart';
 
 enum _SongAction { play, addNext, addToPlaylist, remove }
 
-/// 本地歌曲的单层操作菜单。
+/// 歌曲操作面板。
 ///
-/// 以前一首歌的动作分散在三个地方：行尾图标（下一首）、左滑（加入歌单 / 删除）、
-/// 还有界面右上角菜单里的批量管理。想「把这首歌加进某个歌单」要先左滑再选歌单，
-/// 删除又是另一套滑动手势，用户得记住两套手势。
+/// 设计取舍：旧版是四个等高的 ListTile 排下来，「播放」和「删除」长得一样重，
+/// 每次都要从头读一遍才知道点哪个。现在按 iOS 操作面板的层次重排：
 ///
-/// 现在长按任意一行 → 一屏看到全部动作，点完即走，不再有二级弹窗。
+///   1. 顶部身份区：一眼确认「我点的是哪首歌」；
+///   2. 主操作：整宽填充按钮，「立即播放」是唯一的主按钮；
+///   3. 次操作：两张并排卡片，带一行说明，扫一眼就懂；
+///   4. 危险操作：分隔线以下，红色，和上面拉开距离；
+///   5. 取消：单独一行，符合 iOS 的下拉面板习惯。
+///
+/// 仍然是一层，点完即走，不产生二级弹窗。
 Future<void> showSongActionsSheet(
   BuildContext context, {
   required String title,
@@ -62,74 +67,99 @@ class _SongActionsSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    void close(_SongAction action) => Navigator.of(context).pop(action);
+
     return SafeArea(
       key: const ValueKey('song-actions-sheet'),
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 2, 8, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w600,
+            _SongIdentity(title: title, subtitle: subtitle),
+            const SizedBox(height: 20),
+            SizedBox(
+              height: 52,
+              child: FilledButton.icon(
+                key: const ValueKey('song-action-play'),
+                onPressed: () => close(_SongAction.play),
+                icon: const Icon(Icons.play_arrow_rounded, size: 24),
+                label: const Text('立即播放'),
+                style: FilledButton.styleFrom(
+                  shape: const StadiumBorder(),
+                  textStyle: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: _ActionCard(
+                    key: const ValueKey('song-action-add-next'),
+                    icon: Icons.playlist_play_rounded,
+                    title: '下一首播放',
+                    subtitle: '插到队首',
+                    onTap: () => close(_SongAction.addNext),
+                  ),
+                ),
+                if (!playlistMode) ...[
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _ActionCard(
+                      key: const ValueKey('song-action-add-to-playlist'),
+                      icon: Icons.library_add_rounded,
+                      title: '添加到歌单',
+                      subtitle: '选一个歌单',
+                      onTap: () => close(_SongAction.addToPlaylist),
                     ),
                   ),
-                  if (subtitle.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
                 ],
+              ],
+            ),
+            const SizedBox(height: 16),
+            Divider(height: 1, color: scheme.outlineVariant),
+            const SizedBox(height: 4),
+            ListTile(
+              key: const ValueKey('song-action-remove'),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+              minTileHeight: 60,
+              leading: Icon(
+                playlistMode
+                    ? Icons.playlist_remove_rounded
+                    : Icons.delete_outline_rounded,
+                color: scheme.error,
               ),
-            ),
-            _SongActionTile(
-              id: 'play',
-              icon: Icons.play_arrow_rounded,
-              title: '播放',
-              subtitle: '从这首歌开始播放当前列表',
-              onTap: () => Navigator.of(context).pop(_SongAction.play),
-            ),
-            _SongActionTile(
-              id: 'add-next',
-              icon: Icons.playlist_add_rounded,
-              title: '添加到下一首播放',
-              subtitle: '插到队首，当前这首放完就播',
-              onTap: () => Navigator.of(context).pop(_SongAction.addNext),
-            ),
-            if (!playlistMode)
-              _SongActionTile(
-                id: 'add-to-playlist',
-                icon: Icons.library_add_rounded,
-                title: '添加到歌单',
-                subtitle: '选择一个歌单并加入',
-                onTap: () =>
-                    Navigator.of(context).pop(_SongAction.addToPlaylist),
+              title: Text(
+                playlistMode ? '从歌单移除' : '删除歌曲',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: scheme.error,
+                ),
               ),
-            _SongActionTile(
-              id: 'remove',
-              icon: playlistMode
-                  ? Icons.playlist_remove_rounded
-                  : Icons.delete_outline_rounded,
-              title: playlistMode ? '从歌单移除' : '删除歌曲',
-              subtitle: playlistMode ? '不会删除手机里的文件' : '同时删除手机里的文件',
-              destructive: true,
-              onTap: () => Navigator.of(context).pop(_SongAction.remove),
+              subtitle: Text(
+                playlistMode ? '不会删除手机里的文件' : '同时删除手机里的文件',
+                style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              onTap: () => close(_SongAction.remove),
+            ),
+            const SizedBox(height: 4),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 44),
+                foregroundColor: scheme.onSurfaceVariant,
+              ),
+              child: const Text('取消'),
             ),
           ],
         ),
@@ -138,39 +168,118 @@ class _SongActionsSheet extends StatelessWidget {
   }
 }
 
-class _SongActionTile extends StatelessWidget {
-  const _SongActionTile({
-    required this.id,
+/// 顶部身份区：色块 + 歌名 + 歌手，确认点的是哪首。
+class _SongIdentity extends StatelessWidget {
+  const _SongIdentity({required this.title, required this.subtitle});
+
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Container(
+          width: 52,
+          height: 52,
+          decoration: BoxDecoration(
+            color: scheme.primaryContainer,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Icon(
+            Icons.music_note_rounded,
+            size: 26,
+            color: scheme.onPrimaryContainer,
+          ),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  height: 1.25,
+                ),
+              ),
+              if (subtitle.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 次操作卡片：图标 + 标题 + 一行说明，两张并排。
+class _ActionCard extends StatelessWidget {
+  const _ActionCard({
+    super.key,
     required this.icon,
     required this.title,
     required this.subtitle,
     required this.onTap,
-    this.destructive = false,
   });
 
-  final String id;
   final IconData icon;
   final String title;
   final String subtitle;
   final VoidCallback onTap;
-  final bool destructive;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final color = destructive ? scheme.error : scheme.onSurface;
-    return ListTile(
-      key: ValueKey('song-action-$id'),
-      minTileHeight: 64,
-      leading: Icon(icon, color: destructive ? scheme.error : null),
-      title: Text(
-        title,
-        style: TextStyle(fontWeight: FontWeight.w600, color: color),
+    return Material(
+      color: scheme.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 22, color: scheme.onSurfaceVariant),
+              const SizedBox(height: 10),
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+              ),
+            ],
+          ),
+        ),
       ),
-      subtitle: Text(subtitle),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      tileColor: scheme.surfaceContainer,
-      onTap: onTap,
     );
   }
 }
