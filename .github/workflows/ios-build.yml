@@ -13,6 +13,11 @@ on:
         default: ''
   push:
     branches: [ ios ]
+    # 打 `ios-v2.0.10` 这类 tag 就是发版：同样跑一遍构建，成功后由文件末尾的
+    # release 任务自动发 GitHub Release（附 IPA），SideStore 那边就能看到新版本。
+    # 注意：路径过滤对 tag 推送不生效（GitHub 的规定），所以即使只改版本号文件、
+    # 只打 tag，也一定会完整构建一次。
+    tags: [ 'ios-v*' ]
     # 文档改动没必要跑 10 分钟的 macOS 构建。
     paths-ignore:
       - '**/*.md'
@@ -33,12 +38,33 @@ jobs:
     name: Build iOS
     runs-on: macos-latest
     timeout-minutes: 60
+    # 版本与 build 号要传给下面的 release 任务写进 Release 说明。
+    outputs:
+      version: ${{ steps.version.outputs.name }}
+      build_number: ${{ steps.version.outputs.number }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.ref || github.ref }}
+
+      # 打 tag 即发版，所以 tag 里的版本号必须就是 IOS 版本。
+      # 校验放在最前面：版本对不上就 10 秒内失败，不用白等 10 分钟的编译。
+      - name: Verify tag matches ios_version.txt
+        if: startsWith(github.ref, 'refs/tags/ios-v')
+        run: |
+          set -e
+          TAG_VERSION="${GITHUB_REF#refs/tags/ios-v}"
+          FILE_VERSION="$(tr -d '[:space:]' < tool/ios_version.txt)"
+          echo "tag: ios-v$TAG_VERSION / tool/ios_version.txt: $FILE_VERSION"
+          if [ "$TAG_VERSION" != "$FILE_VERSION" ]; then
+            echo "::error::tag ios-v$TAG_VERSION 与 tool/ios_version.txt（${FILE_VERSION}）不一致。"
+            echo "::error::先改 tool/ios_version.txt 并提交，再打 tag；或删掉这个 tag 重新打。"
+            echo "::error::删除远端 tag：git push origin :refs/tags/ios-v$TAG_VERSION"
+            exit 1
+          fi
+          echo "版本一致，继续构建"
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -278,3 +304,115 @@ jobs:
             build/ios/**/*.log
           if-no-files-found: ignore
           retention-days: 7
+
+  # 发版：只在推送 ios-v* tag 时跑，构建成功才发。分支推送与手动触发只出
+  # artifact，不动 Release 页面 —— 否则每提交一次手机端就提示「有新版本」。
+  #
+  # 工作流名字（name:）故意不改：run_number 是 CFBundleVersion 的来源，
+  # 换了工作流标识它会从 1 重新数，装过的包版本号就比新包大了。
+  release:
+    name: Publish iOS Release
+    needs: build-ios
+    if: startsWith(github.ref, 'refs/tags/ios-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 建 Release + 上传附件要 contents: write；从构建任务取 artifact 要 actions: read。
+    # 注意：写了 permissions 就等于把没列出的权限归零，这两项都必须显式给。
+    permissions:
+      contents: write
+      actions: read
+
+    steps:
+      - name: Checkout (full history for release notes)
+        uses: actions/checkout@v4
+        with:
+          # 要算「上一个 tag 到这次 tag 改了哪些提交」，浅克隆的 git describe 会失败。
+          fetch-depth: 0
+
+      # checkout 默认不拉其它 tag（--no-tags），上一个版本的 tag 可能不在本地。
+      - name: Fetch all tags
+        run: git fetch --tags --force --quiet
+
+      - name: Download built IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: CyShineMusic-unsigned-ipa
+          path: dist
+
+      - name: Rename IPA and compute checksum
+        id: package
+        env:
+          VERSION: ${{ needs.build-ios.outputs.version }}
+        run: |
+          set -euo pipefail
+          ASSET="dist/CyShineMusic-${VERSION}-unsigned.ipa"
+          mv dist/CyShineMusic-unsigned.ipa "$ASSET"
+          SHA="$(sha256sum "$ASSET" | cut -d' ' -f1)"
+          echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          ls -lh "$ASSET"
+
+      # 说明里不放反引号（heredoc 里会被 shell 当命令执行），纯文本 + 表格足够。
+      - name: Compose release notes
+        env:
+          VERSION: ${{ needs.build-ios.outputs.version }}
+          BUILD_NUMBER: ${{ needs.build-ios.outputs.build_number }}
+          ASSET: ${{ steps.package.outputs.asset }}
+          SHA256: ${{ steps.package.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF#refs/tags/}"
+          ASSET_FILE="$(basename "$ASSET")"
+          PREV="$(git describe --tags --abbrev=0 --match 'ios-v*' "${TAG}^" 2>/dev/null || true)"
+          {
+            printf '## 栖弦 iOS %s（build %s）\n\n' "$VERSION" "$BUILD_NUMBER"
+            printf '未签名 IPA，用 SideStore / AltStore 自签安装。免费证书 7 天过期，到期在 SideStore 里刷新即可续期。\n\n'
+            printf '### 本次变更\n\n'
+            if [ -n "$PREV" ]; then
+              printf '相对 %s：\n\n' "$PREV"
+              git log --no-merges --pretty='- %s (%h)' "$PREV..$TAG"
+            else
+              printf '仓库里还没有上一个 ios-v* tag，列出最近 20 条提交：\n\n'
+              git log --no-merges --pretty='- %s (%h)' -20 "$TAG"
+            fi
+            printf '\n### 安装\n\n'
+            printf '1. 下载附件 %s\n' "$ASSET_FILE"
+            printf '2. 用 SideStore / AltStore 打开该 IPA 安装\n'
+            printf '3. 首次运行到 设置 → 通用 → VPN 与设备管理 信任开发者证书\n'
+            printf '4. 装完重启一次 iPhone（桌面小组件与灵动岛要等系统重新扫描扩展）\n'
+            printf '5. 第一次播放会弹通知授权，选「允许」——实时活动依赖它\n\n'
+            printf '### 构建信息\n\n'
+            printf '| 项 | 值 |\n|---|---|\n'
+            printf '| 版本 | %s |\n' "$VERSION"
+            printf '| CFBundleVersion | %s |\n' "$BUILD_NUMBER"
+            printf '| SHA-256 | %s |\n' "$SHA256"
+            printf '| CI 运行 | %s/%s/actions/runs/%s |\n' \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+          } > notes.md
+          echo "--- notes.md ---"
+          cat notes.md
+
+      # 同一个 tag 重跑（构建失败后重试）时 Release 已存在，走覆盖分支，
+      # 否则 gh release create 会直接报 already exists。
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.build-ios.outputs.version }}
+          ASSET: ${{ steps.package.outputs.asset }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF#refs/tags/}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在：覆盖附件与说明"
+            gh release upload "$TAG" "$ASSET" --clobber
+            gh release edit "$TAG" --title "栖弦 iOS $VERSION" --notes-file notes.md
+          else
+            echo "新建 Release $TAG"
+            gh release create "$TAG" "$ASSET" \
+              --title "栖弦 iOS $VERSION" \
+              --notes-file notes.md \
+              --verify-tag
+          fi
+          echo "### Release $TAG 已发布" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "附件：$(basename "$ASSET")（$(du -h "$ASSET" | cut -f1)）" >> "$GITHUB_STEP_SUMMARY"

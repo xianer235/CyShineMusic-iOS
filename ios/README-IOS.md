@@ -28,7 +28,7 @@
 | `tool/build_widget_extension.sh` | 用 `xcrun swiftc` 独立编译扩展并塞进 `Runner.app/PlugIns/`（不进 `Runner.xcodeproj`） | 是 |
 | `tool/patch_xcodeproj.py` | 把新增的 Swift 文件接进 `project.pbxproj`、对齐部署目标、写入备用图标的资产目录构建设置（幂等，按文件名去重） | 初次需要 |
 | `tool/verify_preload_protocol.mjs` | 用 `node:vm` 验证 `preload.js` 的协议与**执行顺序**（CI 已接入） | 建议每次改 preload 后跑 |
-| `.github/workflows/ios-build.yml` | macOS runner 上编译并产出未签名 IPA | 可选 |
+| `.github/workflows/ios-build.yml` | macOS runner 上编译并产出未签名 IPA；推 `ios-v*` tag 时自动发 Release（见 3.3） | 可选 |
 
 三个 `packages/*/pubspec.yaml` 与 `lib/app.dart`、`lib/core/services/app_icon_service.dart`、
 `lib/core/services/storage_browser_service.dart` 有少量改动，已在仓库里，无需手工操作。
@@ -133,7 +133,39 @@ git push origin ios        # 或手动触发 workflow_dispatch
 `build ios --no-codesign`、编译并嵌入 Widget 扩展、校验扩展与备用图标、打包成 IPA、上传。
 Step summary 里会写出本次的版本号。
 
-### 3.3 侧载安装
+### 3.3 发版（打 tag 自动出 Release 和 IPA）
+
+版本号只有一个来源：`tool/ios_version.txt`。改它 + 打一个 `ios-v<版本号>` tag，
+推上去之后 CI 会编译、打包 IPA、**自动发 GitHub Release**（IPA 作为附件），
+手机上用 SideStore 就能看到更新。不用再手动去 Actions 下载再上传。
+
+```bash
+bash tool/release-ios.sh 2.0.11      # 推荐：改版本号 + 提交 + 打 tag + 推送，一次做完
+```
+
+也可以手工分两步（脚本只是把下面这几条绑在一起）：
+
+```bash
+printf '2.0.11\n' > tool/ios_version.txt
+git add tool/ios_version.txt && git commit -m "chore(ios): 版本号 2.0.11"
+git push origin ios
+git tag -a ios-v2.0.11 -m "栖弦 iOS 2.0.11" && git push origin ios-v2.0.11
+```
+
+规则（每一条都由 CI 硬校验，写错会直接失败，不会静默出个错版本的包）：
+
+| 约束 | 说明 |
+|---|---|
+| tag 名必须等于 `ios-v` + 版本文件内容 | 第一步就校验，不一致 10 秒内失败（不用白等编译）。版本号改了没提交、或 tag 打错一位，都算不一致 |
+| 只有 `ios-v*` tag 才发 Release | 普通提交只出 Actions 临时产物（保留 14 天），不动 Release 页面，免得手机上反复提示更新 |
+| 版本号只往上加，不回收 | 2.0.9 发过就不能再用；装过 2.0.10 的机器会把它当降级 |
+| `CFBundleVersion` 由 CI 的 run number 递增 | 不用手填。所以**不要改工作流的文件名**，否则会从 1 重新数 |
+| 同一个 tag 可以重跑 | 重跑会覆盖 Release 的附件与说明，不会报「已存在」 |
+
+Release 说明里的「本次变更」是自动从上一个 `ios-v*` tag 算出来的提交列表；
+仓库里还没有上一个 tag 时，退化为列最近 20 条提交。
+
+### 3.4 侧载安装
 
 ```text
 1. 把 CyShineMusic-unsigned.ipa 传到 iPhone（AirDrop / 文件 App / 网盘）
@@ -174,6 +206,7 @@ Actions → `iOS Build (unsigned IPA)` → artifact `CyShineMusic-unsigned-ipa`�
 
 **版本号**：iOS 从 `2.0.0` 起独立编号（`tool/ios_version.txt`），
 不再跟着上游 Android 的 `1.0.8`；`CFBundleVersion` 用 CI run number 自动递增。
+发版就是把版本文件改好再打个 `ios-v*` tag，CI 自动出 Release（见 3.3）。
 
 **还没做的验证：音乐播放链路。** 真机已装上并跑起来（能进首页），
 第一个真机 bug（导入音源报「音源初始化超时」）已在 `v1.0.8-ios.2` 修复。
