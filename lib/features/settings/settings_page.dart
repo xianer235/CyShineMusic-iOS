@@ -10,6 +10,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/app_info.dart';
 import '../../core/api/dio_factory.dart';
+import '../../core/gateway/gateway_client.dart';
 import '../../core/gateway/gateway_config.dart';
 import '../../core/models/enums.dart';
 import '../../core/music_sources/music_source_controller.dart';
@@ -125,8 +126,24 @@ class SettingsPage extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         SettingsCard(
-                          title: '音源与网络',
+                          title: '音源',
                           children: [
+                            SettingsAction(
+                              key: const ValueKey('active-source-mode'),
+                              icon: Icons.swap_horiz_rounded,
+                              title: '当前使用模式',
+                              subtitle: ref
+                                  .watch(gatewayConfigProvider)
+                                  .when(
+                                    data: (config) => config.isConfigured
+                                        ? 'NAS 网关 · 搜索与播放都经 NAS 上的 music-dl'
+                                        : '手机直连 · 五个平台各自请求，播放地址由音源脚本解析',
+                                    loading: () => '正在读取配置',
+                                    error: (_, _) => '配置读取失败',
+                                  ),
+                              trailing: Symbols.chevron_right,
+                              onTap: () => context.go('/settings/gateway'),
+                            ),
                             SettingsAction(
                               key: const ValueKey('gateway-setting'),
                               icon: Symbols.cloud_rounded,
@@ -142,38 +159,6 @@ class SettingsPage extends ConsumerWidget {
                                   ),
                               trailing: Symbols.chevron_right,
                               onTap: () => context.go('/settings/gateway'),
-                            ),
-                            SettingsAction(
-                              icon: Symbols.audio_file,
-                              title: '音源管理',
-                              subtitle: sourceState.when(
-                                data: (value) => value.primary == null
-                                    ? '未启用音源'
-                                    : '已启用 ${value.enabledIds.length} 个 · '
-                                          '首选：${value.primary!.name}',
-                                loading: () => '正在加载音源',
-                                error: (_, _) => '音源状态读取失败',
-                              ),
-                              trailing: Symbols.chevron_right,
-                              onTap: () => context.go('/settings/sources'),
-                            ),
-                            SettingsSwitchAction(
-                              key: const ValueKey('source-file-picker-setting'),
-                              icon: Icons.snippet_folder_outlined,
-                              title: '音源内置文件选择器',
-                              subtitle: '系统无法选择 JS 时开启，支持内部存储和 U 盘',
-                              value: settings.useBuiltInSourceFilePicker,
-                              onChanged: (value) => ref
-                                  .read(settingsProvider.notifier)
-                                  .setUseBuiltInSourceFilePicker(value),
-                            ),
-                            SettingsAction(
-                              key: const ValueKey('webdav-sync-setting'),
-                              icon: Icons.cloud_sync_outlined,
-                              title: 'WebDAV 同步',
-                              subtitle: _webDavSubtitle(webDavState),
-                              trailing: Symbols.chevron_right,
-                              onTap: () => context.go('/settings/webdav'),
                             ),
                             SettingsMenuAction(
                               key: const ValueKey('network-adapter-menu'),
@@ -196,30 +181,42 @@ class SettingsPage extends ConsumerWidget {
                               ],
                             ),
                             SettingsAction(
-                              key: const ValueKey('discovery-source-order'),
-                              icon: Icons.explore_outlined,
-                              title: '发现页平台顺序',
-                              subtitle: settings.discoverySourceOrder
-                                  .map((source) => source.label)
-                                  .join('、'),
-                              trailing: Icons.chevron_right_rounded,
-                              onTap: () => unawaited(
-                                _showDiscoverySourceOrderSheet(context, ref),
-                              ),
+                              icon: Symbols.audio_file,
+                              title: '音源脚本',
+                              subtitle: ref.watch(gatewayClientProvider) != null
+                                  ? '当前不参与播放（已由网关接管），仍可管理已导入脚本'
+                                  : sourceState.when(
+                                      data: (value) => value.primary == null
+                                          ? '未启用音源'
+                                          : '已启用 ${value.enabledIds.length} 个 · '
+                                                '首选：${value.primary!.name}',
+                                      loading: () => '正在加载音源',
+                                      error: (_, _) => '音源状态读取失败',
+                                    ),
+                              trailing: Symbols.chevron_right,
+                              onTap: () => context.go('/settings/sources'),
                             ),
-                          ],
-                        ),
-                        const SizedBox(height: 30),
-                        SettingsCard(
-                          title: '搜索与播放',
-                          children: [
+                            if (ref.watch(gatewayClientProvider) == null)
+                              SettingsSwitchAction(
+                                key: const ValueKey(
+                                  'source-file-picker-setting',
+                                ),
+                                icon: Icons.snippet_folder_outlined,
+                                title: '音源内置文件选择器',
+                                subtitle: '系统无法选择 JS 时开启，支持内部存储和 U 盘',
+                                value: settings.useBuiltInSourceFilePicker,
+                                onChanged: (value) => ref
+                                    .read(settingsProvider.notifier)
+                                    .setUseBuiltInSourceFilePicker(value),
+                              ),
                             SettingsMenuAction(
                               key: const ValueKey('search-source-menu'),
                               menuId: 'search-source-menu',
                               icon: Icons.manage_search_rounded,
                               title: '搜索源管理',
-                              subtitle:
-                                  '已启用 ${settings.enabledSearchSources.map((source) => source.label).join('、')}',
+                              subtitle: ref.watch(gatewayClientProvider) != null
+                                  ? '让网关去抓：${settings.enabledSearchSources.map((source) => source.label).join('、')}'
+                                  : '已启用 ${settings.enabledSearchSources.map((source) => source.label).join('、')}',
                               multiSelect: true,
                               options: [
                                 for (final source in kManageableSearchSources)
@@ -245,6 +242,24 @@ class SettingsPage extends ConsumerWidget {
                                   ),
                               ],
                             ),
+                            SettingsAction(
+                              key: const ValueKey('discovery-source-order'),
+                              icon: Icons.explore_outlined,
+                              title: '发现页平台顺序',
+                              subtitle: settings.discoverySourceOrder
+                                  .map((source) => source.label)
+                                  .join('、'),
+                              trailing: Icons.chevron_right_rounded,
+                              onTap: () => unawaited(
+                                _showDiscoverySourceOrderSheet(context, ref),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 30),
+                        SettingsCard(
+                          title: '播放',
+                          children: [
                             SettingsMenuAction(
                               key: const ValueKey('online-quality-menu'),
                               menuId: 'online-quality-menu',
@@ -350,11 +365,21 @@ class SettingsPage extends ConsumerWidget {
                                     value,
                                   ),
                             ),
+                            const SizedBox(height: 4),
+                            SettingsAction(
+                              key: const ValueKey('player-interface-setting'),
+                              icon: Icons.display_settings_rounded,
+                              title: '播放界面设置',
+                              subtitle: '歌词模糊、专辑封面与歌词字体',
+                              trailing: Icons.chevron_right_rounded,
+                              onTap: () =>
+                                  _configurePlayerInterface(context, ref),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 30),
                         SettingsCard(
-                          title: '下载',
+                          title: '下载与离线',
                           children: [
                             SettingsMenuAction(
                               key: const ValueKey(
@@ -493,66 +518,7 @@ class SettingsPage extends ConsumerWidget {
                         ),
                         const SizedBox(height: 30),
                         SettingsCard(
-                          title: '本地音乐',
-                          children: [
-                            SettingsAction(
-                              icon: Icons.library_music_outlined,
-                              title: '扫描文件夹',
-                              subtitle: settings.localMusicDir,
-                              trailing: Symbols.chevron_right,
-                              onTap: () => _pickLocalMusicDir(context, ref),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(4, 12, 8, 0),
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: Wrap(
-                                  spacing: 10,
-                                  runSpacing: 8,
-                                  children: [
-                                    FilledButton.tonalIcon(
-                                      onPressed: () =>
-                                          _resetLocalMusicDir(context, ref),
-                                      icon: const Icon(
-                                        Icons.sync_rounded,
-                                        size: 18,
-                                      ),
-                                      label: const Text('恢复为下载位置'),
-                                      style: FilledButton.styleFrom(
-                                        minimumSize: const Size(0, 40),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 20,
-                                          vertical: 10,
-                                        ),
-                                        shape: const StadiumBorder(),
-                                      ),
-                                    ),
-                                    FilledButton.tonalIcon(
-                                      onPressed: () =>
-                                          _browseLocalMusicDir(context, ref),
-                                      icon: const Icon(
-                                        Icons.storage_rounded,
-                                        size: 18,
-                                      ),
-                                      label: const Text('浏览U盘'),
-                                      style: FilledButton.styleFrom(
-                                        minimumSize: const Size(0, 40),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 20,
-                                          vertical: 10,
-                                        ),
-                                        shape: const StadiumBorder(),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 30),
-                        SettingsCard(
-                          title: '外观',
+                          title: '外观与显示',
                           children: [
                             SettingsSwitchAction(
                               key: const ValueKey(
@@ -712,21 +678,79 @@ class SettingsPage extends ConsumerWidget {
                                   .setFlowingLightEnabled(value),
                             ),
                             const SizedBox(height: 4),
+                          ],
+                        ),
+                        const SizedBox(height: 30),
+                        SettingsCard(
+                          title: '本地音乐',
+                          children: [
                             SettingsAction(
-                              key: const ValueKey('player-interface-setting'),
-                              icon: Icons.display_settings_rounded,
-                              title: '播放界面设置',
-                              subtitle: '歌词模糊、专辑封面与歌词字体',
-                              trailing: Icons.chevron_right_rounded,
-                              onTap: () =>
-                                  _configurePlayerInterface(context, ref),
+                              icon: Icons.library_music_outlined,
+                              title: '扫描文件夹',
+                              subtitle: settings.localMusicDir,
+                              trailing: Symbols.chevron_right,
+                              onTap: () => _pickLocalMusicDir(context, ref),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(4, 12, 8, 0),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: Wrap(
+                                  spacing: 10,
+                                  runSpacing: 8,
+                                  children: [
+                                    FilledButton.tonalIcon(
+                                      onPressed: () =>
+                                          _resetLocalMusicDir(context, ref),
+                                      icon: const Icon(
+                                        Icons.sync_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text('恢复为下载位置'),
+                                      style: FilledButton.styleFrom(
+                                        minimumSize: const Size(0, 40),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 20,
+                                          vertical: 10,
+                                        ),
+                                        shape: const StadiumBorder(),
+                                      ),
+                                    ),
+                                    FilledButton.tonalIcon(
+                                      onPressed: () =>
+                                          _browseLocalMusicDir(context, ref),
+                                      icon: const Icon(
+                                        Icons.storage_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text('浏览U盘'),
+                                      style: FilledButton.styleFrom(
+                                        minimumSize: const Size(0, 40),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 20,
+                                          vertical: 10,
+                                        ),
+                                        shape: const StadiumBorder(),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ],
                         ),
                         const SizedBox(height: 30),
                         SettingsCard(
-                          title: '关于',
+                          title: '其他',
                           children: [
+                            SettingsAction(
+                              key: const ValueKey('webdav-sync-setting'),
+                              icon: Icons.cloud_sync_outlined,
+                              title: 'WebDAV 同步',
+                              subtitle: _webDavSubtitle(webDavState),
+                              trailing: Symbols.chevron_right,
+                              onTap: () => context.go('/settings/webdav'),
+                            ),
                             SettingsAction(
                               key: const ValueKey('check-update-setting'),
                               icon: Icons.system_update_alt_rounded,

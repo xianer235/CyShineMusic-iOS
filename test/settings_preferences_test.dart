@@ -395,7 +395,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('音源管理'), findsOneWidget);
+    expect(find.text('音源脚本'), findsOneWidget);
     final pickerSetting = find.byKey(
       const ValueKey('source-file-picker-setting'),
     );
