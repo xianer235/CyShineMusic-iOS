@@ -427,13 +427,14 @@ class _EqualizerPageState extends ConsumerState<EqualizerPage> {
                           ],
                         ),
                         const SizedBox(height: 16),
-                        Container(
-                          decoration: BoxDecoration(
-                            color: scheme.surfaceContainerHighest.withValues(
-                              alpha: 0.45,
-                            ),
-                            borderRadius: BorderRadius.circular(16),
+                        // ListTile 的背景与水波纹画在最近的 Material 上，
+                        // 中间夹一层带底色的 DecoratedBox 会遮住它们并触发断言。
+                        Material(
+                          color: scheme.surfaceContainerHighest.withValues(
+                            alpha: 0.45,
                           ),
+                          borderRadius: BorderRadius.circular(16),
+                          clipBehavior: Clip.antiAlias,
                           child: SwitchListTile(
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 16,
