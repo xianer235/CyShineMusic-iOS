@@ -20,12 +20,28 @@ void main() {
       '/songs/search': '搜索本地歌曲',
       '/discover/leaderboards/kw': '排行榜',
       '/gateway': '探索全网',
-      '/nas': 'NAS 音乐库',
     }.entries) {
       await _pumpHeader(tester, entry.key);
       expect(find.text(entry.value), findsOneWidget);
       expect(find.byTooltip('返回上一页'), findsOneWidget);
       expect(find.bySemanticsLabel('下拉关闭页面'), findsOneWidget);
+    }
+  });
+
+  // 本机 / NAS 库 / 离线是同一页面的三个视图：共用「歌曲」标题与同一排页签，
+  // 不再各带一个返回箭头（返回本机这件事页签已经做了）。
+  testWidgets('library tabs share one header without a back arrow', (
+    tester,
+  ) async {
+    for (final location in <String>['/songs', '/nas', '/offline']) {
+      await _pumpHeader(tester, location);
+      expect(find.text('歌曲'), findsOneWidget, reason: location);
+      expect(
+        find.byKey(const ValueKey('library-scope-switch')),
+        findsOneWidget,
+        reason: location,
+      );
+      expect(find.byTooltip('返回上一页'), findsNothing, reason: location);
     }
   });
 

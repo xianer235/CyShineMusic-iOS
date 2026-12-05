@@ -31,6 +31,7 @@ import 'local_song_scan_cache.dart';
 import 'scanned_song_file.dart';
 import 'song_search.dart';
 import 'songs_toolbar_state.dart';
+import 'widgets/library_action_bar.dart';
 import 'widgets/song_actions_sheet.dart';
 import 'widgets/song_row.dart';
 import 'widgets/songs_batch_action_bar.dart';
@@ -550,6 +551,23 @@ class _SongsPageState extends ConsumerState<SongsPage> {
           startIndex: startIndex,
           origin: playlistMode ? '本地歌单' : '本地歌曲',
         );
+  }
+
+  /// 「播放全部」：从列表里第一首能播的开始，整列入队。
+  /// 直接把第一项交给 [_play] 会踩到「第一首文件被删」的坑——那样会提示
+  /// 无法播放而不是顺延到下一首，所以先跳过不可播项。
+  Future<void> _playAll(List<DownloadHistoryEntry> songs) async {
+    for (final entry in songs) {
+      final path = entry.savedPath;
+      final hasFile =
+          path != null && path.isNotEmpty && File(path).existsSync();
+      if (hasFile || entry.musicInfo != null) {
+        await _play(entry, songs);
+        return;
+      }
+    }
+    if (!mounted) return;
+    showAppToast(context, '没有可播放的歌曲', type: AppToastType.warning);
   }
 
   Future<void> _playRandom(List<DownloadHistoryEntry> songs) async {
@@ -1132,6 +1150,17 @@ class _SongsPageState extends ConsumerState<SongsPage> {
                   autofocus: ref.watch(songsSearchAutoFocusProvider),
                   onChanged: _updateSearchQuery,
                   onClear: _clearSearch,
+                ),
+              ),
+            ),
+          if (songs.isNotEmpty && !_batchMode)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 2),
+              sliver: SliverToBoxAdapter(
+                child: LibraryActionBar(
+                  count: songs.length,
+                  onPlayAll: () => unawaited(_playAll(songs)),
+                  onShuffle: _shuffleVisibleSongs,
                 ),
               ),
             ),

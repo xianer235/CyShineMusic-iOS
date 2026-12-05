@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -23,6 +24,7 @@ import '../offline/offline_store.dart';
 import '../player/player_controller.dart';
 import '../player/queue_item.dart';
 import '../shell/shell_navigation.dart';
+import '../songs/widgets/library_action_bar.dart';
 
 /// 把网关曲目翻译成播放器认识的 [MusicInfo]。
 ///
@@ -284,9 +286,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
     if (_tracks.isEmpty) return;
     final label = _groupFilter == null ? '当前列表' : _groupFilter!.name;
     final count = _tracks.length;
-    final accepted = await ref
-        .read(offlineDownloaderProvider)
-        .enqueue(_tracks);
+    final accepted = await ref.read(offlineDownloaderProvider).enqueue(_tracks);
     if (!mounted) return;
     showAppToast(
       context,
@@ -387,6 +387,46 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
     }
   }
 
+  /// 播放当前列表：顺序或随机。和 [_play] 一样把「用户看到的整列」交给队列。
+  Future<void> _playVisible({required bool shuffle}) async {
+    if (_tracks.isEmpty) return;
+    final source = shuffle ? ([..._tracks]..shuffle(math.Random())) : _tracks;
+    final items = <QueueItem>[];
+    for (final track in source) {
+      final item = QueueItem.fromMusic(nasTrackToMusicInfo(track));
+      if (item != null) items.add(item);
+    }
+    if (items.isEmpty) {
+      showAppToast(context, '这些歌暂时都无法播放', type: AppToastType.warning);
+      return;
+    }
+    openPlayer(context, returnLocation: '/nas');
+    try {
+      await ref
+          .read(playerControllerProvider.notifier)
+          .playQueue(
+            items,
+            startIndex: 0,
+            origin: _groupFilter == null
+                ? 'NAS · 曲库'
+                : 'NAS · ${_groupFilter!.name}',
+          );
+    } on Object catch (error) {
+      if (!mounted) return;
+      showAppToast(context, '$error', type: AppToastType.error);
+    }
+  }
+
+  /// 列表上方那一行的说明文字（原来单独的统计条，现在并进操作行）。
+  String? get _summaryLabel {
+    if (_loading) return '加载中';
+    if (_tracks.isEmpty) return null;
+    final buffer = StringBuffer('共 $_total 首');
+    if (_effectiveQuery.isNotEmpty) buffer.write(' · 匹配');
+    if (_tracks.length < _total) buffer.write(' · 已加载 ${_tracks.length}');
+    return buffer.toString();
+  }
+
   @override
   Widget build(BuildContext context) {
     final configAsync = ref.watch(gatewayConfigProvider);
@@ -424,6 +464,17 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
           onCollections: () => context.push('/nas/collections'),
         ),
         _ViewSwitcher(view: _view, onChanged: _switchView),
+        // 「开始听」放在筛选之下、列表之上，三个视图位置一致。
+        if (_view == _NasView.all || _groupFilter != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
+            child: LibraryActionBar(
+              count: _tracks.length,
+              meta: _summaryLabel,
+              onPlayAll: () => unawaited(_playVisible(shuffle: false)),
+              onShuffle: () => unawaited(_playVisible(shuffle: true)),
+            ),
+          ),
         if (_groupFilter != null)
           _GroupFilterBar(
             group: _groupFilter!,
@@ -431,13 +482,6 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
             onDownloadAll: _enqueueVisible,
           ),
         const _OfflineQueueBar(),
-        if (_view == _NasView.all || _groupFilter != null)
-          _SummaryBar(
-            total: _total,
-            shown: _tracks.length,
-            query: _effectiveQuery,
-            loading: _loading,
-          ),
         Expanded(child: _buildBody()),
       ],
     );
@@ -767,41 +811,6 @@ class _GroupHeader extends StatelessWidget {
   }
 }
 
-class _SummaryBar extends StatelessWidget {
-  const _SummaryBar({
-    required this.total,
-    required this.shown,
-    required this.query,
-    required this.loading,
-  });
-
-  final int total;
-  final int shown;
-  final String query;
-  final bool loading;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final style = Theme.of(
-      context,
-    ).textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant);
-
-    final buffer = StringBuffer('共 $total 首');
-    if (query.isNotEmpty) buffer.write('，匹配「$query」');
-    if (shown > 0 && shown < total) buffer.write('，已加载 $shown');
-    if (loading) buffer.write(' · 加载中');
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 0, 18, 6),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: Text(buffer.toString(), style: style),
-      ),
-    );
-  }
-}
-
 /// 下载队列的一行状态：正在下什么、还剩几首、失败了几首。
 ///
 /// 只在有任务或失败时出现，空队列不占版面——常态下用户不需要知道队列存在。
@@ -839,11 +848,7 @@ class _OfflineQueueBar extends ConsumerWidget {
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
             else
-              Icon(
-                Icons.error_outline_rounded,
-                size: 17,
-                color: scheme.error,
-              ),
+              Icon(Icons.error_outline_rounded, size: 17, color: scheme.error),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
@@ -889,9 +894,7 @@ class _NasTrackRow extends ConsumerWidget {
   final VoidCallback onTap;
 
   Future<void> _download(BuildContext context, WidgetRef ref) async {
-    final accepted = await ref
-        .read(offlineDownloaderProvider)
-        .enqueue([track]);
+    final accepted = await ref.read(offlineDownloaderProvider).enqueue([track]);
     if (!context.mounted) return;
     showAppToast(
       context,

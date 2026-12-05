@@ -40,47 +40,30 @@ class ShellHeader extends ConsumerWidget {
         ? '搜索歌单歌曲'
         : _titleFor(location);
 
-    if (location == '/songs') {
-      final songsToolbar = ref.watch(songsToolbarStateProvider);
+    // 本机 / NAS 库 / 离线是**同一个页面**的三个视图，共用一套顶栏：
+    // 标题行 + 等宽三段的分段控件。以前 NAS 和离线各有一个「返回」箭头，
+    // 但它们本来就是这里的页签，返回等于回到本机，与页签重复。
+    if (location == '/songs' || location == '/nas' || location == '/offline') {
+      final active = switch (location) {
+        '/nas' => LibraryScope.nas,
+        '/offline' => LibraryScope.offline,
+        _ => LibraryScope.local,
+      };
       return Column(
         children: [
           Padding(
-            padding: EdgeInsets.fromLTRB(16, top + 10, 16, 6),
-            child: SongsHeader(state: songsToolbar, scheme: scheme),
-          ),
-          // 本机 / NAS 库一眼可见，不再藏在溢出菜单里。
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: LibraryScopeSwitch(active: LibraryScope.local),
-            ),
-          ),
-        ],
-      );
-    }
-
-    if (location == '/nas' || location == '/offline') {
-      final active = location == '/nas'
-          ? LibraryScope.nas
-          : LibraryScope.offline;
-      return Column(
-        children: [
-          ShellSectionHeader(
-            title: headerTitle,
-            compact: compact,
-            onBack: () => shellDismissPage(
-              context,
-              location: location,
-              playlistBackLocation: playlistBackLocation,
-            ),
+            padding: EdgeInsets.fromLTRB(16, top + 10, 8, 4),
+            child: location == '/songs'
+                // 本机视图的标题同时是「本地歌曲 / 我的歌单」切换器。
+                ? SongsHeader(
+                    state: ref.watch(songsToolbarStateProvider),
+                    scheme: scheme,
+                  )
+                : const _LibraryTitleRow(),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: LibraryScopeSwitch(active: active),
-            ),
+            child: LibraryScopeSwitch(active: active),
           ),
         ],
       );
@@ -347,11 +330,8 @@ class SongsHeader extends StatelessWidget {
                   icon: Icons.queue_music_rounded,
                   onPressed: state.onOpenPlaylists,
                 ),
-                _SongsHeaderIconButton(
-                  tooltip: '随机播放',
-                  icon: Icons.shuffle_rounded,
-                  onPressed: state.hasSongs ? state.onShuffle : null,
-                ),
+                // 随机播放挪到列表上方的操作行：那里才是「开始听歌」的位置，
+                // 标题栏只留「找」与「管理」两类入口。
               ],
             ),
           ),
@@ -361,6 +341,32 @@ class SongsHeader extends StatelessWidget {
             updatingPlaylist: state.updatingPlaylist,
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// NAS 库 / 离线视图的标题行。标题统一叫「歌曲」，由下面的页签说明当前在
+/// 哪个视图——三个视图共用一个页面名，才不会看起来像三个不同页面。
+class _LibraryTitleRow extends StatelessWidget {
+  const _LibraryTitleRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: 44,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          '歌曲',
+          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+            color: scheme.onSurface,
+            fontSize: 22,
+            fontWeight: FontWeight.w600,
+            height: 1.05,
+          ),
+        ),
       ),
     );
   }

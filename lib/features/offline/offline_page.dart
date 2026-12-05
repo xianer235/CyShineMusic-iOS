@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +16,7 @@ import '../player/player_controller.dart';
 import '../player/queue_item.dart';
 import '../shell/shell_bottom_area.dart';
 import '../shell/shell_navigation.dart';
+import '../songs/widgets/library_action_bar.dart';
 import 'offline_downloader.dart';
 import 'offline_failed_sheet.dart';
 import 'offline_models.dart';
@@ -88,10 +90,14 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
 
   /// 按列表顺序播全部离线曲目。文件被系统清掉的那些跳过，
   /// 不要让它们变成队列里的黑洞。
-  Future<void> _playAll(List<OfflineEntry> entries) async {
+  Future<void> _playAll(
+    List<OfflineEntry> entries, {
+    bool shuffle = false,
+  }) async {
     final docs = await getApplicationDocumentsDirectory();
+    final source = shuffle ? ([...entries]..shuffle(math.Random())) : entries;
     final items = <QueueItem>[];
-    for (final entry in entries) {
+    for (final entry in source) {
       final file = File(p.join(docs.path, entry.relativePath));
       if (!await file.exists()) continue;
       items.add(
@@ -129,7 +135,8 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
       return AppEmptyState(
         icon: Icons.download_done_rounded,
         title: '还没有离线音乐',
-        message: '在「NAS 库」里点歌曲右侧的下载按钮，就会存到手机；'
+        message:
+            '在「NAS 库」里点歌曲右侧的下载按钮，就会存到手机；'
             '存好后这里能看到占用空间，断网也能直接播放。',
         actionLabel: '去 NAS 库',
         onAction: () => context.go('/nas'),
@@ -165,6 +172,7 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
             totalBytes: totalBytes,
             onClearAll: () => _clearAll(entries),
             onPlayAll: () => _playAll(entries),
+            onShuffle: () => _playAll(entries, shuffle: true),
           );
         }
         if (showSearch && index == 1) {
@@ -220,17 +228,18 @@ class _OfflineSummary extends ConsumerWidget {
     required this.totalBytes,
     required this.onClearAll,
     required this.onPlayAll,
+    required this.onShuffle,
   });
 
   final int count;
   final int totalBytes;
   final VoidCallback onClearAll;
   final VoidCallback onPlayAll;
+  final VoidCallback onShuffle;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
-    final theme = Theme.of(context);
     final queue = ref.watch(offlineQueueProvider);
     final active = queue.activeTitle;
     final busy = active != null || queue.pendingCount > 0;
@@ -244,46 +253,30 @@ class _OfflineSummary extends ConsumerWidget {
 
     return Column(
       children: [
-        Container(
-          padding: const EdgeInsets.fromLTRB(14, 8, 4, 8),
-          decoration: BoxDecoration(
-            color: scheme.surfaceContainer,
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.offline_pin_rounded, color: scheme.primary, size: 22),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  '共 $count 首 · 占用 ${formatBytes(totalBytes)}',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              IconButton(
-                key: const ValueKey('offline-play-all'),
-                tooltip: '按顺序播放全部',
-                onPressed: onPlayAll,
-                icon: const Icon(Icons.play_circle_outline_rounded, size: 22),
-              ),
-              PopupMenuButton<String>(
-                tooltip: '更多操作',
-                icon: const Icon(Icons.more_horiz_rounded, size: 20),
-                onSelected: (value) {
-                  if (value == 'clear') onClearAll();
-                },
-                itemBuilder: (context) => const [
-                  PopupMenuItem(value: 'clear', child: Text('删除全部离线文件')),
-                ],
-              ),
-            ],
+        LibraryActionBar(
+          count: count,
+          meta: '共 $count 首 · ${formatBytes(totalBytes)}',
+          onPlayAll: onPlayAll,
+          onShuffle: onShuffle,
+          trailing: SizedBox.square(
+            dimension: 42,
+            child: PopupMenuButton<String>(
+              key: const ValueKey('offline-more'),
+              tooltip: '更多操作',
+              padding: EdgeInsets.zero,
+              icon: const Icon(Icons.more_horiz_rounded, size: 20),
+              onSelected: (value) {
+                if (value == 'clear') onClearAll();
+              },
+              itemBuilder: (context) => const [
+                PopupMenuItem(value: 'clear', child: Text('删除全部离线文件')),
+              ],
+            ),
           ),
         ),
         if (detail != null)
           Padding(
-            padding: const EdgeInsets.only(top: 8),
+            padding: const EdgeInsets.only(top: 6),
             child: Row(
               children: [
                 if (busy)

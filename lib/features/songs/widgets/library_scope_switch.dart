@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../theme/app_motion.dart';
+
 /// 歌曲页顶部的库范围切换：本机 / NAS 库 / 离线。
 ///
-/// 以前 NAS 音乐库和离线文件都藏在歌曲页右上角的溢出菜单里，用户得先点
-/// 「更多」才知道还有这些地方。这里提成标题下的一行，三个库一眼可见、
-/// 一步切换。切换走路由，各自页面的滚动位置与状态都保留。
+/// 这三个不是「筛选条件」，而是同一页面的三个视图，所以做成占满宽度、
+/// 等宽三段的分段控件：一眼看出「我在哪一格」，而不是一枚贴在左边的小胶囊。
+/// 切换走路由，各自页面的滚动位置与状态都保留。
 enum LibraryScope { local, nas, offline }
 
 class LibraryScopeSwitch extends StatelessWidget {
@@ -13,47 +15,121 @@ class LibraryScopeSwitch extends StatelessWidget {
 
   final LibraryScope active;
 
+  static const _segments = <(LibraryScope, String, IconData)>[
+    (LibraryScope.local, '本机', Icons.phone_iphone_rounded),
+    (LibraryScope.nas, 'NAS 库', Icons.lan_outlined),
+    (LibraryScope.offline, '离线', Icons.offline_pin_outlined),
+  ];
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return SegmentedButton<LibraryScope>(
+    return Container(
       key: const ValueKey('library-scope-switch'),
-      showSelectedIcon: false,
-      segments: const [
-        ButtonSegment(
-          value: LibraryScope.local,
-          label: Text('本机'),
-          icon: Icon(Icons.phone_iphone_rounded, size: 16),
+      height: 38,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          for (final (scope, label, icon) in _segments)
+            Expanded(
+              child: _ScopeTab(
+                scope: scope,
+                label: label,
+                icon: icon,
+                selected: scope == active,
+                onTap: () => _select(context, scope),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  void _select(BuildContext context, LibraryScope next) {
+    if (next == active) return;
+    context.go(switch (next) {
+      LibraryScope.local => '/songs',
+      LibraryScope.nas => '/nas',
+      LibraryScope.offline => '/offline',
+    });
+  }
+}
+
+class _ScopeTab extends StatelessWidget {
+  const _ScopeTab({
+    required this.scope,
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final LibraryScope scope;
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        key: ValueKey('library-scope-${scope.name}'),
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: SizedBox.expand(
+          child: AnimatedContainer(
+            duration: AppMotion.short,
+            curve: AppMotion.emphasized,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: selected ? scheme.surface : Colors.transparent,
+              borderRadius: BorderRadius.circular(9),
+              boxShadow: selected
+                  ? [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.06),
+                        blurRadius: 3,
+                        offset: const Offset(0, 1),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  size: 15,
+                  color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 1.1,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: selected
+                          ? scheme.onSurface
+                          : scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
-        ButtonSegment(
-          value: LibraryScope.nas,
-          label: Text('NAS 库'),
-          icon: Icon(Icons.lan_outlined, size: 16),
-        ),
-        ButtonSegment(
-          value: LibraryScope.offline,
-          label: Text('离线'),
-          icon: Icon(Icons.offline_pin_outlined, size: 16),
-        ),
-      ],
-      selected: {active},
-      onSelectionChanged: (selection) {
-        final next = selection.first;
-        if (next == active) return;
-        context.go(switch (next) {
-          LibraryScope.local => '/songs',
-          LibraryScope.nas => '/nas',
-          LibraryScope.offline => '/offline',
-        });
-      },
-      style: SegmentedButton.styleFrom(
-        visualDensity: VisualDensity.compact,
-        minimumSize: const Size(0, 36),
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        side: BorderSide(
-          color: scheme.outlineVariant.withValues(alpha: 0.4),
-        ),
-        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
       ),
     );
   }
