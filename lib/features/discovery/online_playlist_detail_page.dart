@@ -10,6 +10,7 @@ import '../shell/shell_bottom_area.dart';
 import '../../core/gateway/gateway_client.dart';
 import '../../core/gateway/gateway_models.dart';
 import '../../core/gateway/gateway_track_mapper.dart';
+import '../../core/gateway/nas_library_controller.dart';
 import '../../core/gateway/track_probe_controller.dart';
 import '../../core/models/enums.dart';
 import '../../core/models/music_info.dart';
@@ -27,6 +28,7 @@ import '../../core/ui/cover_placeholder.dart';
 import '../../core/ui/car_display_layout.dart';
 import '../downloads/download_history_store.dart';
 import '../downloads/download_progress.dart';
+import '../downloads/track_download_target_sheet.dart';
 import '../music_sources/music_source_action_guard.dart';
 import '../player/player_controller.dart';
 import '../playlists/playlist_models.dart';
@@ -34,7 +36,6 @@ import '../playlists/playlist_store.dart';
 import '../playlists/widgets/immersive_playlist_chrome.dart';
 import '../playlists/widgets/playlist_detail_actions.dart';
 import '../playlists/widgets/playlist_wide_layout.dart';
-import '../search/widgets/quality_picker_sheet.dart';
 import '../search/widgets/search_result_tile.dart';
 import 'discovery_controller.dart';
 import '../shell/shell_navigation.dart';
@@ -170,13 +171,26 @@ class _OnlinePlaylistDetailPageState
     final musics = playlist.tracks;
     if (musics.isEmpty) return;
     if (ref.read(gatewayClientProvider) == null) return;
+    final nasIndex = ref.read(nasLibraryProvider).valueOrNull;
+    final alreadyInNas = nasIndex == null
+        ? 0
+        : musics.where(nasIndex.containsMusic).length;
+    if (alreadyInNas == musics.length) {
+      showAppToast(
+        context,
+        '这 ${musics.length} 首都已经在 NAS 音乐库里了',
+        type: AppToastType.info,
+      );
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('全部存到 NAS'),
         content: Text(
           '把 ${musics.length} 首加入存歌队列？由网关在后台下载，'
-          '可在「存歌队列」查看进度。',
+          '可在「存歌队列」查看进度。'
+          '${alreadyInNas > 0 ? '\n\n其中 $alreadyInNas 首已经在 NAS 音乐库里，会自动跳过。' : ''}',
         ),
         actions: [
           TextButton(
@@ -195,11 +209,37 @@ class _OnlinePlaylistDetailPageState
   }
 
   /// 把一批曲目交给网关入队。返回 true 表示请求已提交（允许部分跳过）。
+  ///
+  /// 提交前先按 NAS 库索引剔掉已经存在的歌：网关的上游虽然也会跳过重复，
+  /// 但那要先把整批提交上去、由上游逐首判断，100 首里 90 首已有时既慢
+  /// 又多出一堆「跳过」。本地能算的就在本地算掉，并且给用户一句明确的
+  /// 「这几首不用再下」。
   Future<bool> _enqueueToNas(List<MusicInfo> musics) async {
     final client = ref.read(gatewayClientProvider);
     if (client == null || musics.isEmpty) return false;
 
-    final tracks = musics
+    final index = ref.read(nasLibraryProvider).valueOrNull;
+    final alreadyInNas = <MusicInfo>[];
+    final pending = <MusicInfo>[];
+    for (final music in musics) {
+      if (index?.containsMusic(music) ?? false) {
+        alreadyInNas.add(music);
+      } else {
+        pending.add(music);
+      }
+    }
+    if (pending.isEmpty) {
+      if (mounted) {
+        showAppToast(
+          context,
+          '这 ${alreadyInNas.length} 首都已经在 NAS 音乐库里了',
+          type: AppToastType.info,
+        );
+      }
+      return true;
+    }
+
+    final tracks = pending
         .map(musicInfoToGatewayTrack)
         .whereType<GatewayTrack>()
         .toList();
@@ -224,10 +264,17 @@ class _OnlinePlaylistDetailPageState
         accepted += result.accepted;
         skipped += result.skipped;
       }
+      // 上游认下或被它跳过，都说明 NAS 侧已经有这首（在队列里或库里），
+      // 立即标记，免得用户在这个页面又点一次。
+      ref.read(nasLibraryProvider.notifier).markStored(pending);
       if (!mounted) return true;
+      final skippedTotal = skipped + alreadyInNas.length;
       showAppToast(
         context,
-        '已加入队列 $accepted 首，跳过 $skipped 首',
+        accepted > 0
+            ? '已加入队列 $accepted 首'
+                  '${skippedTotal > 0 ? '，跳过 $skippedTotal 首' : ''}'
+            : '这些歌都已在 NAS 音乐库或存歌队列里',
         type: accepted > 0 ? AppToastType.success : AppToastType.info,
       );
       return true;
@@ -428,6 +475,9 @@ class _OnlinePlaylistDetailPageState
     // 曲目由 provider 直接给到界面，没有单独的回调点，所以在这里判断是否需要
     // 探一批新的。探测本身异步，不阻塞首帧。
     final probes = ref.watch(trackProbeProvider);
+    // NAS 库索引：标记「已在 NAS」，并让「存到 NAS」跳过重复曲目。
+    // 没配网关时为 null，界面照旧。
+    final nasIndex = ref.watch(nasLibraryProvider).valueOrNull;
     _maybeProbeTracks(playlist);
 
     final artworkProvider = networkPlaylistArtworkProvider(
@@ -459,6 +509,8 @@ class _OnlinePlaylistDetailPageState
           final scheme = Theme.of(context).colorScheme;
           Future<void> refresh() async {
             ref.invalidate(onlinePlaylistDetailProvider(_key));
+            // 别的设备可能刚存了新歌，顺手把 NAS 库索引也对一遍。
+            ref.invalidate(nasLibraryProvider);
             await ref.read(onlinePlaylistDetailProvider(_key).future);
           }
 
@@ -548,6 +600,8 @@ class _OnlinePlaylistDetailPageState
                                   )]
                                   ?.isDead ??
                               false,
+                          inNasLibrary:
+                              nasIndex?.containsMusic(music) ?? false,
                         ),
                       ),
                     );
@@ -669,6 +723,10 @@ class _OnlinePlaylistDetailPageState
     final hasGateway = ref.watch(gatewayClientProvider) != null;
     final count = _selected.length;
     final allSelected = _allTracksSelected(playlist);
+    final nasIndex = ref.watch(nasLibraryProvider).valueOrNull;
+    final alreadyInNas = nasIndex == null
+        ? 0
+        : _selectedMusics(playlist).where(nasIndex.containsMusic).length;
     return Material(
       color: scheme.surfaceContainerHigh,
       elevation: 8,
@@ -687,8 +745,12 @@ class _OnlinePlaylistDetailPageState
                   ),
                   Expanded(
                     child: Text(
-                      '已选 $count 首',
+                      alreadyInNas > 0
+                          ? '已选 $count 首 · $alreadyInNas 首已在 NAS'
+                          : '已选 $count 首',
                       textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w600,
                         color: scheme.onSurface,
@@ -862,6 +924,7 @@ class _OnlinePlaylistTrackTile extends ConsumerStatefulWidget {
     this.onToggleSelection,
     this.onLongPress,
     this.unplayable = false,
+    this.inNasLibrary = false,
   });
 
   final MusicInfo music;
@@ -869,6 +932,9 @@ class _OnlinePlaylistTrackTile extends ConsumerStatefulWidget {
   final bool selectionMode;
   final bool selected;
   final bool unplayable;
+
+  /// 已经在 NAS 音乐库里。点下载时「存到 NAS」那一项会被置灰。
+  final bool inNasLibrary;
   final VoidCallback? onToggleSelection;
   final VoidCallback? onLongPress;
 
@@ -915,7 +981,11 @@ class _OnlinePlaylistTrackTileState
       onCoverError: _requestFallbackCover,
       downloadTask: task,
       unplayable: widget.unplayable,
-      onDownload: () => showQualityPickerSheet(context, widget.music),
+      inNasLibrary: widget.inNasLibrary,
+      // 列表里的下载按钮不再直接下到手机：先问用户去哪（NAS / 手机）。
+      // 已在 NAS 库里时那一项会置灰，避免重复入队。
+      onDownload: () =>
+          showTrackDownloadTargetSheet(context, ref, widget.music),
       // 多选时点击是勾选；即使这首当前播不了（onPlay 为空）也要能选中。
       onPlay: widget.selectionMode
           ? (widget.onToggleSelection ?? () {})

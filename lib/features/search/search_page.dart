@@ -9,12 +9,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/music_api.dart';
 import '../shell/shell_bottom_area.dart';
 import '../../core/debug/debug_paint_guard.dart';
+import '../../core/gateway/nas_library_controller.dart';
 import '../../core/models/enums.dart';
 import '../../core/models/music_info.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/expressive_loading_status.dart';
 import '../downloads/download_progress.dart';
+import '../downloads/track_download_target_sheet.dart';
 import '../discovery/discovery_content.dart';
 import '../discovery/discovery_controller.dart';
 import '../music_sources/music_source_action_guard.dart';
@@ -25,7 +27,6 @@ import '../playlists/playlist_store.dart';
 import '../shell/widgets/shell_header.dart';
 import 'search_controller.dart';
 import 'search_toolbar_state.dart';
-import 'widgets/quality_picker_sheet.dart';
 import 'widgets/search_result_tile.dart';
 import 'widgets/source_filter_chips.dart';
 import '../shell/shell_navigation.dart';
@@ -216,7 +217,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   Future<void> _openPicker(MusicInfo music) async {
-    await showQualityPickerSheet(context, music);
+    // 和歌单/榜单详情一致：先问存 NAS 还是存手机，不替用户决定。
+    await showTrackDownloadTargetSheet(context, ref, music);
   }
 
   Future<void> _play(MusicInfo music) async {
@@ -1007,12 +1009,20 @@ class _ResultTile extends ConsumerWidget {
     final task = ref.watch(
       downloadProgressProvider.select((p) => p.latestTaskForMusic(music.id)),
     );
+    // 搜索结果里也要标出「已在 NAS」：同一首歌在歌单页有标记、在搜索页
+    // 没有的话，用户会以为搜索页下的那一次是新的。
+    final inNasLibrary = ref.watch(
+      nasLibraryProvider.select(
+        (value) => value.valueOrNull?.containsMusic(music) ?? false,
+      ),
+    );
     return SearchResultTile(
       music: music,
       onDownload: () => onTapItem(music),
       onPlay: () => onPlayItem(music),
       onAddToPlaylist: () => onAddToPlaylist(music),
       downloadTask: task,
+      inNasLibrary: inNasLibrary,
     );
   }
 }

@@ -32,6 +32,7 @@ class SearchResultTile extends StatelessWidget {
     this.selectionMode = false,
     this.selected = false,
     this.unplayable = false,
+    this.inNasLibrary = false,
   });
 
   final MusicInfo music;
@@ -53,6 +54,12 @@ class SearchResultTile extends StatelessWidget {
   /// 结论 6 小时过期，用户想再试一次要允许；自动续播会跳过这类曲目。
   final bool unplayable;
 
+  /// NAS 音乐库里已经有这首歌（按歌名 + 歌手 + 时长匹配）。
+  ///
+  /// 只做视觉提示，点下载仍然可用 —— 但「存到 NAS」那一项会被置灰，
+  /// 避免把同一首歌重复提交给上游。
+  final bool inNasLibrary;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -65,11 +72,13 @@ class SearchResultTile extends StatelessWidget {
       artist,
       if (music.albumName.trim().isNotEmpty) music.albumName.trim(),
     ].join(' · ');
-    final buttonTooltip = done
+    final buttonTooltip = inNasLibrary
+        ? '已在 NAS 音乐库，点此选择其他下载方式'
+        : done
         ? '已下载完成'
         : failed
         ? '重新选择音质下载'
-        : '选择音质下载';
+        : '选择存到 NAS 或手机';
     final backgroundColor = selected
         ? scheme.primaryContainer.withValues(alpha: 0.24)
         : done
@@ -77,6 +86,16 @@ class SearchResultTile extends StatelessWidget {
         : failed
         ? scheme.errorContainer.withValues(alpha: 0.18)
         : Colors.transparent;
+    final titleBadge = inNasLibrary || unplayable
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (inNasLibrary) const _NasStoredBadge(),
+              if (inNasLibrary && unplayable) const SizedBox(width: 4),
+              if (unplayable) const _UnplayableBadge(),
+            ],
+          )
+        : null;
 
     return TrackRow(
       leading: selectionMode
@@ -97,7 +116,7 @@ class SearchResultTile extends StatelessWidget {
         onError: onCoverError,
       ),
       title: music.name,
-      titleBadge: unplayable ? const _UnplayableBadge() : null,
+      titleBadge: titleBadge,
       subtitle: metadata,
       subtitleLeading: _SourceBadge(source: music.source),
       subtitleTrailing: (music.interval?.trim().isNotEmpty ?? false)
@@ -227,6 +246,33 @@ class _Cover extends StatelessWidget {
           }
           return placeholder;
         },
+      ),
+    );
+  }
+}
+
+/// 「已在 NAS」标记。用主色浅底而不是灰色：这是「不用再下」的提示，
+/// 和「暂无音源」（灰色、表示取不到）是两种相反的信息。
+class _NasStoredBadge extends StatelessWidget {
+  const _NasStoredBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer.withValues(alpha: 0.7),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        '已在 NAS',
+        style: TextStyle(
+          color: scheme.onPrimaryContainer,
+          fontSize: 10,
+          fontWeight: FontWeight.w500,
+          height: 1.2,
+        ),
       ),
     );
   }
