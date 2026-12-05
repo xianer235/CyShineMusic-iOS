@@ -357,8 +357,6 @@ class SongsHeader extends StatelessWidget {
           ),
           _LibraryOverflowMenu(
             onOpenHistory: state.onOpenHistory,
-            searchLabel: state.searchLabel,
-            onSearch: state.onSearch,
             onUpdatePlaylist: state.onUpdatePlaylist,
             updatingPlaylist: state.updatingPlaylist,
           ),
@@ -396,15 +394,11 @@ class _SongsHeaderIconButton extends StatelessWidget {
 class _LibraryOverflowMenu extends StatelessWidget {
   const _LibraryOverflowMenu({
     this.onOpenHistory,
-    this.searchLabel = '搜索本地歌曲',
-    this.onSearch,
     this.onUpdatePlaylist,
     this.updatingPlaylist = false,
   });
 
   final VoidCallback? onOpenHistory;
-  final String searchLabel;
-  final VoidCallback? onSearch;
   final VoidCallback? onUpdatePlaylist;
   final bool updatingPlaylist;
 
@@ -426,16 +420,8 @@ class _LibraryOverflowMenu extends StatelessWidget {
         ),
       ),
       menuChildren: [
-        MenuItemButton(
-          leadingIcon: const Icon(Icons.search_rounded, size: 20),
-          onPressed: onSearch == null
-              ? null
-              : () {
-                  FocusManager.instance.primaryFocus?.unfocus();
-                  onSearch!();
-                },
-          child: Text(searchLabel),
-        ),
+        // 搜索不再放在这里：顶栏已经有独立的放大镜按钮，菜单里再来一条
+        // 就是「同一件事两个入口」，正是这次梳理要消掉的东西。
         if (onUpdatePlaylist != null)
           MenuItemButton(
             leadingIcon: updatingPlaylist
