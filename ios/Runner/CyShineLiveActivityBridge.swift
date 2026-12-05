@@ -21,15 +21,10 @@
 // 该文件由 tool/patch_xcodeproj.py 一并加进 Runner 的 Compile Sources。
 
 import ActivityKit
-// AVAudioSession 在 AVFoundation 里。写 nowPlayingInfo 前要重新激活音频会话，
-// 少了这行会报 "Cannot find 'AVAudioSession' in scope"（CI 的
-// tool/verify_swift_call_sites.mjs 会先拦一次）。
-import AVFoundation
 import Flutter
 import Foundation
-// MPNowPlayingInfoCenter / MPMediaItemArtwork 在 MediaPlayer 里。
-// 锁屏播放卡片靠它，与 ActivityKit 无关 —— 缺这个 import 会报一串
-// "Cannot find 'MPMediaItemPropertyArtist' in scope"。
+// 锁屏 / 控制中心卡片由 audio_service 统一写 MPNowPlayingInfoCenter；
+// 本文件只补它不写的队列字段，所以仍然需要 MediaPlayer 的常量。
 import MediaPlayer
 import UIKit
 import UserNotifications
@@ -153,25 +148,23 @@ final class CyShineLiveActivityBridge: NSObject {
     case "end":
       endActivity(policy: .immediate)
       pendingStart = nil
-      // ★ 顺带清掉锁屏 / 控制中心的卡片。这张卡片与实时活动是两套机制，
-      //   停止播放后如果不清，系统会一直停在「正在播放」，点也没有响应。
-      clearNowPlayingInfo()
+      // 锁屏 / 控制中心的卡片不在这里清：它归 audio_service 的 stop() 管。
+      // 两个写入方都去动 nowPlayingInfo，会出现「停了又回来」的幽灵卡片。
       result(nil)
 
-    // ★ 只写锁屏/控制中心播放卡片，不碰 ActivityKit。
+    // ★ 只补队列字段，不写整张卡片。
     //
-    //   卡片由 MPNowPlayingInfoCenter 驱动，与「实时活动」开关、Widget 扩展、
-    //   App Groups 全部无关。之前它只写在 start/update 里面，于是
-    //   「设置 → 栖弦 → 实时活动」关掉时整条链路不执行 ⇒ 卡片永远不出现。
-    //   现在 Dart 每次播放状态变化都会单独调这个方法，卡片不再被灵动岛绑架。
+    //   卡片本身（标题 / 歌手 / 时长 / 封面 / 进度 / 播放态）由 audio_service
+    //   通过 MPNowPlayingInfoCenter 统一写入，这是 Apple 规范要求的单一写入方。
+    //   这个方法只补 audio_service 不支持的 MPNowPlayingInfoPropertyPlayback
+    //   QueueIndex / QueueCount（CarPlay 的「第几首」）。
     case "nowPlaying":
       guard let args = call.arguments as? [String: Any] else {
         result(FlutterError(code: "INVALID_ARGS", message: "缺少参数", details: nil))
         return
       }
-      publishNowPlayingInfo(args, artworkPath: nil)
-      result(true)
-
+      // false = 主信息还没写进来，Dart 侧会保留签名以便下一次状态推送重试。
+      result(supplementQueueInfo(args))
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -349,210 +342,36 @@ final class CyShineLiveActivityBridge: NSObject {
     return true
   }
 
-  // MARK: - 活动生命周期
+  // MARK: - 锁屏 / 控制中心的队列信息
 
-  /// ★ 直接写 `MPNowPlayingInfoCenter`（锁屏 / 控制中心播放卡片）。
+  /// 只补 `MPNowPlayingInfoCenter` 里 `audio_service` 不写的两个队列字段。
   ///
-  ///   这张卡片与灵动岛是**两套独立机制**：它由系统根据 nowPlayingInfo 自己画，
-  ///   不需要 ActivityKit、不需要 Widget 扩展、不需要 App Group。
+  /// 为什么不再整条写：`audio_service` 的 darwin 插件本来就在写 nowPlayingInfo
+  /// （标题 / 歌手 / 专辑 / 时长 / 封面 / 速率 / 进度）。两边各写一份完整字典
+  /// 会互相覆盖 —— 它的字典没有队列信息，我们的字典没有专辑，锁屏上的字段
+  /// 就会来回闪。Apple 的规范（Becoming a now playable app）要求**单一写入方**，
+  /// 所以这里改成「读—改—写」，而且只碰这两个键。
   ///
-  ///   为什么还要在这里再写一遍 —— `audio_service` 已经会写：
-  ///   它的 Dart 侧要先把封面下载并落盘才发 `setMediaItem`，那一步是 await 的，
-  ///   网络慢或封面取不到时**整条 nowPlayingInfo 都会被拖住甚至不发**
-  ///   ⇒ 锁屏卡片一直不出现。这里用已经推给我们的标题/歌手/时长/进度
-  ///   先写一份，保证卡片立刻可用；封面能拿到再补。
-  ///
-  ///   走的是同一份数据源（`start`/`update` 的 args），两侧不会打架。
-  private func publishNowPlayingInfo(_ args: [String: Any], artworkPath: String?) {
-    guard let title = args["title"] as? String, !title.isEmpty else { return }
-    var info: [String: Any] = [:]
-    info[MPMediaItemPropertyTitle] = title
-    info[MPMediaItemPropertyArtist] = (args["artist"] as? String) ?? ""
-
-    let durationMs = (args["durationMs"] as? NSNumber)?.intValue ?? 0
-    if durationMs > 0 {
-      info[MPMediaItemPropertyPlaybackDuration] = Double(durationMs) / 1000
-    }
-    let positionMs = (args["positionMs"] as? NSNumber)?.intValue ?? 0
-    info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = Double(positionMs) / 1000
-
-    let playing = (args["playing"] as? Bool) ?? false
-    let rate: Double = playing ? 1.0 : 0.0
-    info[MPNowPlayingInfoPropertyPlaybackRate] = rate
-    info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
-    info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
-
-    // 封面：每次调用都会整体替换 nowPlayingInfo，所以没带封面的那一次要
-    // 复用上一张图，否则「播放中每 10 秒推一次进度」会把卡片封面刷没。
-    let trackId = (args["trackId"] as? String) ?? ""
-    if let image = Self.resolveArtwork(args, artworkPath: artworkPath) {
-      Self.cachedArtwork = image
-      Self.cachedArtworkTrackId = trackId
-      info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in
-        image
-      }
-    } else if !trackId.isEmpty,
-              Self.cachedArtworkTrackId == trackId,
-              let image = Self.cachedArtwork {
-      info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in
-        image
-      }
-    }
-
-    // ★ 播放前先确保音频会话是「活动的」。
-    //   nowPlayingInfo 写得再全，只要 session 不活跃，iOS 就不把本 App 当作
-    //   正在播放的 App —— 锁屏和控制中心都不会出现卡片，而且**不报错**。
-    //   切歌过程中 player 会先 pause，session 可能被系统降级；这里幂等地
-    //   重新激活一次（已激活时是空操作，代价可忽略）。
-    if playing {
-      do {
-        try AVAudioSession.sharedInstance().setActive(true)
-      } catch {
-        CyShineNativeLog.write("now-playing", "会话激活失败: \(Self.describe(error))")
-      }
-    }
-
-    Self.lastPlaying = playing
-
+  /// 队列信息只影响 CarPlay / 车机上的「第几首」，锁屏与控制中心不显示，
+  /// 所以被 audio_service 下一次整条重写覆盖掉也不影响主界面；换歌时再补一次。
+  /// 返回 false 表示「主信息还没来，稍后再试」——Dart 侧据此不要缓存去重签名。
+  @discardableResult
+  private func supplementQueueInfo(_ args: [String: Any]) -> Bool {
+    let queueCount = (args["queueCount"] as? NSNumber)?.intValue ?? 0
+    guard queueCount > 0 else { return true }
     let center = MPNowPlayingInfoCenter.default()
+    // 还没有主信息时什么都不做：绝不抢先造一条只有队列号的空卡片。
+    guard var info = center.nowPlayingInfo,
+          info[MPMediaItemPropertyTitle] != nil else {
+      CyShineNativeLog.write("now-playing", "主信息尚未写入，队列号稍后补")
+      return false
+    }
+    let rawIndex = (args["queueIndex"] as? NSNumber)?.intValue ?? 0
+    info[MPNowPlayingInfoPropertyPlaybackQueueCount] = queueCount
+    info[MPNowPlayingInfoPropertyPlaybackQueueIndex] =
+      min(max(rawIndex, 0), queueCount - 1)
     center.nowPlayingInfo = info
-    // iOS 13 起可以显式声明播放态，卡片据此显示播放/暂停按钮与实时进度。
-    center.playbackState = playing ? .playing : .paused
-
-    // ★ 兜底接管远程控制命令（见 ensureRemoteCommands）。
-    ensureRemoteCommands()
-  }
-
-  /// 最近一次写入的播放态。远程控制命令要据此判断「该播还是该停」。
-  private static var lastPlaying = false
-  private static var remoteCommandsOwner = "none"
-
-  /// 停止播放时把卡片从系统里摘掉（步骤与写入相反）。
-  private func clearNowPlayingInfo() {
-    let center = MPNowPlayingInfoCenter.default()
-    center.nowPlayingInfo = nil
-    if #available(iOS 13.0, *) {
-      center.playbackState = .stopped
-    }
-    Self.lastPlaying = false
-    Self.cachedArtwork = nil
-    Self.cachedArtworkTrackId = nil
-  }
-
-  /// ★ 让本 App 真正成为「正在播放的 App」。
-  ///
-  ///   只写 `MPNowPlayingInfoCenter` 是不够的：iOS 只有在 App 注册了至少一条
-  ///   `MPRemoteCommandCenter` 命令之后，才把它当作可被系统接管播放会话的
-  ///   App，锁屏 / 控制中心的卡片才会出现。注册这一步原本**只**由
-  ///   `audio_service` 的 darwin 插件在自己的 `setState` 回调里做
-  ///   （`activateCommandCenter`），一旦那条链路没走通（插件状态没到、
-  ///   播放中切换音频会话、冷启动首次播放），卡片就永远不出现，
-  ///   而且日志里看不到任何报错。
-  ///
-  ///   所以这里做一次兜底：只有当系统里**一条命令都没启用**时才注册我们自己的
-  ///   处理函数 —— 绝不能在 `audio_service` 已接管的情况下重复注册，否则
-  ///   同一个「下一首」会被触发两次。
-  ///
-  ///   命令最终都回灌到 Dart 已有的 `control` 通道（toggle / previous / next），
-  ///   复用 `LiveActivityService._control`，不新增第二条控制路径。
-  private func ensureRemoteCommands() {
-    let commandCenter = MPRemoteCommandCenter.shared()
-    // audio_service 的 activateCommandCenter 会无条件把这两个打开，
-    // 它们为 true 就说明那条路已经接管，直接让位。
-    if commandCenter.togglePlayPauseCommand.isEnabled || commandCenter.playCommand.isEnabled {
-      if Self.remoteCommandsOwner != "audio_service" {
-        Self.remoteCommandsOwner = "audio_service"
-        CyShineNativeLog.write("now-playing", "远程控制由 audio_service 接管")
-      }
-      return
-    }
-
-    // 清掉可能残留的自己的 target，避免重复注册（addTarget 不去重）。
-    for command in [commandCenter.playCommand, commandCenter.pauseCommand,
-                    commandCenter.togglePlayPauseCommand,
-                    commandCenter.nextTrackCommand, commandCenter.previousTrackCommand] {
-      command.removeTarget(nil)
-    }
-
-    commandCenter.playCommand.isEnabled = true
-    commandCenter.playCommand.addTarget { [weak self] _ in
-      // 已经在播就不要再切一次，否则会反成暂停。
-      if Self.lastPlaying { return .success }
-      self?.dispatchRemoteControl("toggle")
-      return .success
-    }
-
-    commandCenter.pauseCommand.isEnabled = true
-    commandCenter.pauseCommand.addTarget { [weak self] _ in
-      if !Self.lastPlaying { return .success }
-      self?.dispatchRemoteControl("toggle")
-      return .success
-    }
-
-    commandCenter.togglePlayPauseCommand.isEnabled = true
-    commandCenter.togglePlayPauseCommand.addTarget { [weak self] _ in
-      self?.dispatchRemoteControl("toggle")
-      return .success
-    }
-
-    commandCenter.nextTrackCommand.isEnabled = true
-    commandCenter.nextTrackCommand.addTarget { [weak self] _ in
-      self?.dispatchRemoteControl("next")
-      return .success
-    }
-
-    commandCenter.previousTrackCommand.isEnabled = true
-    commandCenter.previousTrackCommand.addTarget { [weak self] _ in
-      self?.dispatchRemoteControl("previous")
-      return .success
-    }
-
-    // 进度条拖动需要 audio_service 那条链路；我们自己还没接管 seek，
-    // 明确关掉，免得卡片上出现拖不动的进度条。
-    if #available(iOS 9.1, *) {
-      commandCenter.changePlaybackPositionCommand.isEnabled = false
-    }
-
-    Self.remoteCommandsOwner = "bridge"
-    CyShineNativeLog.write(
-      "now-playing",
-      "远程控制由本桥接兜底接管（audio_service 未启用任何命令）"
-    )
-  }
-
-  /// 把锁屏 / 控制中心的按钮回灌给 Dart，走的是灵动岛同一套 `control` 通道。
-  private func dispatchRemoteControl(_ action: String) {
-    CyShineNativeLog.write("now-playing", "远程控制: \(action)")
-    channel?.invokeMethod("control", arguments: action)
-  }
-
-  /// 上一张成功解码的封面。同一首歌的后续更新复用它，避免卡片封面闪掉。
-  private static var cachedArtwork: UIImage?
-  private static var cachedArtworkTrackId: String?
-
-  /// 取封面：优先 App Group 里已落盘的文件，其次 Dart 给的 `file://` 文件。
-  private static func resolveArtwork(
-    _ args: [String: Any],
-    artworkPath: String?
-  ) -> UIImage? {
-    if let artworkPath, let image = loadArtwork(relativePath: artworkPath) {
-      return image
-    }
-    guard let cover = args["cover"] as? String,
-          cover.hasPrefix("file://"),
-          let url = URL(string: cover),
-          let data = try? Data(contentsOf: url) else { return nil }
-    return UIImage(data: data)
-  }
-
-  /// 从 App Group 容器读封面；容器不可用时返回 nil（卡片仍会显示，只是没缩略图）。
-  private static func loadArtwork(relativePath: String) -> UIImage? {
-    guard let base = FileManager.default.containerURL(
-      forSecurityApplicationGroupIdentifier: appGroupIdentifier
-    ) else { return nil }
-    let url = base.appendingPathComponent(relativePath)
-    guard let data = try? Data(contentsOf: url) else { return nil }
-    return UIImage(data: data)
+    return true
   }
 
   private func endOrphanedActivities() {
@@ -580,9 +399,8 @@ final class CyShineLiveActivityBridge: NSObject {
                      userInfo: [NSLocalizedDescriptionKey: "缺少 trackId"])
     }
 
-    // ★ 不管灵动岛成不成，锁屏/控制中心的播放卡片都先写上 ——
-    //   它只依赖 MPNowPlayingInfoCenter，与扩展是否被加载无关。
-    publishNowPlayingInfo(args, artworkPath: nil)
+    // 队列位置先补上；卡片主信息由 audio_service 写。
+    supplementQueueInfo(args)
 
     // 同一首歌重复 start 时退化成 update，避免灵动岛上出现两条。
     if let current = activity, current.attributes.trackId == trackId {
@@ -621,9 +439,8 @@ final class CyShineLiveActivityBridge: NSObject {
   }
 
   private func applyUpdate(_ args: [String: Any]) {
-    // ★ 先写锁屏卡片。下面几个分支会提前 return（活动被划掉 / 换歌），
-    //   但卡片必须每次都刷新，不能跟着 ActivityKit 的存活状态走。
-    publishNowPlayingInfo(args, artworkPath: nil)
+    // 队列位置跟着更新一次（卡片主信息仍由 audio_service 写）。
+    supplementQueueInfo(args)
 
     guard let activity else {
       // 活动已经不在（用户划掉了 / 系统回收了）—— 当作一次新的发起。

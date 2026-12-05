@@ -281,6 +281,7 @@ class PlayerController extends StateNotifier<PlayerState>
   Future<void> _persistChain = Future<void>.value();
   Object? _requestToken;
   Object? _transportSuppressionToken;
+
   /// 用户在加载/切源期间拖过的进度条目标，流就绪后补执行。
   Duration? _pendingSeekPosition;
   PlayerSessionSnapshot? _pendingRestoredSession;
@@ -505,7 +506,15 @@ class PlayerController extends StateNotifier<PlayerState>
                 url: resolved.url,
                 coverUrl: music.meta.picUrl,
               );
-              final initialItem = await _mediaItemForTrack(initialTrack);
+              // ★ 不要在这里等封面落盘。
+              // audio_service 收到 setMediaItem 就同步写 nowPlayingInfo；
+              // 如果先 await 封面下载，网络慢时锁屏 / 控制中心的卡片要等几秒
+              // 才出现（甚至一直不出现）。先推主信息，封面在下面
+              // _publishMediaMetadata 里补。
+              final initialItem = _buildMediaItem(
+                initialTrack,
+                artUri: _networkArtworkUri(initialTrack.coverUrl),
+              );
               if (!identical(_requestToken, token)) {
                 throw const MusicSourceFallbackCancelledException();
               }
@@ -1729,6 +1738,11 @@ class PlayerController extends StateNotifier<PlayerState>
     Uri? artUri,
   }) {
     final album = track.album.trim();
+    // 引擎还没解析出真实时长时，用搜索结果的 interval 兜底。
+    // audio_service 会把 duration==null 写成 0，系统就不画锁屏进度条了。
+    final resolvedDuration = (duration != null && duration > Duration.zero)
+        ? duration
+        : track.duration;
     final sourceDescription = [
       track.sourceLabel.trim(),
       track.qualityLabel.trim(),
@@ -1738,7 +1752,9 @@ class PlayerController extends StateNotifier<PlayerState>
       title: track.title.trim().isEmpty ? '未知歌曲' : track.title.trim(),
       artist: track.artist.trim().isEmpty ? '未知歌手' : track.artist.trim(),
       album: album.isEmpty ? null : album,
-      duration: duration != null && duration > Duration.zero ? duration : null,
+      duration: (resolvedDuration != null && resolvedDuration > Duration.zero)
+          ? resolvedDuration
+          : null,
       artUri: artUri,
       artHeaders: CoverImageSource.headersFor(artUri?.toString()),
       displayTitle: track.title,

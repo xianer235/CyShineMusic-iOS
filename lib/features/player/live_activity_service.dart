@@ -64,7 +64,7 @@ class LiveActivityService {
   /// 刻意做成可以反复调用：用户可能先播放、才想起来去
   /// 「设置 → 栖弦 → 实时活动」打开开关 —— 只在启动时检查一次的话，
   /// 就得重启 App 才生效，表现成「灵动岛怎么都不出现」。
-/// 每次播放状态变化都会重试一次，代价只是一次轻量通道调用。
+  /// 每次播放状态变化都会重试一次，代价只是一次轻量通道调用。
   ///
   /// [force] 用于「通知授权刚被回答」这种外部状态变化的场景：
   /// 之前拿到过 false 而放弃了，必须强制重新判定一次。
@@ -109,16 +109,16 @@ class LiveActivityService {
 
   // MARK: - 原生回调
 
-Future<dynamic> _handleNativeCall(MethodCall call) async {
+  Future<dynamic> _handleNativeCall(MethodCall call) async {
     switch (call.method) {
       case 'control':
         final action = call.arguments as String? ?? '';
         // 串行化，避免连点灵动岛按钮时互相打断。
-        _queue = _queue
-            .then((_) => _control(action))
-            .catchError((Object error) async {
-              await AppLogger.write('live-activity', 'control 失败: $error');
-            });
+        _queue = _queue.then((_) => _control(action)).catchError((
+          Object error,
+        ) async {
+          await AppLogger.write('live-activity', 'control 失败: $error');
+        });
         return true;
       case 'openPlayer':
         await onOpenPlayer?.call();
@@ -233,13 +233,15 @@ Future<dynamic> _handleNativeCall(MethodCall call) async {
     // 播放中要按经过时间补上，否则进度条会一直落后。
     var positionMs = playback.updatePosition.inMilliseconds;
     if (playing) {
-      final elapsed =
-          DateTime.now().difference(playback.updateTime).inMilliseconds;
+      final elapsed = DateTime.now()
+          .difference(playback.updateTime)
+          .inMilliseconds;
       if (elapsed > 0) positionMs += elapsed;
     }
     // 时长在 MediaItem 上，不在 PlaybackState 上；而且往往播放开始后才解析出来，
     // 所以这里每次都重新读，解析到之后会通过 durationStream 再推一次更新。
-    final durationMs = audioHandler.duration?.inMilliseconds ??
+    final durationMs =
+        audioHandler.duration?.inMilliseconds ??
         audioHandler.mediaItem.value?.duration?.inMilliseconds ??
         0;
     if (positionMs < 0) positionMs = 0;
@@ -253,6 +255,11 @@ Future<dynamic> _handleNativeCall(MethodCall call) async {
       'positionMs': positionMs,
       'playing': playing,
       'loading': loading,
+      // 系统卡片上的「N / M」与队列跳转靠这两个字段。
+      'queueIndex': state.queue.isEmpty
+          ? 0
+          : state.queueIndex.clamp(0, state.queue.length - 1).toInt(),
+      'queueCount': state.queue.length,
     };
   }
 
@@ -289,55 +296,44 @@ Future<dynamic> _handleNativeCall(MethodCall call) async {
 
   bool _activeStarted = false;
 
-  // MARK: - 锁屏 / 控制中心播放卡片
+  // MARK: - 锁屏 / 控制中心的队列位置
 
   String? _nowPlayingSignature;
-  String? _nowPlayingCoverTrackId;
-  String _nowPlayingCover = '';
-  Map<String, String> _nowPlayingHeaders = const {};
 
-  /// 只写 `MPNowPlayingInfoCenter`，不涉及实时活动。
+  /// 只补 `MPNowPlayingInfoCenter` 里 audio_service 不写的两个队列字段。
   ///
-  /// 卡片要显示必须同时具备：后台音频已声明、音频会话处于活动状态、
-  /// `nowPlayingInfo` 至少有标题（iOS 用 playbackRate 判断在播/暂停）。
-  /// 这里只负责第三项，前两项由 audio_service / audio_session 保证。
+  /// 卡片本身（标题 / 歌手 / 专辑 / 时长 / 封面 / 进度 / 播放态）全部由
+  /// audio_service 通过同一个 center 写入 —— 这是 Apple 规范
+  /// （Becoming a now playable app）要求的**单一写入方**。以前这里也整条写一份，
+  /// 两边互相覆盖：它的字典没有队列号，我们的字典没有专辑，锁屏字段会来回闪，
+  /// 而且它一旦先接管远程命令，我们还会把「拖动进度」关掉。
   ///
-  /// 位置按 10 秒量化去重：进度条由系统自己走，不需要每帧都推。
+  /// 现在只发队列位置，原生侧做「读—改—写」，换歌或队列变化时才发一次。
   Future<void> _pushNowPlaying({bool force = false}) async {
     if (!Platform.isIOS) return;
     final payload = _payload();
     if (payload == null) return;
 
-    final trackId = payload['trackId'] as String? ?? '';
     final signature = [
-      trackId,
-      payload['playing'],
-      (payload['positionMs'] as int) ~/ 10000,
-      payload['durationMs'],
+      payload['trackId'],
+      payload['queueIndex'],
+      payload['queueCount'],
     ].join('|');
     if (!force && signature == _nowPlayingSignature) return;
-    _nowPlayingSignature = signature;
-
-    // 封面只在换歌时重新取（要 await 缓存/下载），其余更新复用上一次的，
-    // 否则每次都去解文件，播放中会白白掉帧。
-    if (_nowPlayingCoverTrackId != trackId) {
-      final art = await _coverPayload();
-      _nowPlayingCoverTrackId = trackId;
-      _nowPlayingCover = (art['cover'] as String?) ?? '';
-      _nowPlayingHeaders =
-          (art['headers'] as Map<String, String>?) ?? const <String, String>{};
-    }
 
     try {
-      await _channel.invokeMethod<dynamic>('nowPlaying', {
-        ...payload,
-        'cover': _nowPlayingCover,
-        'headers': _nowPlayingHeaders,
+      final applied = await _channel.invokeMethod<bool>('nowPlaying', {
+        'trackId': payload['trackId'],
+        'queueIndex': payload['queueIndex'],
+        'queueCount': payload['queueCount'],
       });
+      // 原生还没拿到主信息（audio_service 尚未写 nowPlayingInfo）时不缓存签名，
+      // 下一次播放状态推送会再试一次。
+      _nowPlayingSignature = (applied ?? true) ? signature : null;
     } on MissingPluginException {
       // 旧包没有这个方法：静默跳过，不影响播放。
     } catch (error) {
-      await AppLogger.write('now-playing', '写入失败: $error');
+      await AppLogger.write('now-playing', '队列信息写入失败: $error');
     }
   }
 
@@ -351,7 +347,10 @@ Future<dynamic> _handleNativeCall(MethodCall call) async {
           embedded?.toString() ??
           CoverImageSource.normalizeUrl(track?.coverUrl, size: 512) ??
           '';
-      return {'cover': cover, 'headers': CoverImageSource.headersFor(cover) ?? {}};
+      return {
+        'cover': cover,
+        'headers': CoverImageSource.headersFor(cover) ?? {},
+      };
     } catch (error) {
       await AppLogger.write('live-activity', '封面处理失败: $error');
       return {'cover': '', 'headers': <String, String>{}};
@@ -366,11 +365,7 @@ Future<dynamic> _handleNativeCall(MethodCall call) async {
     // 锁屏卡片的去重签名也要清掉，否则下次播放同一首歌时会因为
     // 「签名没变」而不再写 nowPlayingInfo，卡片就停在停止态。
     _nowPlayingSignature = null;
-    _nowPlayingCoverTrackId = null;
-    _nowPlayingCover = '';
-    // ★ 不管灵动岛有没有起来都要通知原生：原生会顺带把锁屏 / 控制中心的
-    //   卡片清掉。早先这里以 `_activeStarted` 为前提，导致「实时活动开关关着」
-    //   时卡片一直挂在系统里不消失。
+    // ★ 不管灵动岛有没有起来都要通知原生：原生会顺带结束实时活动。
     unawaited(
       _channel.invokeMethod<void>('end').catchError((Object error) async {
         if (hadStarted) {

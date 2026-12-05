@@ -39,6 +39,7 @@ class PlayerTrack {
     this.coverBytes,
     this.remoteUrl,
     this.localPath,
+    this.duration,
   });
 
   final String id;
@@ -53,6 +54,12 @@ class PlayerTrack {
   final Uint8List? coverBytes;
   final String? remoteUrl;
   final String? localPath;
+
+  /// 曲目总时长，来自搜索结果的 `interval`（"04:32"）。
+  ///
+  /// 引擎解析出真实时长前，锁屏 / 控制中心的进度条靠它撑住：`audio_service`
+  /// 会把 `MediaItem.duration == null` 写成 0，系统随即不画进度条。
+  final Duration? duration;
 
   bool get isLocal => kind == PlayerTrackKind.localFile;
 
@@ -83,6 +90,7 @@ class PlayerTrack {
       availableQualityOptions: qualityOptions,
       coverUrl: coverUrl ?? music.meta.picUrl,
       remoteUrl: url,
+      duration: _parseInterval(music.interval),
     );
   }
 
@@ -125,6 +133,7 @@ class PlayerTrack {
           selected: Quality.tryFromCode(entry.qualityCode),
         ),
         coverUrl: entry.picUrl ?? music.meta.picUrl,
+        duration: _parseInterval(music.interval),
       );
     }
     return PlayerTrack.fromHistory(entry);
@@ -143,6 +152,7 @@ class PlayerTrack {
       qualityLabel: item.qualityCode ?? '',
       coverUrl: item.coverUrl,
       localPath: item.localPath,
+      duration: _parseInterval(item.music?.interval),
     );
   }
 
@@ -183,7 +193,24 @@ class PlayerTrack {
       coverBytes: tags.artworkBytes ?? coverBytes,
       remoteUrl: remoteUrl,
       localPath: localPath,
+      duration: duration,
     );
+  }
+
+  /// `interval` 有两种写法：`04:32` 和纯秒数 `272`。
+  static Duration? _parseInterval(String? value) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) return null;
+    final parts = text.split(':');
+    if (parts.length > 2) return null;
+    num total = 0;
+    for (final part in parts) {
+      final parsed = double.tryParse(part);
+      if (parsed == null) return null;
+      total = total * 60 + parsed;
+    }
+    if (total <= 0) return null;
+    return Duration(milliseconds: (total * 1000).round());
   }
 
   static String _prefer(String? value, String fallback) {
