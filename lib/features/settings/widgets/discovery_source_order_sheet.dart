@@ -39,8 +39,8 @@ class _DiscoverySourceOrderSheetState extends State<_DiscoverySourceOrderSheet> 
     widget.initialOrder,
   );
 
+  // onReorderItem 已经把「移除后下标偏移」处理过了，这里不要再自己减一。
   void _reorder(int oldIndex, int newIndex) {
-    if (newIndex > oldIndex) newIndex--;
     setState(() {
       final source = _order.removeAt(oldIndex);
       _order.insert(newIndex, source);
@@ -70,7 +70,7 @@ class _DiscoverySourceOrderSheetState extends State<_DiscoverySourceOrderSheet> 
               Expanded(
                 child: ReorderableListView.builder(
                   itemCount: _order.length,
-                  onReorder: _reorder,
+                  onReorderItem: _reorder,
                   buildDefaultDragHandles: false,
                   itemBuilder: (context, index) {
                     final source = _order[index];

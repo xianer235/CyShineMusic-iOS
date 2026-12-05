@@ -17,15 +17,11 @@ import 'package:cy_shine_music/features/player/lyric_parser.dart';
 import 'package:cy_shine_music/features/player/player_controller.dart';
 import 'package:cy_shine_music/features/player/queue_item.dart';
 import 'package:cy_shine_music/features/player/player_page.dart';
-import 'package:cy_shine_music/features/shell/player_transition.dart';
 import 'package:cy_shine_music/features/player/flowing_light_background.dart';
 import 'package:cy_shine_music/features/playlists/playlist_detail_page.dart';
 import 'package:cy_shine_music/features/playlists/playlist_models.dart';
 import 'package:cy_shine_music/features/playlists/playlist_store.dart';
 import 'package:cy_shine_music/router.dart';
-
-/// 底部 Dock 的播放条。
-final _dockStrip = find.byKey(const ValueKey('dock-player-strip'));
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

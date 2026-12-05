@@ -500,8 +500,9 @@ class PlayerAudioHandler extends BaseAudioHandler with SeekHandler {
     if (bytes.length < 4) return false;
     final b = bytes;
     // PNG: 89 50 4E 47   JPEG: FF D8 FF   GIF: 47 49 46   WEBP: RIFF....WEBP
-    if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47)
+    if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) {
       return true;
+    }
     if (b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) return true;
     if (b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46) return true;
     if (b.length >= 12 &&

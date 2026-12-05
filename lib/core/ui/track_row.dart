@@ -168,7 +168,7 @@ class TrackRow extends StatelessWidget {
               padding: padding,
               child: Row(
                 children: [
-                  if (leading != null) leading!,
+                  ?leading,
                   cover,
                   const SizedBox(width: trackRowCoverGap),
                   Expanded(

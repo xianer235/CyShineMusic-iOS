@@ -112,6 +112,7 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
       showAppToast(context, '离线文件都不在了，请重新下载', type: AppToastType.warning);
       return;
     }
+    if (!mounted) return;
     openPlayer(context, returnLocation: '/offline');
     await ref
         .read(playerControllerProvider.notifier)
@@ -175,7 +176,7 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
         final entry = visible[index - headerCount];
         return _OfflineRow(
           entry: entry,
-          coverUrl: client == null ? null : client.coverUrl(entry.coverPath),
+          coverUrl: client?.coverUrl(entry.coverPath),
           coverHeaders: client?.imageHeaders,
         );
       },
