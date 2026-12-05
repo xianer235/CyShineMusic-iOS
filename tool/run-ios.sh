@@ -5,6 +5,18 @@
 #   bash tool/run-ios.sh                 # 列出设备让你选
 #   bash tool/run-ios.sh -d <设备ID>      # 直接指定设备
 #   bash tool/run-ios.sh --full          # 先拉依赖 + pod install，再跑（改过 pubspec 时用）
+#   bash tool/run-ios.sh --ipa           # 出带灵动岛的未签名 IPA（用 SideStore 装）
+#
+# 关于 --ipa：Widget 扩展不是 Runner.xcodeproj 里的 target，而是
+# tool/build_widget_extension.sh 独立编译后塞进 Runner.app/PlugIns/ 的。
+# `flutter run` 是「构建 → 签名 → 安装」一气呵成的，中途没有插入点，所以它
+# 装出来的调试包**一定没有扩展**，灵动岛和桌面小组件必然不出现。
+# 更硬的一条限制：本机免费证书的描述文件是显式 App ID
+# （VRRAF8S4X7.com.cyshine.music），不覆盖 com.cyshine.music.widget，
+# 手工塞进去再签也过不了 installd 的校验。要直装就得把扩展做成真正的
+# target 让 Xcode 自动注册 App ID —— 那要改十几处 pbxproj，风险大于收益。
+# 所以验证灵动岛统一走 --ipa：产出的包由 SideStore 重签（它会替扩展注册
+# App ID），流程与 CI 完全一致。
 #
 # 为什么要有这个脚本：flutter 默认走 pub.dev / GitHub，国内会 502 或超时，
 # 必须设镜像；而 xcodebuild 解析 Swift 包又依赖系统代理。这些变量手敲容易漏。
@@ -17,13 +29,23 @@ export FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn
 export PUB_HOSTED_URL=https://pub.flutter-io.cn
 
 FULL=0
+IPA=0
 ARGS=()
 for arg in "$@"; do
   case "$arg" in
     --full) FULL=1 ;;
+    --ipa) IPA=1 ;;
     *) ARGS+=("$arg") ;;
   esac
 done
+
+# --ipa 直接转给 build-ipa.sh，别往下走 pubspec 版本同步（它自己会用
+# --build-name 注入，不需要改 pubspec）。
+if [ "$IPA" = "1" ]; then
+  echo "==> 走 IPA 流程：产物带灵动岛实时活动与桌面小组件"
+  echo "    这个包不能 flutter run 直装，要用 SideStore / AltStore 自签。"
+  exec bash tool/build-ipa.sh
+fi
 
 # iOS 版本号以 tool/ios_version.txt 为唯一来源（CI 也从这里读，见 .github/workflows/ios-build.yml）。
 # 但 `flutter run` 没有 --build-name 参数（只有 `flutter build` 有），它读的是 pubspec.yaml
@@ -61,6 +83,8 @@ fi
 
 # macOS 自带 bash 3.2 在 set -u 下展开空数组会报 unbound variable，
 # 所以这里按长度分支，不要直接 "${ARGS[@]}"。
+echo "[提示] flutter run 的调试包不含 Widget 扩展，灵动岛/桌面小组件看不到；"
+echo "       要验证这些用 bash tool/run-ios.sh --ipa"
 if [ "${#ARGS[@]}" -gt 0 ]; then
   exec flutter run "${ARGS[@]}"
 else
