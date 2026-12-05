@@ -21,6 +21,10 @@
 // 该文件由 tool/patch_xcodeproj.py 一并加进 Runner 的 Compile Sources。
 
 import ActivityKit
+// AVAudioSession 在 AVFoundation 里。写 nowPlayingInfo 前要重新激活音频会话，
+// 少了这行会报 "Cannot find 'AVAudioSession' in scope"（CI 的
+// tool/verify_swift_call_sites.mjs 会先拦一次）。
+import AVFoundation
 import Flutter
 import Foundation
 // MPNowPlayingInfoCenter / MPMediaItemArtwork 在 MediaPlayer 里。
