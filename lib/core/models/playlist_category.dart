@@ -25,8 +25,11 @@ const _qqPlaylistCategories = <PlaylistCatalogCategory>[
   PlaylistCatalogCategory(id: '2', label: '最新'),
 ];
 
+// 网易云的歌单接口按 order 排序（hot / new），不是按分类筛。
+// 之前只给了 hot 一项，界面上「最新/最热」这一排就它没有 —— 补上。
 const _neteasePlaylistCategories = <PlaylistCatalogCategory>[
-  PlaylistCatalogCategory(id: 'hot', label: '推荐'),
+  PlaylistCatalogCategory(id: 'hot', label: '最热'),
+  PlaylistCatalogCategory(id: 'new', label: '最新'),
 ];
 
 const _miguPlaylistCategories = <PlaylistCatalogCategory>[

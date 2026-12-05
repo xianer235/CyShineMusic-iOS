@@ -178,33 +178,54 @@ class KaraokeLyricsParser {
       if (line.isEmpty) continue;
       final field = _leadingTimeFieldExp.firstMatch(line);
       if (field == null) continue;
-      final time = _lineTimeExp.firstMatch(field.group(0)!);
-      if (time == null) continue;
-      final startMs = _parseTimeMs(time.group(1)!);
-      if (startMs == null) continue;
       final body = line.substring(field.end).trim();
       if (body.isEmpty) continue;
-      final words = _parseWords(body, startMs);
       final text = body.replaceAll(_wordTimingExp, '').trim();
       if (text.isEmpty) continue;
-      final extendedTrackAnchor = _matchingMainLineStart(
-        mainLines,
-        text,
-        startMs,
-      );
-      final endMs = words.isEmpty
-          ? startMs + 4000
-          : math.max(startMs + 1, words.map((w) => w.endMs).reduce(math.max));
-      lines.add(
-        KaraokeLyricLine(
-          startMs: startMs,
-          endMs: endMs,
-          text: text,
-          translation: _nearestLine(translations, extendedTrackAnchor),
-          roman: _nearestLine(romans, extendedTrackAnchor),
-          words: words,
-        ),
-      );
+      // 一行可能挂多个时间标签（副歌重复最常见：[01:07.89][02:15.02]同一句）。
+      // 旧实现只取第一个，后面几次出现的歌词就整段丢了。这里逐个时间各出一行，
+      // 逐字时间按相对第一个时间标签的位移平移。
+      final starts = <int>[
+        for (final time in _lineTimeExp.allMatches(field.group(0)!))
+          if (_parseTimeMs(time.group(1)!) case final ms?) ms,
+      ];
+      if (starts.isEmpty) continue;
+      final baseStart = starts.first;
+      final baseWords = _parseWords(body, baseStart);
+      for (final startMs in starts) {
+        final shift = startMs - baseStart;
+        final words = shift == 0
+            ? baseWords
+            : [
+                for (final word in baseWords)
+                  KaraokeWordTiming(
+                    text: word.text,
+                    startMs: word.startMs + shift,
+                    endMs: word.endMs + shift,
+                  ),
+              ];
+        final extendedTrackAnchor = _matchingMainLineStart(
+          mainLines,
+          text,
+          startMs,
+        );
+        final endMs = words.isEmpty
+            ? startMs + 4000
+            : math.max(
+                startMs + 1,
+                words.map((w) => w.endMs).reduce(math.max),
+              );
+        lines.add(
+          KaraokeLyricLine(
+            startMs: startMs,
+            endMs: endMs,
+            text: text,
+            translation: _nearestLine(translations, extendedTrackAnchor),
+            roman: _nearestLine(romans, extendedTrackAnchor),
+            words: words,
+          ),
+        );
+      }
     }
     lines.sort((a, b) => a.startMs.compareTo(b.startMs));
     return lines;

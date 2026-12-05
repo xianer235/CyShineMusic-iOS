@@ -944,6 +944,17 @@ final class CyShineAppTaskChannel {
     // nowPlayingInfo 为 nil 时系统不会画卡片，这里是最直接的判据。
     parts.append("nowPlaying=\(info == nil ? "空⚠" : "有\(info!.count)项")")
 
+    // ★ 「App 有没有被系统当成正在播放的 App」看这一项。
+    //   iOS 只有在 App 注册了至少一条 MPRemoteCommandCenter 命令之后才给卡片，
+    //   一条都没启用时 nowPlayingInfo 写得再全也不会显示。
+    let commands = MPRemoteCommandCenter.shared()
+    let enabledCommands = [
+      commands.playCommand, commands.pauseCommand, commands.togglePlayPauseCommand,
+      commands.nextTrackCommand, commands.previousTrackCommand,
+      commands.changePlaybackPositionCommand,
+    ].filter(\.isEnabled).count
+    parts.append("远程命令=\(enabledCommands)项" + (enabledCommands == 0 ? "⚠" : ""))
+
     if let info {
       let title = info[MPMediaItemPropertyTitle] as? String ?? ""
       let artist = info[MPMediaItemPropertyArtist] as? String ?? ""

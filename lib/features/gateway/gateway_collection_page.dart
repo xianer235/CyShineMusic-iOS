@@ -19,6 +19,7 @@ import '../player/queue_item.dart';
 import '../shell/shell_bottom_area.dart';
 import '../shell/shell_navigation.dart';
 import 'gateway_media.dart';
+import 'gateway_track_menu.dart';
 import 'gateway_widgets.dart';
 
 /// 歌单 / 榜单详情（走网关）。
@@ -636,6 +637,14 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
                   : () => _play(track),
               onLongPress: () => _enterSelection(track),
               onSave: () => _saveOne(track),
+              onMore: () => showGatewayTrackMenu(
+                context,
+                track: track,
+                saving: _saving.contains(_key(track)),
+                unplayable: probes[gatewayTrackProbeKey(track)]?.isDead ?? false,
+                onPlay: () => _play(track),
+                onSaveToNas: () => _saveOne(track),
+              ),
             );
           },
         ),

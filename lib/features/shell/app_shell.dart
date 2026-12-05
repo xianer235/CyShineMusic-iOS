@@ -24,7 +24,6 @@ import 'shell_bottom_area.dart';
 import 'shell_route_utils.dart';
 import 'shell_toolbar_visibility.dart';
 import 'tab_location_memory.dart';
-import 'widgets/discovery_category_fab.dart';
 import 'widgets/dock_bottom_navigation.dart';
 import 'widgets/dual_capsule_bottom_navigation.dart';
 import 'widgets/native_bottom_navigation.dart';
@@ -728,14 +727,13 @@ class _AppShellState extends ConsumerState<AppShell>
                       ),
                     ),
                   ),
+                  // 只留搜索分页的悬浮按钮。歌单分类已挪到「精选歌单」
+                  // 标题行右侧（见 FeaturedCategoryMenu），不再压着内容。
                   if (contentLocation == '/')
                     const Positioned.fill(
                       key: ValueKey('shell-fab'),
                       child: Stack(
-                        children: [
-                          DiscoveryCategoryFabLayer(),
-                          SearchPagingFabLayer(),
-                        ],
+                        children: [SearchPagingFabLayer()],
                       ),
                     ),
                   _buildPlayerLayer(isPlayer),

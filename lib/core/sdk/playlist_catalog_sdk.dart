@@ -5,6 +5,22 @@ import '../models/playlist_category.dart';
 import '../models/playlist_summary.dart';
 import 'internal/sdk_http.dart';
 
+/// 「这个音源没有可用的精选歌单」。
+///
+/// 与网络失败分开：酷我/酷狗的歌单接口经常整个不可用，那不是「加载失败，
+/// 请重试」，而是这条链路本来就没有数据。界面上要显示一句人话，
+/// 而不要把 Dio 的整段异常文本甩给用户。
+class PlaylistCatalogUnavailable implements Exception {
+  const PlaylistCatalogUnavailable(this.source, {this.reason});
+
+  final MusicSource source;
+  final String? reason;
+
+  @override
+  String toString() =>
+      '${source.label}暂无精选歌单${reason == null ? '' : '（$reason）'}';
+}
+
 class PlaylistCatalogSdk {
   const PlaylistCatalogSdk._();
 
@@ -91,7 +107,10 @@ class PlaylistCatalogSdk {
     final data = body is Map ? body['data'] : null;
     final items = data is Map ? data['data'] : null;
     if (body is! Map || body['code'] != 200 || items is! List) {
-      throw Exception('酷我精选歌单加载失败');
+      throw const PlaylistCatalogUnavailable(
+        MusicSource.kw,
+        reason: '接口未返回歌单数据',
+      );
     }
     return [
       for (final item in items.whereType<Map>())
@@ -121,7 +140,10 @@ class PlaylistCatalogSdk {
     );
     final items = body is Map ? body['special_db'] : null;
     if (body is! Map || body['status'] != 1 || items is! List) {
-      throw Exception('酷狗精选歌单加载失败');
+      throw const PlaylistCatalogUnavailable(
+        MusicSource.kg,
+        reason: '接口未返回歌单数据',
+      );
     }
     return [
       for (final item in items.whereType<Map>())
@@ -178,7 +200,10 @@ class PlaylistCatalogSdk {
         playlist is! Map ||
         playlist['code'] != 0 ||
         items is! List) {
-      throw Exception('QQ 精选歌单加载失败');
+      throw const PlaylistCatalogUnavailable(
+        MusicSource.tx,
+        reason: '接口未返回歌单数据',
+      );
     }
     return [
       for (final item in items.whereType<Map>())
@@ -217,7 +242,10 @@ class PlaylistCatalogSdk {
     );
     final items = body is Map ? body['playlists'] : null;
     if (body is! Map || body['code'] != 200 || items is! List) {
-      throw Exception('网易云精品歌单加载失败');
+      throw const PlaylistCatalogUnavailable(
+        MusicSource.wy,
+        reason: '接口未返回歌单数据',
+      );
     }
     return [
       for (final item in items.whereType<Map>())
@@ -247,7 +275,10 @@ class PlaylistCatalogSdk {
     );
     final data = body is Map ? body['data'] : null;
     if (body is! Map || body['code'] != '000000' || data is! Map) {
-      throw Exception('咪咕精选歌单加载失败');
+      throw const PlaylistCatalogUnavailable(
+        MusicSource.mg,
+        reason: '接口未返回歌单数据',
+      );
     }
     final out = <PlaylistSummary>[];
     void visit(Object? node) {

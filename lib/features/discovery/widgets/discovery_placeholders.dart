@@ -117,3 +117,35 @@ class DiscoverySectionEmpty extends StatelessWidget {
     );
   }
 }
+
+/// 「这个音源没有歌单」——不是故障，所以不放重试按钮，语气也放平。
+/// 酷我/酷狗的歌单接口长期不可用，之前这里会显示一整段 Dio 异常文本。
+class DiscoverySectionUnavailable extends StatelessWidget {
+  const DiscoverySectionUnavailable({super.key, required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      key: const ValueKey('discovery-featured-unavailable'),
+      padding: const EdgeInsets.symmetric(vertical: 44, horizontal: 30),
+      child: Column(
+        children: [
+          Icon(
+            Icons.playlist_remove_rounded,
+            size: 38,
+            color: scheme.onSurfaceVariant,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: scheme.onSurfaceVariant, height: 1.4),
+          ),
+        ],
+      ),
+    );
+  }
+}

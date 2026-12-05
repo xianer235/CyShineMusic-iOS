@@ -131,7 +131,11 @@ void main() {
         playlistCatalogCategoriesFor(MusicSource.tx).map((item) => item.label),
         ['最热', '最新'],
       );
-      expect(playlistCatalogCategoriesFor(MusicSource.wy), hasLength(1));
+      // 网易云与 QQ、酷我、酷狗一致：精选歌单同样要能切「最热 / 最新」。
+      expect(
+        playlistCatalogCategoriesFor(MusicSource.wy).map((item) => item.label),
+        ['最热', '最新'],
+      );
       expect(playlistCatalogCategoriesFor(MusicSource.mg), hasLength(1));
     });
   });

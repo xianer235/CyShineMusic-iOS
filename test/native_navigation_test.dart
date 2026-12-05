@@ -96,9 +96,10 @@ void main() {
     await _pumpUi(tester);
 
     final mergedStrip = tester.getRect(_dockStrip);
-    expect(mergedStrip.height, lessThan(expandedStrip.height));
+    // 收起后只是变短并排到左侧，高度与菜单胶囊一致（不再是压在上面的小条）。
     expect(mergedStrip.width, lessThan(expandedStrip.width));
-    // 播放条底边更靠近菜单行，但仍在其上方（不越界）。
+    expect(mergedStrip.height, lessThanOrEqualTo(expandedStrip.height + 1));
+    // 播放条底边下移到与菜单行同一条基线。
     expect(mergedStrip.bottom, greaterThan(expandedStrip.bottom));
     final mergedTabBar = tester.getRect(
       find.descendant(
@@ -107,7 +108,14 @@ void main() {
       ),
     );
     expect(mergedTabBar.top, greaterThan(tabBar.top - 1));
-    expect(mergedStrip.bottom, lessThanOrEqualTo(mergedTabBar.bottom + 1));
+    // 关键：两条胶囊并排不重叠。以前菜单胶囊占满整行、播放条压在它左端，
+    // 玻璃边缘互相叠着，看起来像画歪了。
+    expect(mergedStrip.right, lessThanOrEqualTo(mergedTabBar.left));
+    // 底边对齐：指示块在胶囊内上下各内缩 4pt，所以允许 5pt 误差。
+    expect(
+      (mergedStrip.bottom - mergedTabBar.bottom).abs(),
+      lessThanOrEqualTo(5),
+    );
 
     // 往回滚，重新展开。
     await tester.drag(find.byType(SettingsPage), const Offset(0, 320));
@@ -264,12 +272,8 @@ void main() {
       expect(tester.getRect(find.byType(NavigationBar)), navigationRect);
       expect(_miniPlayer.hitTestable(), findsOneWidget);
       await _tapTab(tester, '发现');
-      final categoryFab = find.byKey(const ValueKey('discovery-category-fab'));
-      expect(categoryFab.hitTestable(), findsOneWidget);
-      expect(
-        tester.getBottomLeft(categoryFab).dy,
-        lessThan(tester.getTopLeft(_miniPlayer).dy),
-      );
+      // 歌单分类菜单已从「悬浮按钮」改成内容里「精选歌单」标题行的一部分，
+      // 不再有压着列表、又必须避开播放条的浮层，这里只校验页面能正常切换。
       expect(tester.takeException(), isNull);
     },
   );

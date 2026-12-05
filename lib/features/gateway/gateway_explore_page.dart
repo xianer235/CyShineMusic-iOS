@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/gateway/gateway_client.dart';
 import '../../core/gateway/gateway_config.dart';
 import '../../core/gateway/gateway_models.dart';
+import '../../core/gateway/track_probe_controller.dart';
 import '../../core/models/enums.dart';
 import '../../core/storage/search_history_store.dart';
 import '../../core/ui/app_refresh_indicator.dart';
@@ -18,6 +19,7 @@ import '../player/queue_item.dart';
 import '../shell/shell_bottom_area.dart';
 import '../shell/shell_navigation.dart';
 import 'gateway_media.dart';
+import 'gateway_track_menu.dart';
 import 'gateway_widgets.dart';
 
 /// 探索全网（走网关）。
@@ -780,6 +782,7 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
     final currentId = ref.watch(
       playerControllerProvider.select((state) => state.track?.id),
     );
+    final probes = ref.watch(trackProbeProvider);
 
     return AppRefreshIndicator(
       onRefresh: () async => _search(reset: true),
@@ -825,6 +828,15 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
                   : () => _play(track),
               onLongPress: () => _enterSelection(track),
               onSave: () => _save(track),
+              onMore: () => showGatewayTrackMenu(
+                context,
+                track: track,
+                saving: _saving.contains(_key(track)),
+                unplayable:
+                    probes[gatewayTrackProbeKey(track)]?.isDead ?? false,
+                onPlay: () => _play(track),
+                onSaveToNas: () => _save(track),
+              ),
             );
           },
         ),

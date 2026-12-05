@@ -115,7 +115,6 @@ class _DockBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final viewport = MediaQuery.sizeOf(context);
     final tabHeight = dockNavigationHeight(context);
-    final mergedPlayerHeight = tabHeight - 16;
 
     // 缓入缓出，避免滚动时两条胶囊的尺寸线性变化得像机械缩放。
     final t = Curves.easeOutCubic.transform((1 - reveal).clamp(0.0, 1.0));
@@ -126,14 +125,21 @@ class _DockBody extends StatelessWidget {
     final maxWidth = math
         .min(viewport.width - dockHorizontalInset * 2, 460.0)
         .toDouble();
+    // 收起后两条胶囊**并排**：播放条在左、菜单在右，中间留一个 dockGap。
+    // 以前是菜单占满整行、播放条压在上面，玻璃互相叠着，看起来像画歪了。
+    final mergedPlayerWidth = (maxWidth * 0.42).clamp(128.0, 156.0).toDouble();
     final playerWidth = showPlayer
-        ? _lerpDouble(maxWidth, 142, t)
+        ? _lerpDouble(maxWidth, mergedPlayerWidth, t)
         : maxWidth;
+    // 收起后与菜单胶囊同高，两条底部对齐 —— 高度不同会显得播放条「飘」着。
     final playerHeight = _lerpDouble(
       dockPlayerExpandedHeight,
-      mergedPlayerHeight,
+      tabHeight,
       t,
     );
+    final tabWidth = showPlayer
+        ? _lerpDouble(maxWidth, maxWidth - mergedPlayerWidth - dockGap, t)
+        : maxWidth;
     // 播放条 + 间距 + 菜单行的内容高度（不含底部安全区）。
     final contentHeight = showPlayer
         ? _lerpDouble(
@@ -160,27 +166,23 @@ class _DockBody extends StatelessWidget {
           child: Stack(
             clipBehavior: Clip.none,
             children: [
-            // 菜单行永远贴底。
+            // 菜单行永远贴底；收起时让出左侧，与播放条并排。
             Positioned(
-              left: 0,
               right: 0,
               bottom: 0,
+              width: tabWidth,
               height: tabHeight,
               child: _DockTabBar(
                 location: location,
                 routeLocation: routeLocation,
                 height: tabHeight,
-                width: maxWidth,
-                // 并入后给左侧播放条让出宽度。
-                leadingInset: showPlayer
-                    ? _lerpDouble(0, playerWidth + dockGap, t)
-                    : 0,
+                width: tabWidth,
               ),
             ),
             if (showPlayer)
               Positioned(
                 left: 0,
-                bottom: _lerpDouble(tabHeight + dockGap, (tabHeight - playerHeight) / 2, t),
+                bottom: _lerpDouble(tabHeight + dockGap, 0, t),
                 width: playerWidth,
                 height: playerHeight,
                 child: _DockPlayerStrip(
@@ -234,14 +236,12 @@ class _DockTabBar extends ConsumerWidget {
     required this.routeLocation,
     required this.height,
     required this.width,
-    required this.leadingInset,
   });
 
   final String location;
   final String routeLocation;
   final double height;
   final double width;
-  final double leadingInset;
 
   int _indexFor(String loc) => switch (shellSectionFor(loc)) {
     ShellSection.library => 1,
@@ -267,18 +267,14 @@ class _DockTabBar extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(horizontal: 5),
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final available = math.max(
-                  constraints.maxWidth - leadingInset,
-                  1.0,
-                );
-                final actionWidth = available / actionCount;
+                final actionWidth = constraints.maxWidth / actionCount;
                 final actionHeight = constraints.maxHeight - 8;
                 return Stack(
                   alignment: Alignment.centerLeft,
                   clipBehavior: Clip.none,
                   children: [
                     AnimatedPositioned(
-                      left: leadingInset + selectedIndex * actionWidth,
+                      left: selectedIndex * actionWidth,
                       top: (constraints.maxHeight - actionHeight) / 2,
                       duration: AppMotion.medium,
                       curve: AppMotion.emphasized,
@@ -289,7 +285,6 @@ class _DockTabBar extends ConsumerWidget {
                     ),
                     Row(
                       children: [
-                        if (leadingInset > 0.5) SizedBox(width: leadingInset),
                         Expanded(
                           child: ToolbarAction(
                             tooltip: '发现',
@@ -539,9 +534,9 @@ class _DockPlayerStripState extends ConsumerState<_DockPlayerStrip> {
           padding: const EdgeInsets.fromLTRB(10, 0, 8, 3),
           child: Stack(
             children: [
-              // 顶部 3px 留给进度线，内容区不压线。
+              // 顶部留出进度条的高度，内容区不压线。
               Positioned.fill(
-                bottom: 3,
+                bottom: 6,
                 child: Row(
                   children: [
                     leading,
@@ -608,11 +603,13 @@ class _DockPlayerStripState extends ConsumerState<_DockPlayerStrip> {
                   ],
                 ),
               ),
+              // 进度条左右内缩一段：贴着胶囊底边画会被圆角裁掉两端，
+              // 看起来像"没有进度条"。
               Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: 3,
+                left: 12,
+                right: 12,
+                bottom: 2,
+                height: 2.5,
                 child: _DockProgressLine(),
               ),
             ],
@@ -624,7 +621,8 @@ class _DockPlayerStripState extends ConsumerState<_DockPlayerStrip> {
   }
 }
 
-/// 底部进度线：已播部分实色，其余留一条淡轨。收起时也在，兼作「这条是播放器」的提示。
+/// 底部进度线：已播部分实色，其余留一条淡轨。
+/// 收起成小胶囊时也在，既能看出播到哪儿，也提示「这条是播放器」。
 class _DockProgressLine extends ConsumerWidget {
   const _DockProgressLine();
 
@@ -640,24 +638,24 @@ class _DockProgressLine extends ConsumerWidget {
             .toDouble();
       }),
     );
-    if (progress <= 0) return const SizedBox.shrink();
     return ClipRRect(
       borderRadius: BorderRadius.circular(2),
       child: Stack(
         children: [
           Positioned.fill(
             child: ColoredBox(
-              color: scheme.onSurfaceVariant.withValues(alpha: 0.14),
+              color: scheme.onSurfaceVariant.withValues(alpha: 0.16),
             ),
           ),
-          FractionallySizedBox(
-            widthFactor: progress,
-            child: ColoredBox(
-              color: scheme.primary.withValues(
-                alpha: scheme.brightness == Brightness.light ? 0.72 : 0.86,
+          if (progress > 0)
+            FractionallySizedBox(
+              widthFactor: progress,
+              child: ColoredBox(
+                color: scheme.primary.withValues(
+                  alpha: scheme.brightness == Brightness.light ? 0.78 : 0.9,
+                ),
               ),
             ),
-          ),
         ],
       ),
     );

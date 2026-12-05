@@ -25,6 +25,7 @@ import 'package:cy_shine_music/core/ui/app_toast.dart';
 import 'package:cy_shine_music/core/ui/container_transform.dart';
 import 'package:cy_shine_music/core/ui/cover_placeholder.dart';
 import 'package:cy_shine_music/features/discovery/discovery_content.dart';
+import 'package:cy_shine_music/features/discovery/widgets/featured_category_menu.dart';
 import 'package:cy_shine_music/features/discovery/discovery_controller.dart';
 import 'package:cy_shine_music/features/discovery/leaderboards_page.dart';
 import 'package:cy_shine_music/features/discovery/online_playlist_detail_page.dart';
@@ -36,8 +37,6 @@ import 'package:cy_shine_music/features/playlists/playlist_store.dart';
 import 'package:cy_shine_music/features/playlists/widgets/immersive_playlist_chrome.dart';
 import 'package:cy_shine_music/features/search/search_controller.dart';
 import 'package:cy_shine_music/features/search/search_page.dart';
-import 'package:cy_shine_music/features/search/search_toolbar_state.dart';
-import 'package:cy_shine_music/features/shell/widgets/discovery_category_fab.dart';
 import 'package:cy_shine_music/features/shell/widgets/shell_header.dart';
 import 'package:cy_shine_music/router.dart';
 
@@ -568,7 +567,7 @@ void main() {
   });
 
   testWidgets(
-    'discovery category FAB reloads sorting and hides when singular',
+    'featured category menu switches sorting without rebuilding the spotlight',
     (tester) async {
       await _useViewport(tester, const Size(390, 844));
       final prefs = await _freshPreferences();
@@ -583,74 +582,84 @@ void main() {
       addTearDown(container.dispose);
 
       await tester.pumpWidget(
-        _appWithContainer(
-          container,
-          const Stack(
-            children: [
-              DiscoveryContent(),
-              Positioned.fill(child: DiscoveryCategoryFabLayer()),
-            ],
-          ),
-        ),
+        _appWithContainer(container, const DiscoveryContent()),
       );
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('discovery-category-fab')),
-        findsOneWidget,
-      );
       expect(fake.featuredCategories.last, 'new');
-      final spotlightBefore = tester.element(
-        find.byKey(const ValueKey('leaderboard-preview-kw:1')),
-      );
 
-      await tester.tap(find.byKey(const ValueKey('discovery-category-fab')));
+      // 分类菜单现在在「精选歌单」标题行右侧，要滚到那一行才能点到。
+      final menu = find.byKey(const ValueKey('discovery-category-menu'));
+      await tester.dragUntilVisible(
+        menu,
+        find.byKey(const PageStorageKey('discovery-kw-scroll')),
+        const Offset(0, -220),
+      );
+      await tester.pumpAndSettle();
+      expect(menu, findsOneWidget);
+
+      // 画面上方已经滚出屏幕，改用 provider 实例判断：分类切换不该让
+      // 排行榜重新请求（它和「精选歌单」是两条独立的数据流）。
+      final boardsBefore = container.read(leaderboardBoardsProvider(MusicSource.kw));
+
+      await tester.tap(menu);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('discovery-category-hot')));
-      // 分类切换只让「精选歌单」区块变化，官方排行榜卡片原地不动。
       await tester.pump();
       expect(
-        tester.element(find.byKey(const ValueKey('leaderboard-preview-kw:1'))),
-        same(spotlightBefore),
+        identical(
+          container.read(leaderboardBoardsProvider(MusicSource.kw)),
+          boardsBefore,
+        ),
+        isTrue,
       );
       await tester.pumpAndSettle();
-      expect(
-        tester.element(find.byKey(const ValueKey('leaderboard-preview-kw:1'))),
-        same(spotlightBefore),
-      );
-      expect(find.byKey(const ValueKey('discovery-card-kw:1')), findsOneWidget);
-
       expect(
         container.read(selectedDiscoveryCategoryProvider(MusicSource.kw)),
         'hot',
       );
       expect(fake.featuredCategories.last, 'hot');
-
-      container.read(selectedDiscoverySourceProvider.notifier).state =
-          MusicSource.mg;
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('discovery-category-fab')),
-        findsNothing,
-      );
       expect(tester.takeException(), isNull);
     },
   );
 
-  testWidgets('discovery category FAB yields to search paging', (tester) async {
+  testWidgets('category menu is hidden for single-category sources', (
+    tester,
+  ) async {
     final container = ProviderContainer(
       overrides: [
         discoverySourcesProvider.overrideWithValue(_testDiscoverySources),
       ],
     );
     addTearDown(container.dispose);
-    container.read(searchToolbarStateProvider.notifier).state =
-        const SearchToolbarState(visible: true);
 
+    // 酷我两个分类 → 有菜单。
     await tester.pumpWidget(
-      _appWithContainer(container, const DiscoveryCategoryFabLayer()),
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Scaffold(body: FeaturedCategoryMenu(source: MusicSource.kw)),
+        ),
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey('discovery-category-menu')),
+      findsOneWidget,
     );
 
-    expect(find.byKey(const ValueKey('discovery-category-fab')), findsNothing);
+    // 咪咕只有一个「推荐」→ 不显示菜单，避免点了没得选。
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Scaffold(body: FeaturedCategoryMenu(source: MusicSource.mg)),
+        ),
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey('discovery-category-menu')),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('discovery source seeds the next search source', (tester) async {

@@ -88,6 +88,7 @@ class GatewayTrackTile extends StatelessWidget {
     this.selectionMode = false,
     this.selected = false,
     this.onLongPress,
+    this.onMore,
     this.unplayable = false,
   });
 
@@ -99,6 +100,9 @@ class GatewayTrackTile extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onSave;
   final VoidCallback? onLongPress;
+
+  /// 行尾「更多」：打开单层操作菜单（播放 / 存到 NAS / 存歌队列）。
+  final VoidCallback? onMore;
 
   /// 榜单里显示的名次。普通搜索结果不传。
   final String? indexLabel;
@@ -218,6 +222,13 @@ class GatewayTrackTile extends StatelessWidget {
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
+                  ),
+                if (onMore != null)
+                  IconButton(
+                    tooltip: '更多操作',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onMore,
+                    icon: const Icon(Icons.more_horiz_rounded, size: 21),
                   ),
                 IconButton(
                   tooltip: '存到 NAS',

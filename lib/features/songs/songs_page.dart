@@ -31,6 +31,7 @@ import 'local_song_scan_cache.dart';
 import 'scanned_song_file.dart';
 import 'song_search.dart';
 import 'songs_toolbar_state.dart';
+import 'widgets/song_actions_sheet.dart';
 import 'widgets/song_row.dart';
 import 'widgets/songs_batch_action_bar.dart';
 import 'widgets/songs_placeholders.dart';
@@ -1203,6 +1204,32 @@ class _SongsPageState extends ConsumerState<SongsPage> {
                       onAddToPlaylist: () =>
                           unawaited(_selectPlaylistForSong(entry)),
                       onPlay: () => _play(entry, songs),
+                      onLongPress: () => unawaited(
+                        showSongActionsSheet(
+                          context,
+                          title: entry.name,
+                          subtitle: SongRow.subtitleFor(entry),
+                          playlistMode: playlistMode,
+                          onPlay: () => _play(entry, songs),
+                          onAddNext: () => _addNext(entry),
+                          onAddToPlaylist: () =>
+                              unawaited(_selectPlaylistForSong(entry)),
+                          onRemove: playlistMode
+                              ? () {
+                                  final track =
+                                      _visiblePlaylistTracks[entry.id];
+                                  if (track != null) {
+                                    unawaited(
+                                      _removePlaylistTrack(
+                                        selectedPlaylist!,
+                                        track,
+                                      ),
+                                    );
+                                  }
+                                }
+                              : () => unawaited(_deleteSong(entry)),
+                        ),
+                      ),
                       onDelete: playlistMode
                           ? () {
                               final track = _visiblePlaylistTracks[entry.id];

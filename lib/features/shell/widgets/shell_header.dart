@@ -336,6 +336,12 @@ class SongsHeader extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 4),
+                // 搜索原来藏在右上角「更多」里，两步才到；提到外面一步即达。
+                _SongsHeaderIconButton(
+                  tooltip: state.searchLabel,
+                  icon: Icons.search_rounded,
+                  onPressed: state.onSearch,
+                ),
                 _SongsHeaderIconButton(
                   tooltip: '歌单',
                   icon: Icons.queue_music_rounded,
@@ -446,22 +452,14 @@ class _LibraryOverflowMenu extends StatelessWidget {
           onPressed: onOpenHistory ?? () => context.go('/downloads'),
           child: const Text('下载历史'),
         ),
-        // 收藏是纯本地数据，和下载历史、歌单并列放在这里。
+        // 收藏是纯本地数据，和下载历史并列放在这里。
         MenuItemButton(
           leadingIcon: const Icon(Icons.favorite_border_rounded, size: 20),
           onPressed: () => context.go('/favorites'),
           child: const Text('我的收藏'),
         ),
-        MenuItemButton(
-          leadingIcon: const Icon(Icons.queue_music_rounded, size: 20),
-          onPressed: () => context.go('/playlists'),
-          child: const Text('我的歌单'),
-        ),
-        MenuItemButton(
-          leadingIcon: const Icon(Icons.settings_outlined, size: 20),
-          onPressed: () => context.go('/settings'),
-          child: const Text('设置'),
-        ),
+        // 不再放「我的歌单」「设置」：前者与标题左边的歌单按钮重复，
+        // 后者底部就有独立 tab，菜单里再出现一次只会让人怀疑是两个页面。
       ],
       builder: (context, controller, child) => SizedBox.square(
         dimension: 44,

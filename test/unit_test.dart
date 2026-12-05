@@ -763,6 +763,33 @@ void main() {
       expect(line.words.first.progressAt(10150), closeTo(0.5, 0.001));
     });
 
+    test('expands every timestamp on a repeated word-timed line', () {
+      // 副歌重复：一行挂两个时间标签。逐字歌词分支以前只认第一个，
+      // 后面那次出现的歌词整段丢失（播放到 01:07 之后歌词不再滚动）。
+      const info = LyricInfo(
+        lyric:
+            '[00:10.000][00:40.000]七里香\n'
+            '[00:12.000]窗外的麻雀',
+        tlyric:
+            '[00:10.000]Common jasmine orange\n'
+            '[00:40.000]Common jasmine orange\n'
+            '[00:12.000]The sparrow outside the window',
+        lxlyric:
+            '[00:10.000][00:40.000]<0,300>七<300,400>里<700,500>香\n'
+            '[00:12.000]<0,300>窗<300,400>外<700,300>的<1000,400>麻<1400,400>雀',
+      );
+
+      final lyrics = KaraokeLyricsParser.parse(info);
+
+      expect(lyrics.lines.map((line) => line.text), ['七里香', '窗外的麻雀' , '七里香']);
+      expect(lyrics.lines.map((line) => line.startMs), [10000, 12000, 40000]);
+      // 逐字时间跟着各自的时间标签平移，而不是全挤在第一次。
+      expect(lyrics.lines.last.words.map((w) => w.startMs), [40000, 40300, 40700]);
+      expect(lyrics.lines.last.words.map((w) => w.endMs), [40300, 40700, 41200]);
+      expect(lyrics.lines.last.translation, 'Common jasmine orange');
+      expect(lyrics.activeIndex(const Duration(milliseconds: 40500)), 2);
+    });
+
     test('aligns NetEase translation through the matching plain lyric', () {
       const info = LyricInfo(
         lyric:

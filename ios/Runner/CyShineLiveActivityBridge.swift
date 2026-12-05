@@ -149,6 +149,9 @@ final class CyShineLiveActivityBridge: NSObject {
     case "end":
       endActivity(policy: .immediate)
       pendingStart = nil
+      // ★ 顺带清掉锁屏 / 控制中心的卡片。这张卡片与实时活动是两套机制，
+      //   停止播放后如果不清，系统会一直停在「正在播放」，点也没有响应。
+      clearNowPlayingInfo()
       result(nil)
 
     // ★ 只写锁屏/控制中心播放卡片，不碰 ActivityKit。
@@ -392,10 +395,131 @@ final class CyShineLiveActivityBridge: NSObject {
       }
     }
 
+    // ★ 播放前先确保音频会话是「活动的」。
+    //   nowPlayingInfo 写得再全，只要 session 不活跃，iOS 就不把本 App 当作
+    //   正在播放的 App —— 锁屏和控制中心都不会出现卡片，而且**不报错**。
+    //   切歌过程中 player 会先 pause，session 可能被系统降级；这里幂等地
+    //   重新激活一次（已激活时是空操作，代价可忽略）。
+    if playing {
+      do {
+        try AVAudioSession.sharedInstance().setActive(true)
+      } catch {
+        CyShineNativeLog.write("now-playing", "会话激活失败: \(Self.describe(error))")
+      }
+    }
+
+    Self.lastPlaying = playing
+
     let center = MPNowPlayingInfoCenter.default()
     center.nowPlayingInfo = info
     // iOS 13 起可以显式声明播放态，卡片据此显示播放/暂停按钮与实时进度。
     center.playbackState = playing ? .playing : .paused
+
+    // ★ 兜底接管远程控制命令（见 ensureRemoteCommands）。
+    ensureRemoteCommands()
+  }
+
+  /// 最近一次写入的播放态。远程控制命令要据此判断「该播还是该停」。
+  private static var lastPlaying = false
+  private static var remoteCommandsOwner = "none"
+
+  /// 停止播放时把卡片从系统里摘掉（步骤与写入相反）。
+  private func clearNowPlayingInfo() {
+    let center = MPNowPlayingInfoCenter.default()
+    center.nowPlayingInfo = nil
+    if #available(iOS 13.0, *) {
+      center.playbackState = .stopped
+    }
+    Self.lastPlaying = false
+    Self.cachedArtwork = nil
+    Self.cachedArtworkTrackId = nil
+  }
+
+  /// ★ 让本 App 真正成为「正在播放的 App」。
+  ///
+  ///   只写 `MPNowPlayingInfoCenter` 是不够的：iOS 只有在 App 注册了至少一条
+  ///   `MPRemoteCommandCenter` 命令之后，才把它当作可被系统接管播放会话的
+  ///   App，锁屏 / 控制中心的卡片才会出现。注册这一步原本**只**由
+  ///   `audio_service` 的 darwin 插件在自己的 `setState` 回调里做
+  ///   （`activateCommandCenter`），一旦那条链路没走通（插件状态没到、
+  ///   播放中切换音频会话、冷启动首次播放），卡片就永远不出现，
+  ///   而且日志里看不到任何报错。
+  ///
+  ///   所以这里做一次兜底：只有当系统里**一条命令都没启用**时才注册我们自己的
+  ///   处理函数 —— 绝不能在 `audio_service` 已接管的情况下重复注册，否则
+  ///   同一个「下一首」会被触发两次。
+  ///
+  ///   命令最终都回灌到 Dart 已有的 `control` 通道（toggle / previous / next），
+  ///   复用 `LiveActivityService._control`，不新增第二条控制路径。
+  private func ensureRemoteCommands() {
+    let commandCenter = MPRemoteCommandCenter.shared()
+    // audio_service 的 activateCommandCenter 会无条件把这两个打开，
+    // 它们为 true 就说明那条路已经接管，直接让位。
+    if commandCenter.togglePlayPauseCommand.isEnabled || commandCenter.playCommand.isEnabled {
+      if Self.remoteCommandsOwner != "audio_service" {
+        Self.remoteCommandsOwner = "audio_service"
+        CyShineNativeLog.write("now-playing", "远程控制由 audio_service 接管")
+      }
+      return
+    }
+
+    // 清掉可能残留的自己的 target，避免重复注册（addTarget 不去重）。
+    for command in [commandCenter.playCommand, commandCenter.pauseCommand,
+                    commandCenter.togglePlayPauseCommand,
+                    commandCenter.nextTrackCommand, commandCenter.previousTrackCommand] {
+      command.removeTarget(nil)
+    }
+
+    commandCenter.playCommand.isEnabled = true
+    commandCenter.playCommand.addTarget { [weak self] _ in
+      // 已经在播就不要再切一次，否则会反成暂停。
+      if Self.lastPlaying { return .success }
+      self?.dispatchRemoteControl("toggle")
+      return .success
+    }
+
+    commandCenter.pauseCommand.isEnabled = true
+    commandCenter.pauseCommand.addTarget { [weak self] _ in
+      if !Self.lastPlaying { return .success }
+      self?.dispatchRemoteControl("toggle")
+      return .success
+    }
+
+    commandCenter.togglePlayPauseCommand.isEnabled = true
+    commandCenter.togglePlayPauseCommand.addTarget { [weak self] _ in
+      self?.dispatchRemoteControl("toggle")
+      return .success
+    }
+
+    commandCenter.nextTrackCommand.isEnabled = true
+    commandCenter.nextTrackCommand.addTarget { [weak self] _ in
+      self?.dispatchRemoteControl("next")
+      return .success
+    }
+
+    commandCenter.previousTrackCommand.isEnabled = true
+    commandCenter.previousTrackCommand.addTarget { [weak self] _ in
+      self?.dispatchRemoteControl("previous")
+      return .success
+    }
+
+    // 进度条拖动需要 audio_service 那条链路；我们自己还没接管 seek，
+    // 明确关掉，免得卡片上出现拖不动的进度条。
+    if #available(iOS 9.1, *) {
+      commandCenter.changePlaybackPositionCommand.isEnabled = false
+    }
+
+    Self.remoteCommandsOwner = "bridge"
+    CyShineNativeLog.write(
+      "now-playing",
+      "远程控制由本桥接兜底接管（audio_service 未启用任何命令）"
+    )
+  }
+
+  /// 把锁屏 / 控制中心的按钮回灌给 Dart，走的是灵动岛同一套 `control` 通道。
+  private func dispatchRemoteControl(_ action: String) {
+    CyShineNativeLog.write("now-playing", "远程控制: \(action)")
+    channel?.invokeMethod("control", arguments: action)
   }
 
   /// 上一张成功解码的封面。同一首歌的后续更新复用它，避免卡片封面闪掉。

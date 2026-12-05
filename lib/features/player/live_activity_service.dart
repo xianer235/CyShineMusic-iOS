@@ -359,13 +359,23 @@ Future<dynamic> _handleNativeCall(MethodCall call) async {
   }
 
   void _end() {
-    if (!_available || !_activeStarted) return;
+    final hadStarted = _activeStarted;
     _activeStarted = false;
     _activeTrackId = null;
     _lastSignature = null;
+    // 锁屏卡片的去重签名也要清掉，否则下次播放同一首歌时会因为
+    // 「签名没变」而不再写 nowPlayingInfo，卡片就停在停止态。
+    _nowPlayingSignature = null;
+    _nowPlayingCoverTrackId = null;
+    _nowPlayingCover = '';
+    // ★ 不管灵动岛有没有起来都要通知原生：原生会顺带把锁屏 / 控制中心的
+    //   卡片清掉。早先这里以 `_activeStarted` 为前提，导致「实时活动开关关着」
+    //   时卡片一直挂在系统里不消失。
     unawaited(
       _channel.invokeMethod<void>('end').catchError((Object error) async {
-        await AppLogger.write('live-activity', '结束活动失败: $error');
+        if (hadStarted) {
+          await AppLogger.write('live-activity', '结束活动失败: $error');
+        }
       }),
     );
   }

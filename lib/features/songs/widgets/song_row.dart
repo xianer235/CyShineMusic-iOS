@@ -27,6 +27,7 @@ class SongRow extends StatelessWidget {
     required this.onAddToPlaylist,
     required this.onPlay,
     required this.onDelete,
+    this.onLongPress,
     this.playlistMode = false,
   });
 
@@ -41,6 +42,9 @@ class SongRow extends StatelessWidget {
   final VoidCallback onAddToPlaylist;
   final VoidCallback onPlay;
   final VoidCallback onDelete;
+
+  /// 长按：打开单层操作菜单（播放 / 下一首 / 加入歌单 / 删除）。
+  final VoidCallback? onLongPress;
   final bool playlistMode;
 
   @override
@@ -63,6 +67,7 @@ class SongRow extends StatelessWidget {
       selected: batchMode && selected,
       semanticHint: batchMode ? '轻触选择歌曲' : null,
       onTap: batchMode ? onToggleSelected : onPlay,
+      onLongPress: batchMode ? null : onLongPress,
       trailing: TrackRowTrailingSwitcher(
         child: batchMode
             ? TrackRowCheckbox(
@@ -119,6 +124,9 @@ class SongRow extends StatelessWidget {
       child: row,
     );
   }
+
+  /// 歌手 · 专辑，菜单标题行也用同一份。
+  static String subtitleFor(DownloadHistoryEntry entry) => _subtitle(entry);
 
   static String _subtitle(DownloadHistoryEntry entry) {
     final singer = entry.singer.trim().isEmpty ? '未知歌手' : entry.singer.trim();

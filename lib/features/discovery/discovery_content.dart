@@ -14,7 +14,7 @@ import 'discovery_controller.dart';
 import 'widgets/discovery_helpers.dart';
 import 'widgets/discovery_placeholders.dart';
 import 'widgets/discovery_source_selector.dart';
-import 'widgets/gateway_entry_card.dart';
+import 'widgets/featured_category_menu.dart';
 import 'widgets/leaderboard_spotlight.dart';
 import 'widgets/masonry_playlist_grid.dart';
 import 'widgets/recent_playback_strip.dart';
@@ -260,14 +260,22 @@ class _DiscoveryListState extends State<_DiscoveryList> {
   List<Widget> _buildFeaturedSection() {
     final loaded = _loadedItems;
     if (loaded == null) {
-      return [
-        widget.featured.hasError && !widget.featured.isLoading
-            ? DiscoverySectionError(
-                message: discoveryFriendlyError(widget.featured.error!),
-                onRetry: widget.onRetry,
-              )
-            : const DiscoverySectionLoading(),
-      ];
+      final error = widget.featured.error;
+      if (error != null && !widget.featured.isLoading) {
+        // 「这个音源没有歌单」和「加载失败」要分开：前者不是故障，
+        // 不该给重试按钮，也不该把整段接口异常摊给用户看。
+        return [
+          discoveryIsUnavailable(error)
+              ? DiscoverySectionUnavailable(
+                  message: discoveryFriendlyError(error),
+                )
+              : DiscoverySectionError(
+                  message: discoveryFriendlyError(error),
+                  onRetry: widget.onRetry,
+                ),
+        ];
+      }
+      return const [DiscoverySectionLoading()];
     }
     if (_items.isEmpty) return const [DiscoverySectionEmpty()];
     return [
@@ -328,18 +336,9 @@ class _DiscoveryListState extends State<_DiscoveryList> {
               child: const RecentPlaybackStrip(),
             ),
           ),
-          const SizedBox(height: 16),
-          // 两个网关入口：探索全网 / 存歌队列。随内容一起滚走，不长期占固定高度。
-          Center(
-            child: ConstrainedBox(
-              constraints: CarDisplayLayout.contentConstraints(
-                context,
-                maxWidth: 960,
-              ),
-              child: const GatewayEntryCard(),
-            ),
-          ),
-          const SizedBox(height: 20),
+          // 原来这里有两张卡：探索全网 / 存歌队列。前者和顶部搜索框是同一件事
+          // （搜索本来就打网关），后者属于「一首歌的操作」，已挪进曲目菜单。
+          const SizedBox(height: 18),
           Center(
             child: ConstrainedBox(
               constraints: CarDisplayLayout.contentConstraints(
@@ -356,16 +355,21 @@ class _DiscoveryListState extends State<_DiscoveryList> {
                 context,
                 maxWidth: 960,
               ),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
-                  child: Text(
-                    '精选歌单',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
+                child: Row(
+                  children: [
+                    Text(
+                      '精选歌单',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
+                    const Spacer(),
+                    // 分类选择从右下角悬浮按钮挪到这里：菜单和它控制的
+                    // 那块内容在同一行，不再挡内容、也不用先找那个圆钮。
+                    FeaturedCategoryMenu(source: widget.source),
+                  ],
                 ),
               ),
             ),
