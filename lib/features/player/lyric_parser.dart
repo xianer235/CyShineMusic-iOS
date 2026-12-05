@@ -180,7 +180,7 @@ class KaraokeLyricsParser {
       if (field == null) continue;
       final body = line.substring(field.end).trim();
       if (body.isEmpty) continue;
-      final text = body.replaceAll(_wordTimingExp, '').trim();
+      final text = _stripInlineTags(body.replaceAll(_wordTimingExp, '')).trim();
       if (text.isEmpty) continue;
       // 一行可能挂多个时间标签（副歌重复最常见：[01:07.89][02:15.02]同一句）。
       // 旧实现只取第一个，后面几次出现的歌词就整段丢了。这里逐个时间各出一行，
@@ -191,7 +191,15 @@ class KaraokeLyricsParser {
       ];
       if (starts.isEmpty) continue;
       final baseStart = starts.first;
-      final baseWords = _parseWords(body, baseStart);
+      // 逐字有两种写法：API 的 `<相对偏移,时长>`，以及 KRC 转出来的
+      // 行内绝对时间 `[mm:ss.x]字`。前者优先，后者兜底。
+      final relativeWords = _parseWords(body, baseStart);
+      final leadTags = _lineTimeExp.allMatches(field.group(0)!).length;
+      final baseWords = relativeWords.isNotEmpty
+          ? relativeWords
+          : (leadTags == 1
+                ? _parseInlineWords(body, lineStartMs: baseStart)
+                : const <KaraokeWordTiming>[]);
       for (final startMs in starts) {
         final shift = startMs - baseStart;
         final words = shift == 0
@@ -211,10 +219,7 @@ class KaraokeLyricsParser {
         );
         final endMs = words.isEmpty
             ? startMs + 4000
-            : math.max(
-                startMs + 1,
-                words.map((w) => w.endMs).reduce(math.max),
-              );
+            : math.max(startMs + 1, words.map((w) => w.endMs).reduce(math.max));
         lines.add(
           KaraokeLyricLine(
             startMs: startMs,
@@ -258,6 +263,59 @@ class KaraokeLyricsParser {
     return words;
   }
 
+  /// 行内逐字标签：`[01:02.2]你[01:02.5]好[01:03.0]世[01:03.4]界`。
+  ///
+  /// 这是酷狗 KRC 转 LRC 后最常见的逐字形态：每个字（词）前面挂一个
+  /// 绝对时间标签，而不是 API 那种 `<相对偏移,时长>`。以前这类行会被当成
+  /// 普通歌词，标签原样显示在屏幕上（"[01:02.5]好"）。这里把它拆成
+  /// 词级时间，交给既有的逐字高亮渲染。
+  static List<KaraokeWordTiming> _parseInlineWords(
+    String body, {
+    int? lineStartMs,
+  }) {
+    final matches = _lineTimeExp.allMatches(body).toList(growable: false);
+    if (matches.isEmpty) return const [];
+    final words = <KaraokeWordTiming>[];
+    // 行首标签已被剥离，所以第一个词可能挂在第一个行内标签**之前**
+    // （`[00:10.0]你[00:10.5]好` → body 是 `你[00:10.5]好`）。
+    final leading = body.substring(0, matches.first.start);
+    final firstStart = _parseTimeMs(matches.first.group(1)!);
+    if (leading.trim().isNotEmpty && lineStartMs != null) {
+      words.add(
+        KaraokeWordTiming(
+          text: leading,
+          startMs: lineStartMs,
+          endMs: math.max(lineStartMs + 1, firstStart ?? lineStartMs + 400),
+        ),
+      );
+    }
+    for (var i = 0; i < matches.length; i++) {
+      final startMs = _parseTimeMs(matches[i].group(1)!);
+      if (startMs == null) continue;
+      final textStart = matches[i].end;
+      final textEnd = i + 1 < matches.length
+          ? matches[i + 1].start
+          : body.length;
+      final text = body.substring(textStart, textEnd);
+      if (text.trim().isEmpty) continue;
+      final next = i + 1 < matches.length
+          ? _parseTimeMs(matches[i + 1].group(1)!)
+          : null;
+      words.add(
+        KaraokeWordTiming(
+          text: text,
+          startMs: startMs,
+          endMs: math.max(startMs + 1, next ?? startMs + 400),
+        ),
+      );
+    }
+    return words;
+  }
+
+  static String _stripInlineTags(String body) {
+    return body.replaceAll(_lineTimeExp, '');
+  }
+
   static List<KaraokeLyricLine> _parsePlainLyric(
     String lrc,
     Map<int, String> translations,
@@ -269,8 +327,18 @@ class KaraokeLyricsParser {
       if (line.isEmpty) continue;
       final field = _leadingTimeFieldExp.firstMatch(line);
       if (field == null) continue;
-      final text = line.substring(field.end).trim();
+      final body = line.substring(field.end).trim();
+      if (body.isEmpty) continue;
+      final firstLeadMs = _parseTimeMs(
+        _lineTimeExp.firstMatch(field.group(0)!)!.group(1)!,
+      );
+      final inlineWords = _parseInlineWords(body, lineStartMs: firstLeadMs);
+      final text = _stripInlineTags(body).trim();
       if (text.isEmpty) continue;
+      // 行内标签是绝对时间，只有行首仅一个标签时才对得上；副歌重复
+      // （[01:07.89][02:15.02]同一句）各次出现的词时间不同，宁可不逐字。
+      final leadTags = _lineTimeExp.allMatches(field.group(0)!).length;
+      final words = leadTags == 1 ? inlineWords : const <KaraokeWordTiming>[];
       for (final match in _lineTimeExp.allMatches(field.group(0)!)) {
         final startMs = _parseTimeMs(match.group(1)!);
         if (startMs == null) continue;
@@ -281,6 +349,7 @@ class KaraokeLyricsParser {
             text: text,
             translation: _nearestLine(translations, startMs),
             roman: _nearestLine(romans, startMs),
+            words: words,
           ),
         );
       }
@@ -321,7 +390,7 @@ class KaraokeLyricsParser {
       final line = raw.trim();
       final field = _leadingTimeFieldExp.firstMatch(line);
       if (field == null) continue;
-      final text = line.substring(field.end).trim();
+      final text = _stripInlineTags(line.substring(field.end)).trim();
       if (text.isEmpty) continue;
       for (final match in _lineTimeExp.allMatches(field.group(0)!)) {
         final ms = _parseTimeMs(match.group(1)!);
