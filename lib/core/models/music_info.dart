@@ -19,6 +19,13 @@ class QualityOption {
     hash: json['hash'] as String?,
     mediaInfo: json['mediaInfo'] as String?,
   );
+
+  Map<String, dynamic> toJson() => {
+    'type': type.code,
+    if (size != null) 'size': size,
+    if (hash != null) 'hash': hash,
+    if (mediaInfo != null) 'mediaInfo': mediaInfo,
+  };
 }
 
 class MusicMeta {
@@ -89,7 +96,27 @@ class MusicMeta {
     );
   }
 
-  Map<String, dynamic> toJson() => raw;
+  /// 完整序列化：既保留平台原始字段（`_qualitys` 等脚本要读的键），
+  /// 也把结构体里解析出来的字段写回去，保证 [MusicMeta.fromJson] 能还原。
+  ///
+  /// 只写 [raw] 是不够的：网关来的曲目只有 `{bitrate}` 一条原始片段，
+  /// 反序列化后专辑、音质全部丢失。
+  Map<String, dynamic> toJson() => {
+    ...raw,
+    'songId': songId,
+    'albumName': albumName,
+    if (picUrl != null && picUrl!.trim().isNotEmpty) 'picUrl': picUrl,
+    if (albumId != null) 'albumId': albumId,
+    'qualitys': [for (final option in qualitys) option.toJson()],
+    if (hash != null) 'hash': hash,
+    if (strMediaMid != null) 'strMediaMid': strMediaMid,
+    if (metaId != null) 'id': metaId,
+    if (albumMid != null) 'albumMid': albumMid,
+    if (copyrightId != null) 'copyrightId': copyrightId,
+    if (lrcUrl != null) 'lrcUrl': lrcUrl,
+    if (mrcUrl != null) 'mrcUrl': mrcUrl,
+    if (trcUrl != null) 'trcUrl': trcUrl,
+  };
 }
 
 class MusicInfo {
@@ -130,7 +157,18 @@ class MusicInfo {
     );
   }
 
-  Map<String, dynamic> toJson() => raw;
+  /// 完整序列化：先铺平台原始字段（`extra`、`coverPath` 等播放时要用），
+  /// 再写回结构体字段。**不能只返回 [raw]**：网关来的曲目没有整包 JSON，
+  /// 只写 raw 会把 id / 歌名 / 音源丢掉，歌单队列从此认不出这首歌。
+  Map<String, dynamic> toJson() => {
+    ...raw,
+    'id': id,
+    'name': name,
+    'singer': singer,
+    'source': source.code,
+    'interval': interval,
+    'meta': meta.toJson(),
+  };
 
   List<QualityOption> get sortedQualities {
     final list = [...meta.qualitys];
@@ -177,4 +215,90 @@ class MusicInfo {
   }
 
   String get albumName => meta.albumName;
+}
+
+/// 从「已经落盘的历史 JSON」恢复 [MusicInfo]。
+///
+/// 老版本保存歌单和下载记录时直接存 `MusicInfo.toJson()`，而那时它只返回平台
+/// 原始片段：网关来的歌只剩 `{extra, album}`，没有 id、歌名、音源。这些歌再被
+/// 读出来时会被当成「没有 id 的歌」，队列项一律判为不可播放。
+///
+/// 记录本身（歌单曲目 / 下载记录）一直存着 id、歌名、音源，用它们补齐即可，
+/// 不需要用户重新收藏或重新下载。
+MusicInfo? restoreStoredMusicInfo({
+  required Map<String, dynamic>? json,
+  required String fallbackId,
+  required String fallbackName,
+  required String fallbackSinger,
+  required String fallbackAlbumName,
+  required String fallbackSourceCode,
+  String? fallbackPicUrl,
+  String? fallbackQualityCode,
+}) {
+  MusicInfo? parsed;
+  if (json != null) {
+    try {
+      parsed = MusicInfo.fromJson(json);
+    } catch (_) {
+      parsed = null;
+    }
+  }
+
+  final parsedId = parsed?.id.trim() ?? '';
+  final fallbackSource = MusicSource.tryFromCode(fallbackSourceCode.trim());
+  final source = (parsed != null && parsed.source != MusicSource.all)
+      ? parsed.source
+      : fallbackSource;
+  final id = parsedId.isNotEmpty ? parsedId : fallbackId.trim();
+  if (id.isEmpty || source == null || source == MusicSource.all) return null;
+  if (parsed != null && parsedId.isNotEmpty) return parsed;
+
+  final base = json ?? const <String, dynamic>{};
+  final metaRaw = base['meta'];
+  final metaJson = metaRaw is Map
+      ? Map<String, dynamic>.from(metaRaw)
+      : <String, dynamic>{};
+  final rawPicUrl = switch (metaJson['picUrl'] ?? base['picUrl']) {
+    final String value when value.trim().isNotEmpty => value,
+    _ => fallbackPicUrl?.trim().isNotEmpty == true ? fallbackPicUrl : null,
+  };
+  final qualitys = parsed == null || parsed.meta.qualitys.isEmpty
+      ? [
+          QualityOption(
+            type: fallbackQualityCode == null
+                ? Quality.k128
+                : Quality.tryFromCode(fallbackQualityCode) ?? Quality.k128,
+          ),
+        ]
+      : parsed.meta.qualitys;
+
+  return MusicInfo(
+    id: id,
+    name: parsed?.name.trim().isNotEmpty == true ? parsed!.name : fallbackName,
+    singer: parsed?.singer.trim().isNotEmpty == true
+        ? parsed!.singer
+        : fallbackSinger,
+    source: source,
+    interval: parsed?.interval,
+    meta: MusicMeta(
+      songId: parsed?.meta.songId ?? id,
+      albumName: parsed?.meta.albumName.trim().isNotEmpty == true
+          ? parsed!.meta.albumName
+          : fallbackAlbumName,
+      picUrl: rawPicUrl,
+      albumId: parsed?.meta.albumId,
+      qualitys: qualitys,
+      hash: parsed?.meta.hash,
+      strMediaMid: parsed?.meta.strMediaMid,
+      metaId: parsed?.meta.metaId,
+      albumMid: parsed?.meta.albumMid,
+      copyrightId: parsed?.meta.copyrightId,
+      lrcUrl: parsed?.meta.lrcUrl,
+      mrcUrl: parsed?.meta.mrcUrl,
+      trcUrl: parsed?.meta.trcUrl,
+      // 原始片段要原样留着：网关播放地址、封面签名都从 raw 里读。
+      raw: metaJson.isEmpty ? base : metaJson,
+    ),
+    raw: base,
+  );
 }

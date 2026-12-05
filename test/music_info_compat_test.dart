@@ -2,10 +2,15 @@ import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:cy_shine_music/core/gateway/gateway_models.dart';
+import 'package:cy_shine_music/core/gateway/gateway_track_mapper.dart';
 import 'package:cy_shine_music/core/models/enums.dart';
 import 'package:cy_shine_music/core/models/music_info.dart';
 import 'package:cy_shine_music/core/music_sources/music_source_runtime.dart';
 import 'package:cy_shine_music/core/sdk/internal/builders.dart';
+import 'package:cy_shine_music/features/downloads/download_history_entry.dart';
+import 'package:cy_shine_music/features/player/queue_item.dart';
+import 'package:cy_shine_music/features/playlists/playlist_models.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -102,6 +107,105 @@ void main() {
     });
   });
 
+  group('落盘的歌曲信息能完整转回来', () {
+    test('网关曲目 toJson 带齐 id / 歌名 / 音源，且保留 extra', () {
+      final music = _gatewayMusic();
+      final json = music.toJson();
+
+      expect(json['id'], 's1');
+      expect(json['name'], '晴天');
+      expect(json['singer'], '周杰伦');
+      expect(json['source'], MusicSource.wy.code);
+      expect(json['extra'], {'songmid': 'abc'});
+
+      final restored = MusicInfo.fromJson(json);
+      expect(restored.id, 's1');
+      expect(restored.name, '晴天');
+      expect(restored.singer, '周杰伦');
+      expect(restored.source, MusicSource.wy);
+      expect(restored.albumName, '叶惠美');
+      expect(restored.bestQuality, Quality.k320);
+      expect(restored.raw['extra'], {'songmid': 'abc'});
+    });
+
+    test('歌单曲目经 toQueueEntry 后仍有可播队列项', () {
+      final track = PlaylistTrack.fromMusicInfo(_gatewayMusic());
+      final entry = track.toQueueEntry(playlistId: 'p1');
+
+      expect(entry, isNotNull);
+      expect(entry!.musicId, 's1');
+      expect(entry.musicInfo?.id, 's1');
+      final item = QueueItem.fromHistory(entry);
+      expect(item, isNotNull);
+      expect(item!.isPlayable, isTrue);
+      expect(item.music?.raw['extra'], {'songmid': 'abc'});
+    });
+
+    test('老版本只存了原始片段时按记录字段补齐', () {
+      // 修复前 toJson 只吐出 {extra, album}，已经存到磁盘的就是这个样子。
+      const legacyJson = <String, dynamic>{
+        'extra': {'songmid': 'abc'},
+        'album': '叶惠美',
+        'coverPath': '/api/cover?url=x',
+      };
+
+      final track = PlaylistTrack(
+        musicId: 's1',
+        name: '晴天',
+        singer: '周杰伦',
+        albumName: '叶惠美',
+        sourceCode: MusicSource.wy.code,
+        qualityCode: Quality.k320.code,
+        musicJson: legacyJson,
+      );
+      final entry = track.toQueueEntry(playlistId: 'p1');
+
+      expect(entry, isNotNull);
+      final music = entry!.musicInfo;
+      expect(music, isNotNull);
+      expect(music!.id, 's1');
+      expect(music.name, '晴天');
+      expect(music.singer, '周杰伦');
+      expect(music.source, MusicSource.wy);
+      expect(music.meta.albumName, '叶惠美');
+      expect(music.bestQuality, Quality.k320);
+      expect(music.raw['extra'], {'songmid': 'abc'});
+      expect(QueueItem.fromHistory(entry), isNotNull);
+    });
+
+    test('下载记录里的老数据同样补齐', () {
+      final entry = DownloadHistoryEntry(
+        id: 'h1',
+        musicId: 's1',
+        name: '晴天',
+        singer: '周杰伦',
+        albumName: '叶惠美',
+        sourceCode: MusicSource.wy.code,
+        qualityCode: Quality.k320.code,
+        status: DownloadHistoryStatus.completed,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+        musicJson: const <String, dynamic>{'extra': {'songmid': 'abc'}},
+      );
+
+      expect(entry.musicInfo?.id, 's1');
+      expect(QueueItem.fromHistory(entry), isNotNull);
+    });
+
+    test('没有源信息时不凭空造一首可在线播放的歌', () {
+      final track = PlaylistTrack(
+        musicId: 's1',
+        name: '晴天',
+        singer: '周杰伦',
+        albumName: '叶惠美',
+        sourceCode: MusicSource.wy.code,
+        qualityCode: Quality.k320.code,
+      );
+
+      expect(track.musicInfo, isNull);
+      expect(track.toQueueEntry(playlistId: 'p1'), isNull);
+    });
+  });
+
   test(
     'runtime sends the flat compatibility object to the native bridge',
     () async {
@@ -147,6 +251,23 @@ void main() {
       expect(old, isNot(contains('id')));
     },
   );
+}
+
+MusicInfo _gatewayMusic() {
+  final music = gatewayTrackToMusicInfo(
+    const GatewayTrack(
+      id: 's1',
+      source: 'netease',
+      title: '晴天',
+      artist: '周杰伦',
+      album: '叶惠美',
+      duration: 269,
+      extra: {'songmid': 'abc'},
+      coverPath: '/api/cover?url=x',
+      bitrate: '320',
+    ),
+  );
+  return music!;
 }
 
 MusicInfo _music({

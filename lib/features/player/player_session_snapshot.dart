@@ -351,49 +351,13 @@ MusicInfo? _musicInfoFromJson(Object? value) {
   }
 }
 
+/// 快照里写出的完整 MusicInfo。
+///
+/// 序列化规则由 `MusicInfo.toJson()` 统一负责（结构体字段 + 平台原始字段），
+/// 这里只额外做一次 JSON 深度净化：快照要 `jsonEncode`，里面不能出现
+/// 非有限 double、非字符串 key 这类不可编码的值。
 Map<String, dynamic> _normalizedMusicInfoJson(MusicInfo music) {
-  final raw = normalizePlayerSessionMusicJson(music.raw) ?? const {};
-  final rawMeta = normalizePlayerSessionMusicJson(music.meta.raw) ?? const {};
-  final meta = <String, dynamic>{
-    ...rawMeta,
-    'songId': _jsonSafeScalar(music.meta.songId),
-    'albumName': music.meta.albumName,
-    if (music.meta.picUrl != null) 'picUrl': music.meta.picUrl,
-    if (music.meta.albumId != null)
-      'albumId': _jsonSafeScalar(music.meta.albumId),
-    'qualitys': [
-      for (final option in music.meta.qualitys)
-        {
-          'type': option.type.code,
-          if (option.size != null) 'size': option.size,
-          if (option.hash != null) 'hash': option.hash,
-        },
-    ],
-    if (music.meta.hash != null) 'hash': music.meta.hash,
-    if (music.meta.strMediaMid != null) 'strMediaMid': music.meta.strMediaMid,
-    if (music.meta.metaId != null) 'id': _jsonSafeScalar(music.meta.metaId),
-    if (music.meta.albumMid != null) 'albumMid': music.meta.albumMid,
-    if (music.meta.copyrightId != null) 'copyrightId': music.meta.copyrightId,
-    if (music.meta.lrcUrl != null) 'lrcUrl': music.meta.lrcUrl,
-    if (music.meta.mrcUrl != null) 'mrcUrl': music.meta.mrcUrl,
-    if (music.meta.trcUrl != null) 'trcUrl': music.meta.trcUrl,
-  };
-  return Map<String, dynamic>.unmodifiable({
-    ...raw,
-    'id': music.id,
-    'name': music.name,
-    'singer': music.singer,
-    'source': music.source.code,
-    'interval': music.interval,
-    'meta': Map<String, dynamic>.unmodifiable(meta),
-  });
-}
-
-Object? _jsonSafeScalar(Object? value) {
-  final normalized = _normalizeJsonValue(value);
-  return identical(normalized, _invalidJsonValue)
-      ? value.toString()
-      : normalized;
+  return normalizePlayerSessionMusicJson(music.toJson()) ?? const {};
 }
 
 Object? _normalizeJsonValue(Object? value) {

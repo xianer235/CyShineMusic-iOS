@@ -419,6 +419,12 @@ class _OnlinePlaylistDetailPageState
       playlist,
     );
     final queue = _onlinePlaylistQueue(playlist);
+    // 行 → 队列项的对应按「音源 + 歌曲 id」建索引。
+    // 以前是拿队列项里那份 musicJson 的 `id` 去比：网关来的曲目 raw 里没有
+    // id，永远匹配不上，于是每一行的播放回调都是 null —— 点了毫无反应。
+    final queueByKey = <String, DownloadHistoryEntry>{
+      for (final entry in queue) '${entry.sourceCode}:${entry.musicId}': entry,
+    };
     // 曲目由 provider 直接给到界面，没有单独的回调点，所以在这里判断是否需要
     // 探一批新的。探测本身异步，不阻塞首帧。
     final probes = ref.watch(trackProbeProvider);
@@ -519,10 +525,7 @@ class _OnlinePlaylistDetailPageState
                   itemBuilder: (context, index) {
                     _requestMoreTracksIfNeeded(playlist, index);
                     final music = playlist.tracks[index];
-                    final entry = queue.where((item) {
-                      final json = item.musicJson;
-                      return json != null && json['id'] == music.id;
-                    }).firstOrNull;
+                    final entry = queueByKey['${music.source.code}:${music.id}'];
                     return Center(
                       child: ConstrainedBox(
                         constraints: CarDisplayLayout.contentConstraints(
@@ -1509,11 +1512,4 @@ String _compactCount(int count) {
 String _friendlyError(Object error) {
   final value = error.toString().replaceFirst('Exception: ', '').trim();
   return value.isEmpty ? '歌单加载失败，请稍后重试' : value;
-}
-
-extension _FirstOrNull<T> on Iterable<T> {
-  T? get firstOrNull {
-    final iterator = this.iterator;
-    return iterator.moveNext() ? iterator.current : null;
-  }
 }

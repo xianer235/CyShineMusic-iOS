@@ -38,12 +38,19 @@ class PlaylistTrack {
 
   MusicInfo? get musicInfo {
     final json = musicJson;
+    // 没有源信息就是没有源信息：本地文件靠 localPath 播，
+    // 不能凭空补一首「能在线播」的歌出来。
     if (json == null) return null;
-    try {
-      return MusicInfo.fromJson(json);
-    } catch (_) {
-      return null;
-    }
+    return restoreStoredMusicInfo(
+      json: json,
+      fallbackId: musicId,
+      fallbackName: name,
+      fallbackSinger: singer,
+      fallbackAlbumName: albumName,
+      fallbackSourceCode: sourceCode,
+      fallbackPicUrl: picUrl,
+      fallbackQualityCode: qualityCode,
+    );
   }
 
   String get identityKey {

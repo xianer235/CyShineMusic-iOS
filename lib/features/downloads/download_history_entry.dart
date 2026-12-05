@@ -47,11 +47,18 @@ class DownloadHistoryEntry {
   MusicInfo? get musicInfo {
     final json = musicJson;
     if (json == null) return null;
-    try {
-      return MusicInfo.fromJson(json);
-    } catch (_) {
-      return null;
-    }
+    // 老记录里只存了平台原始片段（缺 id / 歌名 / 音源），用记录自身字段补齐，
+    // 否则这些「下载过但文件丢了」的歌会从队列里消失。
+    return restoreStoredMusicInfo(
+      json: json,
+      fallbackId: musicId,
+      fallbackName: name,
+      fallbackSinger: singer,
+      fallbackAlbumName: albumName,
+      fallbackSourceCode: sourceCode,
+      fallbackPicUrl: picUrl,
+      fallbackQualityCode: qualityCode,
+    );
   }
 
   factory DownloadHistoryEntry.fromJson(Map<String, dynamic> json) {

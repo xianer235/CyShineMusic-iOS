@@ -9,6 +9,8 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:cy_shine_music/core/api/music_api.dart';
+import 'package:cy_shine_music/core/gateway/gateway_models.dart';
+import 'package:cy_shine_music/core/gateway/gateway_track_mapper.dart';
 import 'package:cy_shine_music/core/models/download_capabilities.dart';
 import 'package:cy_shine_music/core/models/enums.dart';
 import 'package:cy_shine_music/core/models/leaderboard_info.dart';
@@ -1172,6 +1174,84 @@ void main() {
     expect(router.routeInformationProvider.value.uri.path, '/player');
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('网关形状的榜单曲目，点某一行就能开播', (tester) async {
+    await _useViewport(tester, const Size(390, 844));
+    final prefs = await _freshPreferences();
+    // 曲目按网关后端的形状构造：raw 里没有 id。以前这类曲目每一行的
+    // 播放回调都是 null，点了只会在原地发呆。
+    final fake = _FakeDiscoveryApi(gatewayShapedTracks: true);
+    final audioHandler = PlayerAudioHandler();
+    late _RecordingPlayerController player;
+    final router = GoRouter(
+      initialLocation: '/discover/leaderboards/netease/1',
+      routes: [
+        GoRoute(
+          path: '/discover/leaderboards/:source/:id',
+          builder: (_, _) => const OnlinePlaylistDetailPage(
+            source: MusicSource.wy,
+            playlistId: '1',
+            kind: OnlineCollectionKind.leaderboard,
+          ),
+        ),
+        GoRoute(path: '/player', builder: (_, _) => const SizedBox.shrink()),
+      ],
+    );
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        musicApiProvider.overrideWithValue(fake),
+        downloadCapabilitiesProvider.overrideWithValue(
+          const AsyncData(
+            DownloadCapabilities(
+              sources: {
+                MusicSource.wy: [Quality.k320],
+              },
+              availableSources: [MusicSource.wy],
+            ),
+          ),
+        ),
+        playerAudioHandlerProvider.overrideWithValue(audioHandler),
+        playerControllerProvider.overrideWith(
+          (ref) => player = _RecordingPlayerController(ref),
+        ),
+      ],
+    );
+    addTearDown(() {
+      container.dispose();
+      router.dispose();
+      unawaited(audioHandler.disposeHandler());
+    });
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(
+            useMaterial3: true,
+            colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+          ),
+          builder: (context, child) =>
+              AppToastOverlay(child: child ?? const SizedBox.shrink()),
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('榜单歌曲 2'));
+    await tester.pumpAndSettle();
+
+    expect(player.playedEntry, isNotNull);
+    // 队列项必须还认得出这首歌：id、音源都在，才算真的能播。
+    expect(player.playedEntry!.musicId, 'wy_2');
+    expect(player.playedEntry!.musicInfo?.id, 'wy_2');
+    expect(player.playedEntry!.musicInfo?.source, MusicSource.wy);
+    expect(player.playedQueue, hasLength(10));
+    expect(router.routeInformationProvider.value.uri.path, '/player');
+    expect(tester.takeException(), isNull);
+  });
 }
 
 class _RecordingPlayerController extends PlayerController {
@@ -1211,6 +1291,7 @@ class _FakeDiscoveryApi extends MusicApi {
     this.detailCoverUrl,
     this.paginateFeatured = false,
     this.detailTrackCount = 10,
+    this.gatewayShapedTracks = false,
   });
 
   final bool delaySearch;
@@ -1219,6 +1300,9 @@ class _FakeDiscoveryApi extends MusicApi {
   final String? detailCoverUrl;
   final bool paginateFeatured;
   final int detailTrackCount;
+
+  /// true 时曲目按网关后端的形状构造（raw 里没有 id），用于覆盖真实链路。
+  final bool gatewayShapedTracks;
   final Completer<SearchResponse> _search = Completer<SearchResponse>();
   final Completer<PlaylistInfo> _detail = Completer<PlaylistInfo>();
   int detailRequests = 0;
@@ -1285,7 +1369,12 @@ class _FakeDiscoveryApi extends MusicApi {
     return board.copyWith(
       previewTracks: [
         for (var index = 1; index <= limit; index++)
-          _music(board.source, index, '榜单歌曲 $index'),
+          _music(
+            board.source,
+            index,
+            '榜单歌曲 $index',
+            gatewayShaped: gatewayShapedTracks,
+          ),
       ],
     );
   }
@@ -1305,7 +1394,12 @@ class _FakeDiscoveryApi extends MusicApi {
       trackCount: detailTrackCount,
       tracks: [
         for (var index = 1; index <= count.clamp(0, detailTrackCount); index++)
-          _music(source, index, '榜单歌曲 $index'),
+          _music(
+            source,
+            index,
+            '榜单歌曲 $index',
+            gatewayShaped: gatewayShapedTracks,
+          ),
       ],
     );
   }
@@ -1332,7 +1426,12 @@ class _FakeDiscoveryApi extends MusicApi {
       trackCount: detailTrackCount,
       tracks: [
         for (var index = 1; index <= loadedCount; index++)
-          _music(source, index, '预览歌曲 $index'),
+          _music(
+            source,
+            index,
+            '预览歌曲 $index',
+            gatewayShaped: gatewayShapedTracks,
+          ),
       ],
     );
     return delayDetail ? _detail.future : Future.value(playlist);
@@ -1394,7 +1493,28 @@ SearchResponse _searchResponse(MusicSource source) => SearchResponse(
   source: source,
 );
 
-MusicInfo _music(MusicSource source, int id, String name) {
+MusicInfo _music(
+  MusicSource source,
+  int id,
+  String name, {
+  bool gatewayShaped = false,
+}) {
+  if (gatewayShaped) {
+    // 网关后端给的曲目：结构体字段齐全，但 raw 里只有平台片段（没有 id）。
+    // 歌单/榜单队列表的每一行都靠这份 JSON 复原歌曲，raw 少东西就会整行播不了。
+    return gatewayTrackToMusicInfo(
+      GatewayTrack(
+        id: '${source.code}_$id',
+        source: gatewaySourceCode(source),
+        title: name,
+        artist: '测试歌手',
+        album: '测试专辑',
+        duration: 200,
+        bitrate: '320',
+        extra: {'mid': '$id'},
+      ),
+    )!;
+  }
   return MusicInfo.fromJson({
     'id': '${source.code}_$id',
     'name': name,
