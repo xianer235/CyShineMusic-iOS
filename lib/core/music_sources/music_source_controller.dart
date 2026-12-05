@@ -415,7 +415,14 @@ class MusicSourceController extends AsyncNotifier<MusicSourceState> {
       state = AsyncData(next);
       await _store.save(next);
     } catch (error) {
-      await _runtime.disposeRuntime();
+      // 释放运行时本身也可能抛错（例如宿主缺少原生实现）。它既不该盖住原始
+      // 失败原因，也不该让 activatingId 停在原地——否则界面上的进度圈会一直
+      // 转下去，用户既看不到错误也点不了按钮。
+      try {
+        await _runtime.disposeRuntime();
+      } catch (_) {
+        // 释放失败时继续走后续的状态清理。
+      }
       final failed = record.copyWith(lastError: error.toString());
       final next = current.copyWith(
         records: _replace(current.records, failed),

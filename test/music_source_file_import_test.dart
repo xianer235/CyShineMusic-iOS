@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:cy_shine_music/core/api/api_client.dart';
+import 'package:cy_shine_music/core/api/dio_factory.dart';
 import 'package:cy_shine_music/core/music_sources/music_source_controller.dart';
 import 'package:cy_shine_music/core/music_sources/music_source_store.dart';
 import 'package:cy_shine_music/core/services/storage_browser_service.dart';
@@ -7,6 +9,7 @@ import 'package:cy_shine_music/core/storage/settings_store.dart';
 import 'package:cy_shine_music/features/music_sources/music_source_page.dart';
 import 'package:cy_shine_music/features/settings/widgets/storage_folder_picker_sheet.dart';
 import 'package:cy_shine_music/features/shell/shell_toolbar_visibility.dart';
+import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -66,6 +69,12 @@ void main() {
         sharedPreferencesProvider.overrideWithValue(prefs),
         storageBrowserServiceProvider.overrideWithValue(const _TestBrowser()),
         musicSourceStoreProvider.overrideWithValue(store),
+        // flutter test 跑在 dart VM 上，macOS 分支会走 native_dio_adapter
+        // 的 cupertino_http FFI，而测试进程没有这个原生库，构造即抛异常。
+        // 音源激活会间接创建网络客户端，这里固定成纯 Dart 的 IO 适配器。
+        apiClientProvider.overrideWithValue(
+          createDio(BaseOptions(), adapterMode: NetworkAdapterMode.io),
+        ),
       ],
     );
     messenger.setMockMethodCallHandler(_browserChannel, (call) async {
@@ -137,19 +146,17 @@ void main() {
       await tester.tap(find.text('U盘'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('音源.JS'));
-      // Let real filesystem I/O and the widget test's fake event loop both run.
-      for (var attempt = 0; attempt < 100; attempt++) {
+      // 导入成功后页面会自动激活该音源：读脚本、校验运行时都要真实 I/O。
+      // 判定依据必须是 activatingId 归零（转圈消失），只看 enabledIds 会漏掉
+      // 激活中途的状态，进而让后面的 pumpAndSettle 卡在无限旋转的进度条上。
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (DateTime.now().isBefore(deadline)) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)),
         );
         await tester.pump();
-        if (container
-            .read(musicSourceControllerProvider)
-            .requireValue
-            .enabledIds
-            .isNotEmpty) {
-          break;
-        }
+        final state = container.read(musicSourceControllerProvider).requireValue;
+        if (state.activatingId == null && state.enabledIds.isNotEmpty) break;
       }
       await tester.pumpAndSettle();
       final state = container.read(musicSourceControllerProvider).requireValue;
