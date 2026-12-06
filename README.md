@@ -5,12 +5,14 @@
 > 本分支（`ios`）把它移植到了 iOS：11 个 Android-only 原生的 MethodChannel 全部 1:1 复刻，
 > Dart 业务层几乎原样复用。
 >
-> **⬇️ 下载已构建好的未签名 IPA：[Releases → 最新版](https://github.com/chenweitian423/CyShineMusic-iOS/releases/latest)**
+> 本仓（iOS 分支）：**<https://github.com/xianer235/CyShineMusic-iOS>** —— 构建、Issue、Release 都在这里。
+>
+> **⬇️ 下载已构建好的未签名 IPA：[Releases → 最新版](https://github.com/xianer235/CyShineMusic-iOS/releases/latest)**
 >
 > 安装：下载 IPA → 用 **AltStore / SideStore** 侧载（免费证书 7 天有效）→
 > 设置 → 通用 → VPN与设备管理 信任证书。
 >
-> **要求 iOS 16.2+**（实时活动 API 的下限）。iOS 版本号**独立编号**（当前 `2.0.0`，
+> **要求 iOS 16.2+**（实时活动 API 的下限）。iOS 版本号**独立编号**（当前 `2.0.11`，
 > 与上游 Android 的 1.0.8 无关），每次出包的构建号都会递增。
 >
 > 已支持**灵动岛 / 锁屏实时活动 / 桌面小组件**。两个使用前提：
@@ -23,7 +25,7 @@
 >
 > 构建与踩坑说明：[`ios/README-IOS.md`](./ios/README-IOS.md) ·
 > 内部技术文档：[`recon/IOS-PORT-INTERNALS.md`](./recon/IOS-PORT-INTERNALS.md) ·
-> CI 出包：[Actions → iOS Build](./actions/workflows/ios-build.yml)
+> CI 出包：[Actions → iOS Build](https://github.com/xianer235/CyShineMusic-iOS/actions/workflows/ios-build.yml)
 >
 > 以下为上游 README 原文（Android）。
 
@@ -36,7 +38,7 @@
   <p>
     <a href="https://github.com/KevinllBin/CyShineMusic"><strong>项目主页</strong></a>
     ·
-    <a href="https://github.com/KevinllBin/CyShineMusic/issues">问题反馈</a>
+    <a href="https://github.com/xianer235/CyShineMusic-iOS/issues">问题反馈</a>
   </p>
   <p>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="MIT License"></a>
@@ -155,7 +157,7 @@ lib/
 
 ## 贡献
 
-欢迎通过 [Issues](https://github.com/KevinllBin/CyShineMusic/issues) 提交问题或建议，也可以直接发起 Pull Request。提交前请至少运行：
+欢迎通过 [Issues](https://github.com/xianer235/CyShineMusic-iOS/issues) 提交问题或建议，也可以直接发起 Pull Request。提交前请至少运行：
 
 ```powershell
 flutter analyze

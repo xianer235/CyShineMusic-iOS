@@ -183,9 +183,10 @@ Release 说明里的「本次变更」是自动从上一个 `ios-v*` tag 算出�
 ## 4. 当前状态（构建前务必先看）
 
 **编译链路已在 GitHub Actions（macOS runner）上完整跑通并产出未签名 IPA。**
-仓库：`https://github.com/chenweitian423/CyShineMusic-iOS`，分支 `ios`。
+仓库：`https://github.com/xianer235/CyShineMusic-iOS`，分支 `ios`。
+（`upstream` 指向上游 `chenweitian423/CyShineMusic-iOS`，只用来同步，构建与发版只认本仓。）
 Actions → `iOS Build (unsigned IPA)` → artifact `CyShineMusic-unsigned-ipa`。
-产物约 **11.9 MB**，已核实内嵌 `bass / bassflac / bassape / bassopus / basswv / bassdsd`
+产物约 **16 MB**（随版本浮动），已核实内嵌 `bass / bassflac / bassape / bassopus / basswv / bassdsd`
 与三个插件 framework，`music_source_preload.js`、15 个备用图标、Info.plist 各项均正确。
 
 已实现的功能面：

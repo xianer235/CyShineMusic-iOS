@@ -16,8 +16,9 @@ MainActivity.kt 里。
 因为**通道契约保持不变**，所以移植策略是「换原生实现，不动 Dart」，极大降低与上游 rebase 的冲突面。
 
 **编译状态：已在 GitHub Actions（macos-latest）上完整跑通并产出未签名 IPA。**
-远程仓库 `chenweitian423/CyShineMusic-iOS` 分支 `ios`，最新成功 run `38908158309`，
-产物 `ios-v2.0.1 (build 17)`，15,769,066 B，md5 `8b1d9f65107c1ccb518bf9f62a8235df`。
+远程仓库 `xianer235/CyShineMusic-iOS` 分支 `ios`（`upstream` 为上游 `chenweitian423/CyShineMusic-iOS`，仅同步用）。
+最新一次成功发版：`ios-v2.0.11`（2026-12-06），run `47587110597`，
+产物 `CyShineMusic-2.0.11-unsigned.ipa`，16,491,789 B，由 tag 推送后 CI 自动发布到 Release。
 已核实内嵌 `bass/bassflac/bassape/bassopus/basswv/bassdsd` 六个 BASS framework、
 `bass_player/music_source_runtime/music_home_widget` 三个插件 framework、
 `music_source_runtime.framework/music_source_preload.js`、
@@ -760,12 +761,19 @@ assets/app_icons/classic.png        1024x1024，唯一源文件（正方形、�
 
 | 渠道 | 地址 | 说明 |
 |---|---|---|
-| **GitHub Release（推荐，用户可见）** | https://github.com/chenweitian423/CyShineMusic-iOS/releases/latest | 附件 `CyShineMusic-unsigned.ipa`，仓库首页右侧 Releases 直接可见 |
+| **GitHub Release（推荐，用户可见）** | https://github.com/xianer235/CyShineMusic-iOS/releases/latest | 附件 `CyShineMusic-<版本号>-unsigned.ipa`，仓库首页右侧 Releases 直接可见 |
 | Actions Artifact | Actions → 选运行 → 页面最底部 Artifacts | 保留 14 天；`CyShineMusic-unsigned-ipa.zip` 解开是同一个 ipa |
 | 本地副本 | `F:\codex项目\音乐源播放器\dist\CyShineMusic-unsigned.ipa` | 与 Release 附件逐字节一致 |
 
-**发新版本的流程**：CI 出包 → 下载 artifact → 取 `.ipa` →
-`gh release create <tag> <ipa路径> -R chenweitian423/CyShineMusic-iOS -t "<标题>" -F <说明文件> --latest`。
+**发新版本的流程**（`tool/release-ios.sh` 已自动化，push 带 `ios-v*` 的 tag 后 CI 自己发 Release）：
+改 `tool/ios_version.txt` → `bash tool/release-ios.sh <版本号>`。
+
+手工兜底：CI 出包 → 下载 artifact → 取 `.ipa` →
+`gh release create <tag> <ipa路径> -R xianer235/CyShineMusic-iOS -t "<标题>" -F <说明文件> --latest`。
+
+> ⚠ 本仓有两个 remote：`origin` = `xianer235/CyShineMusic-iOS`（本仓），
+> `upstream` = `chenweitian423/CyShineMusic-iOS`（上游）。`gh` 默认会解析到 `upstream`，
+> 所以一切 `gh` 命令都要显式带 `-R xianer235/CyShineMusic-iOS`。
 
 ---
 
@@ -785,16 +793,17 @@ assets/app_icons/classic.png        1024x1024，唯一源文件（正方形、�
 CI 有一步 `Resolve iOS version` 会校验内容必须是 `x` / `x.y` / `x.y.z`，
 写错直接失败，不会产出「版本号为空」的包。
 
-**注意：Release 是手动发的。** `ios-build.yml` 只负责出包 + 上传 artifact，
-发 Release 使用的是（`.github/workflows/release.yml` 是上游的 Android 流程，已停用自动触发）：
+**注意：Release 已自动化。** 推 `ios-v<版本>` tag 后 `ios-build.yml` 会编译、出包并
+自动创建/更新 Release（附 IPA）。下面这套命令只作**手工兜底**用
+（`.github/workflows/release.yml` 是上游的 Android 流程，已停用自动触发）：
 
 ```bash
 cd CyShineMusic-iOS
-gh run download -R chenweitian423/CyShineMusic-iOS <run_id> \
+gh run download -R xianer235/CyShineMusic-iOS <run_id> \
   -n CyShineMusic-unsigned-ipa -D <临时目录>
 cp <临时目录>/CyShineMusic-unsigned.ipa ../dist/
 cd .. && md5sum dist/CyShineMusic-unsigned.ipa     # 记下大小与 md5
-gh release create -R chenweitian423/CyShineMusic-iOS ios-v<版本> \
+gh release create -R xianer235/CyShineMusic-iOS ios-v<版本> \
   --title "栖弦 iOS v<版本> (build <n>) · <一句话>" --latest \
   -F - dist/CyShineMusic-unsigned.ipa <<'EOF'
 ...发版说明...
@@ -1000,6 +1009,6 @@ nowPlaying=有9项 标题=有 歌手=有 速率=1.0 封面=有
 **关键路径（新会话从这里开始）**
 
 1. 读 `F:\codex项目\音乐源播放器\HANDOFF.md` 顶部「⚡ 启动包」
-2. 若要动 Swift → 改完 push，`gh run watch -R chenweitian423/CyShineMusic-iOS <run_id>` 等 macOS runner
+2. 若要动 Swift → 改完 push，`gh run watch -R xianer235/CyShineMusic-iOS <run_id>` 等 macOS runner
 3. 出包后手动发 Release（第 11 节的命令序列），并更新 `tool/ios_version.txt`
 4. 每次都要刷新 HANDOFF 顶部快照 + 追加当日 `.workbuddy/memory/` 日志
