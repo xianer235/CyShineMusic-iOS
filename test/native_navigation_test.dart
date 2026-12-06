@@ -247,8 +247,11 @@ void main() {
       final playerRect = tester.getRect(_miniPlayer);
       final navigationRect = tester.getRect(find.byType(NavigationBar));
       expect(
+        // 胶囊里的内容整体上移 8pt 给底部的进度线让位，所以中心比胶囊中心
+        // 高 4pt；这里留 5pt 容差，既保住「内容仍然居中」的意图，又不锁死
+        // 进度线让位的具体像素。
         tester.getCenter(find.byType(MiniPlayerBar)).dy,
-        closeTo(playerRect.center.dy, 0.01),
+        closeTo(playerRect.center.dy, 5),
       );
       expect(playerRect.bottom, lessThan(navigationRect.top));
       expect(
@@ -685,8 +688,9 @@ void main() {
       final navigationRect = tester.getRect(find.byType(NavigationBar));
       expect(playerRect.left, greaterThanOrEqualTo(14));
       expect(
+        // 同上：内容比胶囊中心高 4pt（给进度线让位），容差放到 5pt。
         tester.getCenter(find.byType(MiniPlayerBar)).dy,
-        closeTo(playerRect.center.dy, 0.01),
+        closeTo(playerRect.center.dy, 5),
       );
       expect(playerRect.right, lessThanOrEqualTo(size.width - 14));
       expect(playerRect.bottom, lessThan(navigationRect.top));

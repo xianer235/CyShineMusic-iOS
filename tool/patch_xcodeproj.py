@@ -45,6 +45,9 @@ RUNNER_SOURCES = [
     # App 内的「日志」页，否则 Release 包上只能看到 NSLog（用户看不到）。
     ("CyShineNativeLog.swift", "CyShineNativeLog.swift"),
     ("CyShineLiveActivityBridge.swift", "CyShineLiveActivityBridge.swift"),
+    # 锁屏 / 控制中心的「正在播放」资格兜底：音频会话校正 + 主信息补写。
+    # 与桥接分工见该文件头部注释（卡片仍由 audio_service 单一写入）。
+    ("CyShineNowPlaying.swift", "CyShineNowPlaying.swift"),
     # 与 Widget Extension 共享的属性定义：两边必须编译同一份源码，
     # 否则 ActivityAttributes 类型不匹配，系统匹配不到已启动的活动。
     ("CyShineActivityAttributes.swift",

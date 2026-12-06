@@ -152,6 +152,23 @@ final class CyShineLiveActivityBridge: NSObject {
       // 两个写入方都去动 nowPlayingInfo，会出现「停了又回来」的幽灵卡片。
       result(nil)
 
+    // ★ 锁屏 / 控制中心的「正在播放」资格自检 + 主信息兜底。
+    //
+    //   卡片本身仍由 audio_service 写（单一写入方），这里只做两件它做不到的事：
+    //   ① 把音频会话校正成非混音的 .playback 并激活（苹果规定这是成为
+    //      Now Playing App 的前提之一）；
+    //   ② 它一个字都没写进来时，用同一份播放载荷补一条完整字典。
+    //   正常路径下（标题与时长都在）它一行都不动。详见 CyShineNowPlaying.swift。
+    case "ensureNowPlaying":
+      guard let args = call.arguments as? [String: Any] else {
+        result(FlutterError(code: "INVALID_ARGS", message: "缺少参数", details: nil))
+        return
+      }
+      let mix = (args["mixWithOthers"] as? Bool) ?? false
+      var out = CyShineNowPlaying.ensure(args, mixWithOthers: mix)
+      out["queueApplied"] = supplementQueueInfo(args)
+      result(out)
+
     // ★ 只补队列字段，不写整张卡片。
     //
     //   卡片本身（标题 / 歌手 / 时长 / 封面 / 进度 / 播放态）由 audio_service
@@ -414,7 +431,7 @@ final class CyShineLiveActivityBridge: NSObject {
     do {
       activity = try Activity.request(
         attributes: attributes,
-        content: ActivityContent(state: payload, staleDate: nil),
+        content: ActivityContent(state: payload, staleDate: Self.staleDate(for: payload)),
         pushType: nil
       )
     } catch {
@@ -455,11 +472,26 @@ final class CyShineLiveActivityBridge: NSObject {
       return
     }
     let payload = Self.payload(from: args)
-    let content = ActivityContent(state: payload, staleDate: nil)
+    let content = ActivityContent(state: payload, staleDate: Self.staleDate(for: payload))
     Task { @MainActor in
       await activity.update(content)
     }
     writeSharedState(args: args, artworkPath: payload.artworkPath)
+  }
+
+  /// 实时活动的「过期时刻」。
+  ///
+  /// Apple 要求给一个 staleDate：过了这个点系统会把活动标成过期（锁屏上仍留着，
+  /// 直到 8 小时的硬上限）。以前给的是 nil —— App 崩溃或被系统杀掉后，灵动岛会
+  /// 永远挂在上一首歌上，用户只能手动划掉。按「剩余时长 + 5 分钟」算，
+  /// 时长未知（直播 / 还没解析出来）就保守给一小时。
+  private static func staleDate(
+    for state: CyShineActivityAttributes.ContentState
+  ) -> Date {
+    let now = Date()
+    guard state.durationMs > 0 else { return now.addingTimeInterval(3600) }
+    let remainMs = max(0, state.durationMs - state.positionMs)
+    return now.addingTimeInterval(Double(remainMs) / 1000 + 300)
   }
   private func endActivity(policy: ActivityUIDismissalPolicy) {
     guard let activity else { return }

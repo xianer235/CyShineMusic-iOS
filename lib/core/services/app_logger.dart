@@ -109,15 +109,18 @@ class AppLogger {
     }
   }
 
-  /// ★ 判断「Widget 扩展有没有被系统加载」（仅 iOS）。
+  /// ★ 灵动岛 / 桌面小组件的环境自检（仅 iOS）。
   ///
-  /// 这是灵动岛不显示时**最关键**的一个判据。`.appex` 文件在不在包里，
-  /// 与 iOS 有没有加载它是两件事 —— 侧载重签若没给嵌套的 `.appex` 单独签名，
-  /// 文件还在、系统却不加载，此时 `Activity.request` 照样成功返回，
-  /// 但屏幕上什么都不出现。
+  /// 判读顺序写在原生侧（`CyShineNativePlugin.widgetStatus`）：
+  ///   ① 扩展在不在包内 → 不在就是出包方式的问题（`flutter run` 的调试包
+  ///      永远没有扩展，只有 `tool/build-ipa.sh` / CI 会塞进 PlugIns）；
+  ///   ② 系统「实时活动」开关 → 关着就永远不显示；
+  ///   ③ 有没有已发起的活动 → 0 个说明还没播过歌。
+  /// 三条都过了仍看不到灵动岛，才是「扩展没被系统加载」（侧载重签没给
+  /// `.appex` 单独签名）。
   ///
-  /// 判据：`extensionLoaded=false` ⇒ 扩展没被加载，问题在签名/安装方式，
-  /// 不在 ActivityKit 代码。
+  /// ⚠ 桌面小组件的「实例数」只表示用户有没有把它加到桌面，
+  /// **不能**当成扩展加载与否的判据（曾经的误判就是这么来的）。
   static Future<void> logIosWidgetStatus(String reason) async {
     if (!Platform.isIOS) return;
     try {
@@ -128,14 +131,15 @@ class AppLogger {
         await write('widget-status', 'reason=$reason 无返回');
         return;
       }
-      final loaded = data['extensionLoaded'] == true;
       final onDisk = data['extensionOnDisk'] == true;
+      final onHomeScreen = data['widgetOnHomeScreen'] == true;
       final kinds = (data['widgetKinds'] as List?)?.join(',') ?? '—';
       await write(
         'widget-status',
-        'reason=$reason 扩展${onDisk ? "在包内" : "缺失"} '
-            '系统加载=${loaded ? "是" : "否⚠"} '
-            '小组件数=${data['widgetConfigCount'] ?? '?'} kinds=$kinds '
+        'reason=$reason 扩展${onDisk ? "在包内" : "缺失⚠"} '
+            '桌面实例=${data['widgetConfigCount'] ?? '?'}'
+            '${onHomeScreen ? '' : '（0 只说明没加到桌面，不代表扩展坏了）'} '
+            'kinds=$kinds '
             '活动数=${data['activityCount'] ?? '?'} '
             '实时活动开关=${data['liveActivitiesEnabled'] ?? '?'} '
             '| ${data['verdict'] ?? ''}',

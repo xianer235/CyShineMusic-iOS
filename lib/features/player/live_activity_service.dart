@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/services/app_logger.dart';
+import '../../core/storage/settings_store.dart';
 import '../../core/ui/cover_image_source.dart';
 import 'player_audio_handler.dart';
 import 'player_controller.dart';
@@ -172,6 +173,10 @@ class LiveActivityService {
     // ★ 锁屏/控制中心的播放卡片由 MPNowPlayingInfoCenter 驱动，与实时活动
     //   （灵动岛）是两套机制。卡片不该被「实时活动」开关挡住，所以先无条件写。
     unawaited(() async {
+      // 先做一次「能不能成为 Now Playing App」的自检：会话类别、远程命令、
+      // 主信息是否写进来了。正常情况下 audio_service 已经写好，这一步只读；
+      // 它没写成功时由原生侧用同一份数据补一条，锁屏卡片不至于整片空白。
+      await _ensureNowPlaying(force: changed);
       await _pushNowPlaying(force: changed);
       if (changed) {
         await AppLogger.logIosMediaSession('track-change');
@@ -191,6 +196,7 @@ class LiveActivityService {
       _end();
       return;
     }
+    unawaited(_ensureNowPlaying());
     unawaited(_pushNowPlaying());
     if (!_available) {
       unawaited(_ensureAvailable());
@@ -300,6 +306,91 @@ class LiveActivityService {
 
   String? _nowPlayingSignature;
 
+  /// 上一次「Now Playing 资格自检」的时间，用来把通道调用节流到 3 秒一次。
+  DateTime? _nowPlayingCheckedAt;
+  String? _nowPlayingReportSignature;
+
+  /// 系统播放（锁屏 / 控制中心）的资格自检。
+  ///
+  /// 苹果的三条硬性前提（见 ios/Runner/CyShineNowPlaying.swift 头部）：
+  /// 非混音的音频会话、至少一条远程命令、`MPNowPlayingInfoCenter` 里有主信息。
+  /// 这两条主要靠 audio_service（单一写入方）；这里只做它做不到的两件事：
+  /// 听说会话被改坏了就校正回来，以及它一个字都没写进来时补一条。
+  ///
+  /// 节流到 3 秒：播放状态变化本来就不密，再密也没必要每次都过一遍通道。
+  Future<void> _ensureNowPlaying({bool force = false}) async {
+    if (!Platform.isIOS) return;
+    final now = DateTime.now();
+    final checkedAt = _nowPlayingCheckedAt;
+    if (!force &&
+        checkedAt != null &&
+        now.difference(checkedAt) < const Duration(seconds: 3)) {
+      return;
+    }
+    _nowPlayingCheckedAt = now;
+    final payload = _payload();
+    if (payload == null) return;
+    final mix = _ref.read(settingsProvider).allowMixWithOthers;
+    try {
+      final result = await _channel
+          .invokeMapMethod<String, dynamic>('ensureNowPlaying', {
+            ...payload,
+            'mixWithOthers': mix,
+          })
+          .timeout(const Duration(seconds: 2));
+      await _reportNowPlaying(result, payload);
+    } on MissingPluginException {
+      // 旧包没有这个方法：静默跳过，不影响播放。
+    } catch (error) {
+      await AppLogger.write('now-playing', '资格自检失败: $error');
+    }
+  }
+
+  /// 把自检结果落成一行日志 —— **只记值得看的情况**，否则每次状态变化都刷。
+  Future<void> _reportNowPlaying(
+    Map<String, dynamic>? result,
+    Map<String, dynamic> payload,
+  ) async {
+    if (result == null) return;
+    final written = result['written'] == true;
+    final commands = (result['commands'] as num?)?.toInt();
+    final reason = result['reason']?.toString();
+    final mixBlocked = reason == 'mixWithOthers';
+    final noCommands = commands == 0;
+    if (!written && !mixBlocked && !noCommands) return;
+
+    final signature = [
+      payload['trackId'],
+      written,
+      commands,
+      reason,
+    ].join('|');
+    if (signature == _nowPlayingReportSignature) return;
+    _nowPlayingReportSignature = signature;
+
+    if (mixBlocked) {
+      await AppLogger.write(
+        'now-playing',
+        '设置里开着「允许与其他 App 同时播放」：系统不会把本 App 当成正在播放的 App，'
+            '锁屏 / 控制中心不显示卡片。这是系统行为，关掉该开关即可',
+      );
+      return;
+    }
+    if (written) {
+      await AppLogger.write(
+        'now-playing',
+        'audio_service 没有写入锁屏主信息，已用同一份播放数据补写'
+            '（会话=${result['session']} 远程命令=${commands ?? '?'}项 '
+            '封面=${result['artwork'] == true ? '有' : '无'}）',
+      );
+      return;
+    }
+    await AppLogger.write(
+      'now-playing',
+      '远程命令 0 项：audio_service 还没接管播放，系统不会给锁屏 / 控制中心卡片',
+    );
+  }
+
   /// 只补 `MPNowPlayingInfoCenter` 里 audio_service 不写的两个队列字段。
   ///
   /// 卡片本身（标题 / 歌手 / 专辑 / 时长 / 封面 / 进度 / 播放态）全部由
@@ -365,6 +456,8 @@ class LiveActivityService {
     // 锁屏卡片的去重签名也要清掉，否则下次播放同一首歌时会因为
     // 「签名没变」而不再写 nowPlayingInfo，卡片就停在停止态。
     _nowPlayingSignature = null;
+    _nowPlayingCheckedAt = null;
+    _nowPlayingReportSignature = null;
     // ★ 不管灵动岛有没有起来都要通知原生：原生会顺带结束实时活动。
     unawaited(
       _channel.invokeMethod<void>('end').catchError((Object error) async {

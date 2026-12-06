@@ -9,6 +9,7 @@ import '../../player/player_controller.dart';
 import '../player_pull_scope.dart';
 import '../shell_navigation.dart';
 import 'mini_player_bar.dart';
+import 'mini_player_progress.dart';
 import 'toolbar_capsule.dart';
 
 // Swipe-to-skip feedback: the finger scrubs the capsule contents sideways
@@ -162,11 +163,37 @@ class _FloatingPlayerBarState extends ConsumerState<FloatingPlayerBar>
               borderRadius: BorderRadius.circular(999),
               child: AnimatedBuilder(
                 animation: _shift,
-                child: MiniPlayerBar(
-                  width: widget.width - 10,
-                  height: widget.height,
-                  onOpenPlayer: () =>
-                      navigateShellTo(context, widget.routeLocation, '/player'),
+                child: Stack(
+                  children: [
+                    // 内容整体上移 8pt，给底部的进度线让位 —— 否则拖动热区会
+                    // 压到播放键的下缘，从按键底部横向拖动会变成拖进度而不是切歌。
+                    Positioned.fill(
+                      bottom: 8,
+                      child: MiniPlayerBar(
+                        width: widget.width - 10,
+                        height: widget.height,
+                        onOpenPlayer: () => navigateShellTo(
+                          context,
+                          widget.routeLocation,
+                          '/player',
+                        ),
+                      ),
+                    ),
+                    // 与「浮层 Dock」那条一致：3pt 细线 + 12pt 热区，
+                    // 左右拖动跳转、轻点仍然打开播放页（见 MiniPlayerProgressBar）。
+                    // 左右内缩大一点是给胶囊圆角让位，否则两端会被裁成斜口。
+                    Positioned(
+                      left: 14,
+                      right: 14,
+                      bottom: 0,
+                      height: 12,
+                      child: const MiniPlayerProgressBar(
+                        key: ValueKey('floating-progress'),
+                        hitHeight: 12,
+                        bottomInset: 5,
+                      ),
+                    ),
+                  ],
                 ),
                 builder: (context, child) {
                   final progress = (_shift.value.abs() / _swipeExitExtent)

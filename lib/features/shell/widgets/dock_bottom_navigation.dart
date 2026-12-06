@@ -11,6 +11,7 @@ import '../player_pull_scope.dart';
 import '../player_transition.dart';
 import '../shell_navigation.dart';
 import '../shell_route_utils.dart';
+import 'mini_player_progress.dart';
 import 'toolbar_action.dart';
 import 'toolbar_metrics.dart';
 
@@ -605,12 +606,20 @@ class _DockPlayerStripState extends ConsumerState<_DockPlayerStrip> {
               ),
               // 进度条左右内缩一段：贴着胶囊底边画会被圆角裁掉两端，
               // 看起来像"没有进度条"。
+              //
+              // 16pt 高的是**热区**，看得见的线仍然只有 3pt（见
+              // MiniPlayerProgressBar）：细线手指按不准，但热区不能画出来。
+              // 这里只注册横向拖动，点播放条其它位置仍然是打开播放页。
               Positioned(
-                left: 12,
-                right: 12,
-                bottom: 2,
-                height: 2.5,
-                child: _DockProgressLine(),
+                left: 4,
+                right: 4,
+                bottom: 0,
+                height: 16,
+                child: MiniPlayerProgressBar(
+                  key: const ValueKey('dock-progress'),
+                  bottomInset: 2,
+                  horizontalInset: 8,
+                ),
               ),
             ],
           ),
@@ -621,47 +630,8 @@ class _DockPlayerStripState extends ConsumerState<_DockPlayerStrip> {
   }
 }
 
-/// 底部进度线：已播部分实色，其余留一条淡轨。
-/// 收起成小胶囊时也在，既能看出播到哪儿，也提示「这条是播放器」。
-class _DockProgressLine extends ConsumerWidget {
-  const _DockProgressLine();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
-    final progress = ref.watch(
-      playerControllerProvider.select((state) {
-        final durationMs = state.duration.inMilliseconds;
-        if (!state.hasTrack || durationMs <= 0) return 0.0;
-        return (state.position.inMilliseconds / durationMs)
-            .clamp(0.0, 1.0)
-            .toDouble();
-      }),
-    );
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(2),
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: ColoredBox(
-              color: scheme.onSurfaceVariant.withValues(alpha: 0.16),
-            ),
-          ),
-          if (progress > 0)
-            FractionallySizedBox(
-              widthFactor: progress,
-              child: ColoredBox(
-                color: scheme.primary.withValues(
-                  alpha: scheme.brightness == Brightness.light ? 0.78 : 0.9,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
+/// 底部进度线改由 [MiniPlayerProgressBar] 承担：视觉上仍是同一条细线，
+/// 但多了「左右拖动跳转」的能力（见那个文件头部的说明）。
 class _DockIconButton extends StatelessWidget {
   const _DockIconButton({
     required this.tooltip,

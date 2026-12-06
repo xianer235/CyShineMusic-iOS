@@ -857,17 +857,20 @@ final class CyShineAppTaskChannel {
     }
   }
 
-  /// ★ 判断「Widget 扩展到底有没有被系统加载」—— 这是灵动岛不显示时最关键的一个问题。
+  /// 灵动岛 / 桌面小组件的环境自检，给 App 内「日志」页一条可判读的结论。
   ///
-  ///   为什么必须用 `WidgetCenter.getCurrentConfigurations`：
-  ///   扩展的 `.appex` 文件**在不在包里**，和 iOS**有没有加载它**，是两件事。
-  ///   侧载重签时如果没给嵌套的 .appex 单独签名，文件还在、系统却不会加载它 ——
-  ///   此时 `Activity.request` 依然会**成功返回**（ActivityKit 不校验扩展存在），
-  ///   但屏幕上什么都不会出现。这正是我们观察到的现象：
-  ///     日志里 `活动已发起 id=...`，但锁屏与灵动岛都没有卡片。
+  ///   ★ 这里**不能**拿 `WidgetCenter.getCurrentConfigurations` 是否为空来判断
+  ///     「扩展有没有被加载」—— 它返回的是**已经加到桌面上的小组件实例**。
+  ///     一个都没加时它同样是空数组，扩展本身完全正常（上一版据此报
+  ///     「扩展未被系统加载⚠」，把人引去查签名，方向是错的）。
   ///
-  ///   `getCurrentConfigurations` 返回空数组 ⇒ 系统手里没有任何来自本 App 的小组件
-  ///   ⇒ 扩展没被加载，问题不在 ActivityKit 而在签名/安装。
+  ///   真正能判读的是三件事：
+  ///     ① `.appex` 在不在包里 —— 不在就是出包流程的问题
+  ///        （`flutter run` 的调试包永远没有扩展，只有 build-ipa.sh / CI 会塞进去）；
+  ///     ② 系统「实时活动」开关是不是关着；
+  ///     ③ `Activity.activities` 里有没有活动 —— 一个都没有说明还没播过歌。
+  ///   三条都过了、活动也发起了，灵动岛仍不出现，才是「扩展没被系统加载」
+  ///   （侧载重签没给 `.appex` 单独签名），那时才该去查签名。
   private func widgetStatus(_ result: @escaping FlutterResult) {
     let app = Bundle.main
     let appId = app.bundleIdentifier ?? "?"
@@ -904,16 +907,30 @@ final class CyShineAppTaskChannel {
         count = list.count
         out["widgetConfigCount"] = list.count
         out["widgetKinds"] = list.map { $0.kind }
-        out["extensionLoaded"] = !list.isEmpty
+        out["widgetOnHomeScreen"] = !list.isEmpty
       case .failure(let error):
         out["widgetConfigCount"] = -1
-        out["extensionLoaded"] = false
+        out["widgetOnHomeScreen"] = false
         out["configError"] = "\(error)"
       }
-      let loaded = (out["extensionLoaded"] as? Bool) ?? false
-      out["verdict"] = loaded
-        ? "扩展已被系统加载（\(count) 个小组件）"
-        : "扩展未被系统加载⚠ —— 侧载重签多半没给 .appex 单独签名"
+
+      let onDisk = (out["extensionOnDisk"] as? Bool) ?? false
+      let enabled = (out["liveActivitiesEnabled"] as? Bool) ?? false
+      let activities = (out["activityCount"] as? Int) ?? 0
+      if !onDisk {
+        out["verdict"] =
+          "扩展不在包内：调试直装（flutter run）永远没有扩展，"
+          + "要用 build-ipa.sh 出包再侧载"
+      } else if !enabled {
+        out["verdict"] = "系统「实时活动」开关是关的（设置 → 栖弦 → 实时活动）"
+      } else if activities == 0 {
+        out["verdict"] = "扩展在包内、开关也开着，但还没发起过活动（先播一首歌）"
+      } else {
+        out["verdict"] =
+          "活动已发起（\(activities) 个）却看不到灵动岛 ⇒ 扩展未被系统加载，"
+          + "侧载重签多半没给 .appex 单独签名。桌面小组件实例数=\(count) 只说明"
+          + "有没有加到桌面，不代表扩展坏了"
+      }
       DispatchQueue.main.async { result(out) }
     }
   }
