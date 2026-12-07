@@ -48,6 +48,9 @@ RUNNER_SOURCES = [
     # 锁屏 / 控制中心的「正在播放」资格兜底：音频会话校正 + 主信息补写。
     # 与桥接分工见该文件头部注释（卡片仍由 audio_service 单一写入）。
     ("CyShineNowPlaying.swift", "CyShineNowPlaying.swift"),
+    # 启动期剪贴板兜底：iOS 27 上全新签名的包会在 Flutter 输入框第一次
+    # 询问剪贴板时卡死（同步 XPC 不返回 → 看门狗 SIGKILL）。
+    ("PasteboardLaunchGuard.swift", "PasteboardLaunchGuard.swift"),
     # 与 Widget Extension 共享的属性定义：两边必须编译同一份源码，
     # 否则 ActivityAttributes 类型不匹配，系统匹配不到已启动的活动。
     ("CyShineActivityAttributes.swift",

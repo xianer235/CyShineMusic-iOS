@@ -15,6 +15,7 @@
 		C7A0F1C9F4417E2BEBA02F54 /* CyShineNativeLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A0F0C9F4417E2BEBA02F54 /* CyShineNativeLog.swift */; };
 		C7A0F1D5AEA198F7239B4A38 /* CyShineLiveActivityBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A0F0D5AEA198F7239B4A38 /* CyShineLiveActivityBridge.swift */; };
 		C7A0F188E05ABC8248F61A87 /* CyShineNowPlaying.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A0F088E05ABC8248F61A87 /* CyShineNowPlaying.swift */; };
+		C7A0F115D08AF3A914ADB5ED /* PasteboardLaunchGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A0F015D08AF3A914ADB5ED /* PasteboardLaunchGuard.swift */; };
 		C7A0F1E12F1BE50698115DDF /* CyShineActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A0F0E12F1BE50698115DDF /* CyShineActivityAttributes.swift */; };
 		C7A0F11971130C0FC72DC43B /* icon_lavender.png in Resources */ = {isa = PBXBuildFile; fileRef = C7A0F01971130C0FC72DC43B /* icon_lavender.png */; };
 		C7A0F1D16F49F15A80AAFA3D /* icon_lavender@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = C7A0F0D16F49F15A80AAFA3D /* icon_lavender@2x.png */; };
@@ -80,6 +81,7 @@
 		C7A0F0C9F4417E2BEBA02F54 /* CyShineNativeLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CyShineNativeLog.swift"; sourceTree = "<group>"; };
 		C7A0F0D5AEA198F7239B4A38 /* CyShineLiveActivityBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CyShineLiveActivityBridge.swift"; sourceTree = "<group>"; };
 		C7A0F088E05ABC8248F61A87 /* CyShineNowPlaying.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CyShineNowPlaying.swift"; sourceTree = "<group>"; };
+		C7A0F015D08AF3A914ADB5ED /* PasteboardLaunchGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PasteboardLaunchGuard.swift"; sourceTree = "<group>"; };
 		C7A0F0E12F1BE50698115DDF /* CyShineActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../CyShineMusicWidget/CyShineActivityAttributes.swift"; sourceTree = "<group>"; };
 		C7A0F01971130C0FC72DC43B /* icon_lavender.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "Icons/icon_lavender.png"; sourceTree = "<group>"; };
 		C7A0F0D16F49F15A80AAFA3D /* icon_lavender@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "Icons/icon_lavender@2x.png"; sourceTree = "<group>"; };
@@ -196,6 +198,7 @@
 				C7A0F0C9F4417E2BEBA02F54 /* CyShineNativeLog.swift */,
 				C7A0F0D5AEA198F7239B4A38 /* CyShineLiveActivityBridge.swift */,
 				C7A0F088E05ABC8248F61A87 /* CyShineNowPlaying.swift */,
+				C7A0F015D08AF3A914ADB5ED /* PasteboardLaunchGuard.swift */,
 				C7A0F0E12F1BE50698115DDF /* CyShineActivityAttributes.swift */,
 				C7A0F01971130C0FC72DC43B /* icon_lavender.png */,
 				C7A0F0D16F49F15A80AAFA3D /* icon_lavender@2x.png */,
@@ -472,6 +475,7 @@
 				C7A0F1C9F4417E2BEBA02F54 /* CyShineNativeLog.swift in Sources */,
 				C7A0F1D5AEA198F7239B4A38 /* CyShineLiveActivityBridge.swift in Sources */,
 				C7A0F188E05ABC8248F61A87 /* CyShineNowPlaying.swift in Sources */,
+				C7A0F115D08AF3A914ADB5ED /* PasteboardLaunchGuard.swift in Sources */,
 				C7A0F1E12F1BE50698115DDF /* CyShineActivityAttributes.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

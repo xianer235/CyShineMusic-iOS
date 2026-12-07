@@ -13,6 +13,11 @@ let cyShineURLScheme = "cyshinemusic"
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // 启动期剪贴板兜底：Flutter 的输入框一挂载就会问一次系统剪贴板，
+    // iOS 27 对没授权过的 App 会在这条同步 XPC 上永久卡住（表现为卡启动图、
+    // 10 秒后被看门狗杀掉）。详见 PasteboardLaunchGuard.swift 顶部注释。
+    PasteboardLaunchGuard.install()
+
     // 下载完成等本地通知：不设置 delegate 时，APP 在前台收到的通知会被系统
     // 直接丢弃，用户看不到横幅。FlutterAppDelegate 会把回调转发给已注册的插件。
     UNUserNotificationCenter.current().delegate = self
