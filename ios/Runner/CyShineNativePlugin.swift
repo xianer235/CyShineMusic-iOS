@@ -20,6 +20,7 @@ import Foundation
 import MediaPlayer
 import UIKit
 import UniformTypeIdentifiers
+import UserNotifications
 import WidgetKit
 
 @available(iOS 13.0, *)
@@ -871,6 +872,18 @@ final class CyShineAppTaskChannel {
   ///     ③ `Activity.activities` 里有没有活动 —— 一个都没有说明还没播过歌。
   ///   三条都过了、活动也发起了，灵动岛仍不出现，才是「扩展没被系统加载」
   ///   （侧载重签没给 `.appex` 单独签名），那时才该去查签名。
+  /// 通知授权状态的文字版，只用于日志判读。
+  private static func describeNotification(_ status: UNAuthorizationStatus) -> String {
+    switch status {
+    case .authorized: return "已授权"
+    case .denied: return "被拒绝"
+    case .notDetermined: return "未询问"
+    case .provisional: return "临时授权"
+    case .ephemeral: return "临时(App Clip)"
+    @unknown default: return "未知"
+    }
+  }
+
   private func widgetStatus(_ result: @escaping FlutterResult) {
     let app = Bundle.main
     let appId = app.bundleIdentifier ?? "?"
@@ -899,39 +912,55 @@ final class CyShineAppTaskChannel {
       base["activityCount"] = 0
     }
 
-    WidgetCenter.shared.getCurrentConfigurations { configs in
-      var out = base
-      var count = -1
-      switch configs {
-      case .success(let list):
-        count = list.count
-        out["widgetConfigCount"] = list.count
-        out["widgetKinds"] = list.map { $0.kind }
-        out["widgetOnHomeScreen"] = !list.isEmpty
-      case .failure(let error):
-        out["widgetConfigCount"] = -1
-        out["widgetOnHomeScreen"] = false
-        out["configError"] = "\(error)"
-      }
+    // 通知授权要一起看：iOS 17 起「实时活动」开关挂在通知设置下面，
+    // 通知被拒时设置里根本没有「实时活动」这一项 —— 用户会以为 App 没适配。
+    UNUserNotificationCenter.current().getNotificationSettings { settings in
+      let notificationDenied = settings.authorizationStatus == .denied
+      let notificationText = Self.describeNotification(settings.authorizationStatus)
 
-      let onDisk = (out["extensionOnDisk"] as? Bool) ?? false
-      let enabled = (out["liveActivitiesEnabled"] as? Bool) ?? false
-      let activities = (out["activityCount"] as? Int) ?? 0
-      if !onDisk {
-        out["verdict"] =
-          "扩展不在包内：调试直装（flutter run）永远没有扩展，"
-          + "要用 build-ipa.sh 出包再侧载"
-      } else if !enabled {
-        out["verdict"] = "系统「实时活动」开关是关的（设置 → 栖弦 → 实时活动）"
-      } else if activities == 0 {
-        out["verdict"] = "扩展在包内、开关也开着，但还没发起过活动（先播一首歌）"
-      } else {
-        out["verdict"] =
-          "活动已发起（\(activities) 个）却看不到灵动岛 ⇒ 扩展未被系统加载，"
-          + "侧载重签多半没给 .appex 单独签名。桌面小组件实例数=\(count) 只说明"
-          + "有没有加到桌面，不代表扩展坏了"
+      WidgetCenter.shared.getCurrentConfigurations { configs in
+        var out = base
+        var count = -1
+        switch configs {
+        case .success(let list):
+          count = list.count
+          out["widgetConfigCount"] = list.count
+          out["widgetKinds"] = list.map { $0.kind }
+          out["widgetOnHomeScreen"] = !list.isEmpty
+        case .failure(let error):
+          out["widgetConfigCount"] = -1
+          out["widgetOnHomeScreen"] = false
+          out["configError"] = "\(error)"
+        }
+
+        out["notification"] = notificationText
+        let onDisk = (out["extensionOnDisk"] as? Bool) ?? false
+        let enabled = (out["liveActivitiesEnabled"] as? Bool) ?? false
+        let activities = (out["activityCount"] as? Int) ?? 0
+        if !onDisk {
+          out["verdict"] =
+            "扩展不在包内：flutter run 的调试包永远没有扩展。用 build-ipa.sh 出包，"
+            + "侧载时（SideStore 会问怎么处理 App Extension）必须选"
+            + "「保留扩展 / Keep App Extensions」，选 Remove 就没有灵动岛"
+        } else if notificationDenied {
+          out["verdict"] =
+            "通知权限被拒 ⇒ iOS 17 起「实时活动」挂在通知授权上，设置里连开关都不会出现。"
+            + "去 设置 → 栖弦 → 通知 打开「允许通知」，再播一次即可"
+        } else if !enabled {
+          out["verdict"] =
+            "系统「实时活动」开关是关的（iOS 26 路径：设置 → Apps → 栖弦 → 实时活动）"
+        } else if activities == 0 {
+          out["verdict"] = "扩展在包内、开关也开着，但还没发起过活动（先播一首歌）"
+        } else {
+          out["verdict"] =
+            "活动已发起（\(activities) 个）却看不到灵动岛，只剩两种可能："
+            + "① 侧载重签没递归签 PlugIns/CyShineMusicWidget.appex"
+            + "（重装时选「保留扩展」）；"
+            + "② iOS 26 装完/覆盖安装后 chronod 没发现扩展，重启手机一次即可。"
+            + "桌面小组件实例数=\(count) 只说明有没有加到桌面，不代表扩展坏了"
+        }
+        DispatchQueue.main.async { result(out) }
       }
-      DispatchQueue.main.async { result(out) }
     }
   }
 

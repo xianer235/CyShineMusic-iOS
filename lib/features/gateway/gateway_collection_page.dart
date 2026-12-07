@@ -178,11 +178,37 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
             items,
             startIndex: startIndex,
             origin: _isToplist ? '网关 · 榜单' : '网关 · 歌单',
+            // 这一页只是歌单的前 100 首；把「取下一页」交给播放队列，
+            // 这样播到页尾能自己续上，退出页面也不受影响。
+            continuation: _queueContinuationFor(items),
           );
     } on Object catch (error) {
       if (!mounted) return;
       showAppToast(context, '$error', type: AppToastType.error);
     }
+  }
+
+  /// 给播放队列配一个「取下一页」的回调。
+  ///
+  /// 歌单在页面上是滚动分页的（网关一页 100 首），但播放队列拿到的是
+  /// **已经加载的那几页**。不配这个回调，播到第 100 首就没有下一首了。
+  ///
+  /// 游标不持有页面 State：播放队列的生命周期比页面长，用户切到播放页或其他
+  /// 页面之后仍要能接着取，所以只把客户端与歌单标识带过去。
+  QueueContinuation? _queueContinuationFor(List<QueueItem> queue) {
+    if (_page >= _totalPages) return null;
+    final client = ref.read(gatewayClientProvider);
+    if (client == null) return null;
+    final cursor = _GatewayCollectionCursor(
+      client: client,
+      isToplist: _isToplist,
+      source: widget.source,
+      id: widget.id,
+      page: _page,
+      totalPages: _totalPages,
+      seen: {for (final item in queue) item.id},
+    );
+    return cursor.next;
   }
 
   String get _kindPath => _isToplist ? 'toplist' : 'playlist';
@@ -641,7 +667,8 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
                 context,
                 track: track,
                 saving: _saving.contains(_key(track)),
-                unplayable: probes[gatewayTrackProbeKey(track)]?.isDead ?? false,
+                unplayable:
+                    probes[gatewayTrackProbeKey(track)]?.isDead ?? false,
                 onPlay: () => _play(track),
                 onSaveToNas: () => _saveOne(track),
               ),
@@ -650,5 +677,63 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
         ),
       ),
     );
+  }
+}
+
+/// 歌单 / 榜单的翻页游标，专供播放队列续页使用。
+///
+/// 与页面的 [_GatewayCollectionPageState._load] 是两个独立的读数者：
+/// 页面负责「用户往下滚时把列表补长」，游标负责「播放队列见底时把下一首补上」。
+/// 两边都可能取到同一页，所以这里用 [seen] 记住已经进过队列的曲目 id，
+/// 重复项直接丢掉。
+class _GatewayCollectionCursor {
+  _GatewayCollectionCursor({
+    required this.client,
+    required this.isToplist,
+    required this.source,
+    required this.id,
+    required int page,
+    required int totalPages,
+    required this.seen,
+  }) : _page = page,
+       _totalPages = totalPages;
+
+  final GatewayClient client;
+  final bool isToplist;
+  final String source;
+  final String id;
+
+  /// 已经进过播放队列的曲目 id（`<音源>:<歌曲 id>`）。
+  final Set<String> seen;
+
+  int _page;
+  int _totalPages;
+
+  Future<List<QueueItem>> next() async {
+    final items = <QueueItem>[];
+    // 一整页可能都是「已经加载过」或「本来就没音源」的曲目：这时继续取下一页。
+    // 否则补了一次却没多出一首，队列就会僵在页尾。
+    while (items.isEmpty && _page < _totalPages) {
+      final target = _page + 1;
+      final page = isToplist
+          ? await client.toplistTracks(source: source, id: id, page: target)
+          : await client.playlistTracks(source: source, id: id, page: target);
+      _page = target;
+      if (page.totalPages > 0) _totalPages = page.totalPages;
+      if (page.songs.isEmpty) {
+        // 上游给了空页：认为到头了，别再问。
+        _totalPages = _page;
+        break;
+      }
+      for (final track in page.songs) {
+        final music = gatewayTrackToMusicInfo(track);
+        if (music == null) continue;
+        final item = QueueItem.fromMusic(music);
+        if (item == null) continue;
+        if (!seen.add(item.id)) continue;
+        items.add(item);
+      }
+    }
+    return items;
   }
 }

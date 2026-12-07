@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/services/app_logger.dart';
@@ -34,7 +35,7 @@ final liveActivitySyncProvider = Provider<void>((ref) {
   }, fireImmediately: true);
 });
 
-class LiveActivityService {
+class LiveActivityService with WidgetsBindingObserver {
   LiveActivityService(this._ref);
 
   static const MethodChannel _channel = MethodChannel(
@@ -57,7 +58,29 @@ class LiveActivityService {
   Future<void> initialize() async {
     if (!Platform.isIOS) return;
     _channel.setMethodCallHandler(_handleNativeCall);
+    WidgetsBinding.instance.addObserver(this);
     await _ensureAvailable();
+  }
+
+  /// 用户可能是「去设置里打开实时活动 / 通知」再切回来。
+  ///
+  /// 只靠播放状态变化触发重查是不够的：一直在放歌时状态可能长时间不变，
+  /// 用户会以为「打开了也没用」。回到前台强制复查一次，并补推当前曲目。
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    unawaited(_recheckAfterReturn());
+  }
+
+  Future<void> _recheckAfterReturn() async {
+    final wasAvailable = _available;
+    await _ensureAvailable(force: true);
+    if (!_available || wasAvailable) return;
+    final state = _ref.read(playerControllerProvider);
+    if (!state.hasTrack) return;
+    _activeStarted = false;
+    _lastSignature = null;
+    await _push(afterArtwork: true);
   }
 
   /// 检查系统的实时活动开关。
@@ -78,7 +101,8 @@ class LiveActivityService {
       if (!supported) {
         await AppLogger.write(
           'live-activity',
-          '系统未开启实时活动（设置 → 栖弦 → 实时活动），暂不推送；开关打开后无需重启即可生效',
+          '系统未开启实时活动。检查两处：设置 → 栖弦 → 通知（必须允许，'
+              '被拒时下面那一项根本不会出现），以及 设置 → Apps → 栖弦 → 实时活动',
         );
         _available = false;
         return;
@@ -359,12 +383,7 @@ class LiveActivityService {
     final noCommands = commands == 0;
     if (!written && !mixBlocked && !noCommands) return;
 
-    final signature = [
-      payload['trackId'],
-      written,
-      commands,
-      reason,
-    ].join('|');
+    final signature = [payload['trackId'], written, commands, reason].join('|');
     if (signature == _nowPlayingReportSignature) return;
     _nowPlayingReportSignature = signature;
 
@@ -469,6 +488,7 @@ class LiveActivityService {
   }
 
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _end();
     unawaited(_playbackSubscription?.cancel());
     _playbackSubscription = null;

@@ -81,7 +81,13 @@ final class CyShineLiveActivityBridge: NSObject {
       object: nil,
       queue: .main
     ) { [weak self] _ in
-      guard let self, let pending = self.pendingStart else { return }
+      guard let self else { return }
+      // 冷启动时 App 还没 active，那一刻问不了通知权限（见
+      // ensureNotificationAuthorization），回到前台补问一次。
+      if Self.needsAuthorizationRequest {
+        Self.ensureNotificationAuthorization()
+      }
+      guard let pending = self.pendingStart else { return }
       self.pendingStart = nil
       _ = self.performStart(pending)
     }
@@ -200,6 +206,14 @@ final class CyShineLiveActivityBridge: NSObject {
   /// 上一版把 `ensureNotificationAuthorization()` 放在 start 里就是这么死的。
   private static var isNotificationAuthorizationPending = false
 
+  /// 冷启动时被跳过的那次「问通知权限」，等 App 真正 active 再补。
+  ///
+  /// ★ `main()` 在 `runApp` 之前就调了 `isSupported`，那一刻 App 还不是 active。
+  ///   `requestAuthorization` 在这个时机不会弹窗，系统直接回 `granted=false`，
+  ///   用户从头到尾没见过权限弹窗，却得到「通知=被拒绝 → areActivitiesEnabled=false」
+  ///   → 设置里连「实时活动」这一项都不出现 → 看起来就是「不支持灵动岛」。
+  private static var needsAuthorizationRequest = false
+
   /// 授权结果落地后回调，触发 Dart 侧重试。
   /// 由 `isSupported` 挂上，避免 Dart 先于原生拿到结论。
   static var onAuthorizationResolved: (() -> Void)?
@@ -269,6 +283,17 @@ final class CyShineLiveActivityBridge: NSObject {
   ///   首次进入播放器）时问一次，不在冷启动就弹窗。
   static func ensureNotificationAuthorization() {
     guard didRequestNotificationAuthorization == false else { return }
+    // ★ 只在前台问。冷启动时 App 尚未 active（main() 在 runApp 之前就调到了这里），
+    //   此时 requestAuthorization 不弹窗、直接回 granted=false，之后就永久
+    //   「通知=被拒绝」——这是「灵动岛怎么都不出现」的一个真实成因。
+    //   没 active 就记一笔，回到前台由 didBecomeActive 补问。
+    guard UIApplication.shared.applicationState == .active else {
+      guard needsAuthorizationRequest == false else { return }
+      needsAuthorizationRequest = true
+      CyShineNativeLog.write("live-activity", "App 未在前台，通知权限等回到前台再问")
+      return
+    }
+    needsAuthorizationRequest = false
     didRequestNotificationAuthorization = true
     isNotificationAuthorizationPending = true
     UNUserNotificationCenter.current().requestAuthorization(

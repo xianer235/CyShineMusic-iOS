@@ -61,6 +61,16 @@ const _previousRestartPosition = Duration(seconds: 3);
 /// 逐个跳下去会把整队刷完并且疯狂打网络请求，所以到顶就停手。
 const _maxConsecutiveLoadFailures = 3;
 
+/// 「队列还能往下续」时用的取数回调。
+///
+/// 歌单 / 榜单是按页拉的（网关一页 100 首），而「播放全部」只能把**已经加载
+/// 的那一页**变成队列 —— 播到第 100 首就没有下一首了，看起来就像「播完最后
+/// 一首再也不往下走」。页面把这个闭包交给队列，队列在快见底时自己补页，
+/// 于是退出页面、路由销毁之后也照样能续上。
+///
+/// 约定：返回空列表 = 上游没有更多了；抛异常 = 这次没取到，下次还能再试。
+typedef QueueContinuation = Future<List<QueueItem>> Function();
+
 final playbackStallRecoveryDelayProvider = Provider<Duration>(
   (_) => _stalledPlaybackRecoveryDelay,
 );
@@ -299,6 +309,15 @@ class PlayerController extends StateNotifier<PlayerState>
   List<int> _playOrder = const [];
   int _playOrderCursor = -1;
   String? _queueOrigin;
+
+  /// 队列尾部「还能再取一页」时的回调。见 [playQueue] 的 continuation 参数。
+  QueueContinuation? _queueContinuation;
+
+  /// 上一次补页还没回来。补页必须串行，否则同一次翻页会被追加两遍。
+  bool _extendingQueue = false;
+
+  /// 上游已经明确「没有更多了」（取回来的页是空的）。
+  bool _queueDrained = false;
   int _consecutiveLoadFailures = 0;
   final math.Random _random = math.Random();
   String? _completionHandledForTrackId;
@@ -336,6 +355,7 @@ class PlayerController extends StateNotifier<PlayerState>
     List<QueueItem> items, {
     int startIndex = 0,
     String? origin,
+    QueueContinuation? continuation,
   }) async {
     _pendingRestoredSession = null;
     final playable = <QueueItem>[];
@@ -359,6 +379,11 @@ class PlayerController extends StateNotifier<PlayerState>
       playable.add(item);
     }
     _queueOrigin = origin;
+    // 换整队列 = 旧的续页游标作废。哪怕这次没传 continuation（例如本地歌单
+    // 已经全量在手），也必须清掉，否则会把上一张歌单的下一页接到新队列上。
+    _queueContinuation = continuation;
+    _extendingQueue = false;
+    _queueDrained = false;
 
     if (playable.isEmpty) {
       _queue = const [];
@@ -366,6 +391,8 @@ class PlayerController extends StateNotifier<PlayerState>
       _playOrder = const [];
       _playOrderCursor = -1;
       _consecutiveLoadFailures = 0;
+      _queueContinuation = null;
+      _queueDrained = true;
       state = state.copyWith(error: '没有可播放的歌曲');
       _syncQueueAvailability();
       return;
@@ -907,6 +934,9 @@ class PlayerController extends StateNotifier<PlayerState>
 
     _queue = expanded;
     _queueIndex = nextIndex;
+    // 整个歌单的曲目都到齐了，续页游标随之作废。
+    _queueContinuation = null;
+    _queueDrained = true;
     _rebuildPlayOrder(anchorIndex: _queueIndex);
     _syncQueueAvailability();
     _persistFullSession();
@@ -952,6 +982,90 @@ class PlayerController extends StateNotifier<PlayerState>
     _persistFullSession();
   }
 
+  // ── 队列续页 ────────────────────────────────────────────────────────────────
+  //
+  // 歌单/榜单是按页拉的，队列里只有已加载的那几页。续页要解决两个场景：
+  //   ① 播到当前页最后一首自动切下一首时（_autoAdvanceAfterCompletion）；
+  //   ② 用户手动点「下一首」时队列刚好在末尾。
+  // 另外在剩 2 首的时候提前取，这样正常连播时用户感觉不到断点。
+
+  /// 队列快见底时提前把下一页取回来。
+  void _maybePrefetchContinuation() {
+    if (_queueContinuation == null ||
+        _queueDrained ||
+        _extendingQueue ||
+        !_hasCurrentQueueTrack) {
+      return;
+    }
+    if (_queue.length - 1 - _queueIndex <= 2) {
+      unawaited(_extendQueue());
+    }
+  }
+
+  /// 把 [QueueContinuation] 取到的下一页接到队尾。
+  ///
+  /// 三条硬约束：
+  /// ① 串行：预取与「下一首」可能同时触发，重入会把同一页追加两遍；
+  /// ② 认身份：取数期间用户可能换了整队列（[playQueue] 会换掉 field），
+  ///   回来的数据必须丢掉，不能接到新队列上；
+  /// ③ 只追加不重排：随机模式下不能重洗已经排好的顺序，否则"上一首"会乱。
+  ///
+  /// 返回 true 表示真的追加了内容。
+  Future<bool> _extendQueue() async {
+    final continuation = _queueContinuation;
+    if (continuation == null || _extendingQueue || _queueDrained) return false;
+    _extendingQueue = true;
+    try {
+      final incoming = await continuation();
+      if (!mounted || !identical(continuation, _queueContinuation)) {
+        return false;
+      }
+      if (incoming.isEmpty) {
+        // 上游明确没有更多了，之后不必再问。
+        _queueDrained = true;
+        return false;
+      }
+      final known = {for (final item in _queue) item.id};
+      final appended = <QueueItem>[
+        for (final item in incoming)
+          if (item.isPlayable && !known.contains(item.id)) item,
+      ];
+      if (appended.isEmpty) return false;
+      final previousLength = _queue.length;
+      _queue = List<QueueItem>.unmodifiable([..._queue, ...appended]);
+      _extendPlayOrder(previousLength);
+      _syncQueueAvailability();
+      _persistFullSession();
+      return true;
+    } catch (error) {
+      // 取失败不清 continuation：下次播到末尾还能再试。
+      unawaited(AppLogger.write('player', '队列续页失败: $error'));
+      return false;
+    } finally {
+      _extendingQueue = false;
+    }
+  }
+
+  /// 追加项之后把播放顺序接上。
+  ///
+  /// 顺序模式直接补齐下标；随机模式把新增项打乱后接到末尾（已播过的部分不动）。
+  /// 顺序表本来就与队列长度对不上时（说明中途被重洗过），按当前曲重建。
+  void _extendPlayOrder(int previousLength) {
+    if (_playOrder.length != previousLength) {
+      _rebuildPlayOrder(anchorIndex: _hasCurrentQueueTrack ? _queueIndex : -1);
+      return;
+    }
+    if (state.playbackMode == PlayerPlaybackMode.shuffle) {
+      final added = [
+        for (var index = previousLength; index < _queue.length; index++) index,
+      ]..shuffle(_random);
+      _playOrder = [..._playOrder, ...added];
+      return;
+    }
+    _playOrder = List<int>.generate(_queue.length, (index) => index);
+    if (_hasCurrentQueueTrack) _playOrderCursor = _queueIndex;
+  }
+
   Future<void> playPrevious() {
     if (state.loading || _transportSuppressionToken != null) {
       return Future<void>.value();
@@ -970,22 +1084,32 @@ class PlayerController extends StateNotifier<PlayerState>
     return _playQueueIndex(previousIndex);
   }
 
-  Future<void> playNext() {
+  Future<void> playNext() async {
     if (state.loading || _transportSuppressionToken != null) {
-      return Future<void>.value();
+      return;
     }
-    final nextIndex = _nextQueueIndex();
+    var nextIndex = _nextQueueIndex();
+    if (nextIndex == null && _queueContinuation != null && !_queueDrained) {
+      // 队列末尾很可能只是「这一页的末尾」：补一页再判断有没有下一首。
+      // 不补的话用户听到的是「到 100 首就没了」，而歌单其实还有好几百首。
+      if (await _extendQueue()) {
+        if (!mounted || state.loading) return;
+        nextIndex = _nextQueueIndex();
+      }
+    }
     if (nextIndex == null) {
       // 顺序播放到末尾就停在这里：不回绕、不报错，也不拿"重播本曲"糊弄用户。
       // 只有根本没队列（单文件直放）时才退化成重播。
       if (_queue.isEmpty && state.track != null) {
-        return _restartCurrentTrack();
+        await _restartCurrentTrack();
+        return;
       }
-      return Future<void>.value();
+      return;
     }
     if (nextIndex == _queueIndex) {
       // 队列里只有这一首（或单曲循环）：没有可切的下一项，重播本曲。
-      return _restartCurrentTrack();
+      await _restartCurrentTrack();
+      return;
     }
     return _playQueueIndex(nextIndex);
   }
@@ -1355,6 +1479,8 @@ class PlayerController extends StateNotifier<PlayerState>
     final loaded = await _playQueueEntry(_queue[index]);
     if (loaded) {
       _consecutiveLoadFailures = 0;
+      // 换歌成功后看一眼是不是快到页尾，提前把下一页取回来。
+      _maybePrefetchContinuation();
       return;
     }
     // 等待期间用户可能已经点了别的歌或换了整队列，旧请求被取消也会返回 false——
@@ -1490,9 +1616,25 @@ class PlayerController extends StateNotifier<PlayerState>
       return;
     }
     final nextIndex = _nextPlayableQueueIndex();
-    // 顺序播放到队尾：停在这里，保持 processingState=completed 的状态。
+    // 顺序播放到队尾：先看能不能补一页 —— 歌单/榜单只加载了前面几页时，
+    // 「队尾」只是页尾，不是真的没有下一首。
+    if (nextIndex == null && _queueContinuation != null && !_queueDrained) {
+      unawaited(_continueAtQueueTail(trackId));
+      return;
+    }
     if (nextIndex == null || nextIndex == _queueIndex) return;
     unawaited(_playQueueIndex(nextIndex));
+  }
+
+  /// 播到页尾时补页再接着放。
+  ///
+  /// [completedTrackId] 用来防止「补页这几秒里用户已经切歌/暂停」还硬往下走。
+  Future<void> _continueAtQueueTail(String completedTrackId) async {
+    if (!await _extendQueue()) return;
+    if (!mounted || state.track?.id != completedTrackId) return;
+    final nextIndex = _nextPlayableQueueIndex();
+    if (nextIndex == null || nextIndex == _queueIndex) return;
+    await _playQueueIndex(nextIndex);
   }
 
   /// 自动续播专用：沿当前播放顺序找下一首，跳过 24 小时内确认播不出来的项。
@@ -1544,6 +1686,9 @@ class PlayerController extends StateNotifier<PlayerState>
     _playOrderCursor = -1;
     _queueOrigin = null;
     _consecutiveLoadFailures = 0;
+    _queueContinuation = null;
+    _extendingQueue = false;
+    _queueDrained = true;
     if (syncState) _syncQueueAvailability();
   }
 
@@ -1627,7 +1772,10 @@ class PlayerController extends StateNotifier<PlayerState>
     // 播到末尾就是没有（不回绕，手动切歌也一样）。
     final cursor = _cursorOf(_queueIndex);
     if (cursor < 0) return true;
-    return cursor + 1 < _playOrder.length;
+    if (cursor + 1 < _playOrder.length) return true;
+    // 队列是按页拼的：还有下一页可取时按钮不能变灰 —— 变灰就点不到，
+    // 也就触发不了补页，用户会以为歌单只到这一页。
+    return _queueContinuation != null && !_queueDrained;
   }
 
   int? get _previousQueueIndex {
