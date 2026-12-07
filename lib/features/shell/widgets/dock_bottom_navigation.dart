@@ -36,9 +36,7 @@ double dockContentExtent(BuildContext context) =>
 
 /// 展开时整块底栏的总高度，用于滚动位移量的换算。
 double dockExpandedExtent(BuildContext context) =>
-    dockContentExtent(context) +
-    dockPlayerExpandedHeight +
-    dockGap;
+    dockContentExtent(context) + dockPlayerExpandedHeight + dockGap;
 
 class DockBottomNavigation extends ConsumerWidget {
   const DockBottomNavigation({
@@ -133,11 +131,7 @@ class _DockBody extends StatelessWidget {
         ? _lerpDouble(maxWidth, mergedPlayerWidth, t)
         : maxWidth;
     // 收起后与菜单胶囊同高，两条底部对齐 —— 高度不同会显得播放条「飘」着。
-    final playerHeight = _lerpDouble(
-      dockPlayerExpandedHeight,
-      tabHeight,
-      t,
-    );
+    final playerHeight = _lerpDouble(dockPlayerExpandedHeight, tabHeight, t);
     final tabWidth = showPlayer
         ? _lerpDouble(maxWidth, maxWidth - mergedPlayerWidth - dockGap, t)
         : maxWidth;
@@ -167,35 +161,35 @@ class _DockBody extends StatelessWidget {
           child: Stack(
             clipBehavior: Clip.none,
             children: [
-            // 菜单行永远贴底；收起时让出左侧，与播放条并排。
-            Positioned(
-              right: 0,
-              bottom: 0,
-              width: tabWidth,
-              height: tabHeight,
-              child: _DockTabBar(
-                location: location,
-                routeLocation: routeLocation,
-                height: tabHeight,
-                width: tabWidth,
-              ),
-            ),
-            if (showPlayer)
+              // 菜单行永远贴底；收起时让出左侧，与播放条并排。
               Positioned(
-                left: 0,
-                bottom: _lerpDouble(tabHeight + dockGap, 0, t),
-                width: playerWidth,
-                height: playerHeight,
-                child: _DockPlayerStrip(
-                  routeLocation: routeForPlayer,
-                  width: playerWidth,
-                  height: playerHeight,
-                  merged: t,
+                right: 0,
+                bottom: 0,
+                width: tabWidth,
+                height: tabHeight,
+                child: _DockTabBar(
+                  location: location,
+                  routeLocation: routeLocation,
+                  height: tabHeight,
+                  width: tabWidth,
                 ),
               ),
-          ],
+              if (showPlayer)
+                Positioned(
+                  left: 0,
+                  bottom: _lerpDouble(tabHeight + dockGap, 0, t),
+                  width: playerWidth,
+                  height: playerHeight,
+                  child: _DockPlayerStrip(
+                    routeLocation: routeForPlayer,
+                    width: playerWidth,
+                    height: playerHeight,
+                    merged: t,
+                  ),
+                ),
+            ],
+          ),
         ),
-      ),
       ),
     );
   }
@@ -517,6 +511,12 @@ class _DockPlayerStripState extends ConsumerState<_DockPlayerStrip> {
             ),
     );
 
+    // 播放页展开/收起时，那一层圆角表面要「从这条胶囊长出来、再收回这条
+    // 胶囊」。转场靠 PlayerTransition.surfaceKey 找起点/终点矩形，以前只有
+    // 悬浮播放条（native / dualCapsule 两模式）挂了它，Dock 模式没有，于是
+    // 退化成 PlayerTransition.sourceSurface 里那个兜底矩形——位置正好压在
+    // 菜单行上，收起动画看起来就是在和 tab 打架。这里把锚点挂到真身。
+    final transition = PlayerTransitionScope.maybeOf(context);
     return Tooltip(
       message: '打开播放页',
       child: GestureDetector(
@@ -528,103 +528,108 @@ class _DockPlayerStripState extends ConsumerState<_DockPlayerStrip> {
         },
         onHorizontalDragEnd: _endDrag,
         onHorizontalDragCancel: () => setState(() => _drag = 0),
-        child: LiquidGlassSurface(
-        borderRadius: BorderRadius.circular(999),
-        fallbackColor: solidCapsuleColor(scheme),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 0, 8, 3),
-          child: Stack(
-            children: [
-              // 顶部留出进度条的高度，内容区不压线。
-              Positioned.fill(
-                bottom: 6,
-                child: Row(
-                  children: [
-                    leading,
-                    const SizedBox(width: 9),
-                    Expanded(
-                      child: Stack(
-                        alignment: Alignment.centerLeft,
-                        children: [
-                          // 展开态：标题 + 歌手 + 上一首/下一首。
-                          Opacity(
-                            opacity: 1 - compactOnly,
-                            child: Row(
-                              children: [
-                                Expanded(child: labels(showArtist: true)),
-                                _DockIconButton(
-                                  tooltip: '上一首',
-                                  size: 32,
-                                  onPressed: canControl && vm.canPrev
-                                      ? controller.playPrevious
-                                      : null,
-                                  child: Icon(
-                                    Icons.skip_previous_rounded,
-                                    size: 23,
-                                    color: scheme.onSurfaceVariant.withValues(
-                                      alpha: canControl && vm.canPrev
-                                          ? 1
-                                          : 0.35,
+        child: RepaintBoundary(
+          key: transition?.surfaceKey,
+          child: LiquidGlassSurface(
+            borderRadius: BorderRadius.circular(999),
+            fallbackColor: solidCapsuleColor(scheme),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 8, 3),
+              child: Stack(
+                children: [
+                  // 顶部留出进度条的高度，内容区不压线。
+                  Positioned.fill(
+                    bottom: 6,
+                    child: Row(
+                      children: [
+                        leading,
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: Stack(
+                            alignment: Alignment.centerLeft,
+                            children: [
+                              // 展开态：标题 + 歌手 + 上一首/下一首。
+                              Opacity(
+                                opacity: 1 - compactOnly,
+                                child: Row(
+                                  children: [
+                                    Expanded(child: labels(showArtist: true)),
+                                    _DockIconButton(
+                                      tooltip: '上一首',
+                                      size: 32,
+                                      onPressed: canControl && vm.canPrev
+                                          ? controller.playPrevious
+                                          : null,
+                                      child: Icon(
+                                        Icons.skip_previous_rounded,
+                                        size: 23,
+                                        color: scheme.onSurfaceVariant
+                                            .withValues(
+                                              alpha: canControl && vm.canPrev
+                                                  ? 1
+                                                  : 0.35,
+                                            ),
+                                      ),
                                     ),
-                                  ),
-                                ),
-                                playButton,
-                                _DockIconButton(
-                                  tooltip: '下一首',
-                                  size: 32,
-                                  onPressed: canControl && vm.canNext
-                                      ? controller.playNext
-                                      : null,
-                                  child: Icon(
-                                    Icons.skip_next_rounded,
-                                    size: 23,
-                                    color: scheme.onSurfaceVariant.withValues(
-                                      alpha: canControl && vm.canNext
-                                          ? 1
-                                          : 0.35,
+                                    playButton,
+                                    _DockIconButton(
+                                      tooltip: '下一首',
+                                      size: 32,
+                                      onPressed: canControl && vm.canNext
+                                          ? controller.playNext
+                                          : null,
+                                      child: Icon(
+                                        Icons.skip_next_rounded,
+                                        size: 23,
+                                        color: scheme.onSurfaceVariant
+                                            .withValues(
+                                              alpha: canControl && vm.canNext
+                                                  ? 1
+                                                  : 0.35,
+                                            ),
+                                      ),
                                     ),
-                                  ),
+                                  ],
                                 ),
-                              ],
-                            ),
+                              ),
+                              // 并入态：单行标题 + 播放键。
+                              Opacity(
+                                opacity: compactOnly,
+                                child: Row(
+                                  children: [
+                                    Expanded(child: labels(showArtist: false)),
+                                    playButton,
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
-                          // 并入态：单行标题 + 播放键。
-                          Opacity(
-                            opacity: compactOnly,
-                            child: Row(
-                              children: [
-                                Expanded(child: labels(showArtist: false)),
-                                playButton,
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                  // 进度条左右内缩一段：贴着胶囊底边画会被圆角裁掉两端，
+                  // 看起来像"没有进度条"。
+                  //
+                  // 16pt 高的是**热区**，看得见的线仍然只有 3pt（见
+                  // MiniPlayerProgressBar）：细线手指按不准，但热区不能画出来。
+                  // 这里只注册横向拖动，点播放条其它位置仍然是打开播放页。
+                  Positioned(
+                    left: 4,
+                    right: 4,
+                    bottom: 0,
+                    height: 16,
+                    child: MiniPlayerProgressBar(
+                      key: const ValueKey('dock-progress'),
+                      bottomInset: 2,
+                      horizontalInset: 8,
+                    ),
+                  ),
+                ],
               ),
-              // 进度条左右内缩一段：贴着胶囊底边画会被圆角裁掉两端，
-              // 看起来像"没有进度条"。
-              //
-              // 16pt 高的是**热区**，看得见的线仍然只有 3pt（见
-              // MiniPlayerProgressBar）：细线手指按不准，但热区不能画出来。
-              // 这里只注册横向拖动，点播放条其它位置仍然是打开播放页。
-              Positioned(
-                left: 4,
-                right: 4,
-                bottom: 0,
-                height: 16,
-                child: MiniPlayerProgressBar(
-                  key: const ValueKey('dock-progress'),
-                  bottomInset: 2,
-                  horizontalInset: 8,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
-      ),
       ),
     );
   }
