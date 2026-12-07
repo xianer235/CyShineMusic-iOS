@@ -555,57 +555,74 @@ class _DockPlayerStripState extends ConsumerState<_DockPlayerStrip> {
                             alignment: Alignment.centerLeft,
                             children: [
                               // 展开态：标题 + 歌手 + 上一首/下一首。
-                              Opacity(
-                                opacity: 1 - compactOnly,
-                                child: Row(
-                                  children: [
-                                    Expanded(child: labels(showArtist: true)),
-                                    _DockIconButton(
-                                      tooltip: '上一首',
-                                      size: 32,
-                                      onPressed: canControl && vm.canPrev
-                                          ? controller.playPrevious
-                                          : null,
-                                      child: Icon(
-                                        Icons.skip_previous_rounded,
-                                        size: 23,
-                                        color: scheme.onSurfaceVariant
-                                            .withValues(
-                                              alpha: canControl && vm.canPrev
-                                                  ? 1
-                                                  : 0.35,
-                                            ),
+                              //
+                              // 这两层是叠在同一个 Stack 里交叉淡入的，而
+                              // Opacity 只改绘制、不改命中测试：收起后这一层
+                              // 虽然看不见，「下一首」按钮仍占着最右那一格，
+                              // 正好压在收起态的播放键上面——点下去就变成
+                              // 播放/暂停。谁淡出谁交出点击，别让透明控件
+                              // 继续抢手势。
+                              IgnorePointer(
+                                key: const ValueKey('dock-controls-expanded'),
+                                ignoring: compactOnly >= 0.5,
+                                child: Opacity(
+                                  opacity: 1 - compactOnly,
+                                  child: Row(
+                                    children: [
+                                      Expanded(child: labels(showArtist: true)),
+                                      _DockIconButton(
+                                        tooltip: '上一首',
+                                        size: 32,
+                                        onPressed: canControl && vm.canPrev
+                                            ? controller.playPrevious
+                                            : null,
+                                        child: Icon(
+                                          Icons.skip_previous_rounded,
+                                          size: 23,
+                                          color: scheme.onSurfaceVariant
+                                              .withValues(
+                                                alpha: canControl && vm.canPrev
+                                                    ? 1
+                                                    : 0.35,
+                                              ),
+                                        ),
                                       ),
-                                    ),
-                                    playButton,
-                                    _DockIconButton(
-                                      tooltip: '下一首',
-                                      size: 32,
-                                      onPressed: canControl && vm.canNext
-                                          ? controller.playNext
-                                          : null,
-                                      child: Icon(
-                                        Icons.skip_next_rounded,
-                                        size: 23,
-                                        color: scheme.onSurfaceVariant
-                                            .withValues(
-                                              alpha: canControl && vm.canNext
-                                                  ? 1
-                                                  : 0.35,
-                                            ),
+                                      playButton,
+                                      _DockIconButton(
+                                        tooltip: '下一首',
+                                        size: 32,
+                                        onPressed: canControl && vm.canNext
+                                            ? controller.playNext
+                                            : null,
+                                        child: Icon(
+                                          Icons.skip_next_rounded,
+                                          size: 23,
+                                          color: scheme.onSurfaceVariant
+                                              .withValues(
+                                                alpha: canControl && vm.canNext
+                                                    ? 1
+                                                    : 0.35,
+                                              ),
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                               // 并入态：单行标题 + 播放键。
-                              Opacity(
-                                opacity: compactOnly,
-                                child: Row(
-                                  children: [
-                                    Expanded(child: labels(showArtist: false)),
-                                    playButton,
-                                  ],
+                              IgnorePointer(
+                                key: const ValueKey('dock-controls-compact'),
+                                ignoring: compactOnly < 0.5,
+                                child: Opacity(
+                                  opacity: compactOnly,
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: labels(showArtist: false),
+                                      ),
+                                      playButton,
+                                    ],
+                                  ),
                                 ),
                               ),
                             ],
