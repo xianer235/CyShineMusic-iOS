@@ -149,6 +149,67 @@ void main() {
     expect(find.text('已添加到歌单'), findsNothing);
   });
 
+  testWidgets('toast tones come from the active color scheme', (tester) async {
+    // 语气色以前是写死的蓝/绿/橙/红，紫、粉主题下会跳出来一条绿胶囊。
+    // 现在四种语气都取 ColorScheme，这里换一套粉色主题守住映射。
+    final scheme = ColorScheme.fromSeed(seedColor: Colors.pink);
+    late BuildContext pageContext;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(useMaterial3: true, colorScheme: scheme),
+        builder: (context, child) =>
+            AppToastOverlay(child: child ?? const SizedBox.shrink()),
+        home: Builder(
+          builder: (context) {
+            pageContext = context;
+            return const Scaffold(body: SizedBox.expand());
+          },
+        ),
+      ),
+    );
+
+    Future<Icon> showAndRead(AppToastType type, IconData icon) async {
+      showAppToast(
+        pageContext,
+        '颜色测试',
+        type: type,
+        duration: const Duration(seconds: 10),
+      );
+      await tester.pump();
+      await tester.pumpAndSettle();
+      return tester.widget<Icon>(find.byIcon(icon));
+    }
+
+    final success = await showAndRead(
+      AppToastType.success,
+      Icons.check_rounded,
+    );
+    expect(success.color, scheme.primary);
+    expect(success.color, isNot(const Color(0xFF16865C)));
+
+    final warning = await showAndRead(
+      AppToastType.warning,
+      Icons.warning_amber_rounded,
+    );
+    expect(warning.color, scheme.tertiary);
+
+    final info = await showAndRead(
+      AppToastType.info,
+      Icons.info_outline_rounded,
+    );
+    expect(info.color, scheme.onSurfaceVariant);
+
+    final error = await showAndRead(
+      AppToastType.error,
+      Icons.error_outline_rounded,
+    );
+    expect(error.color, scheme.error);
+
+    await tester.pump(const Duration(seconds: 11));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('a toast handle only dismisses its own notification', (
     tester,
   ) async {

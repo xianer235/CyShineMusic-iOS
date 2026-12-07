@@ -193,7 +193,7 @@ class _ToastCapsule extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final tone = _ToastTone.from(type, scheme.brightness);
+    final tone = _ToastTone.from(type, scheme);
     final background = Color.alphaBlend(
       tone.color.withValues(
         alpha: scheme.brightness == Brightness.dark ? 0.18 : 0.10,
@@ -283,27 +283,38 @@ extension on AppToastPosition {
   };
 }
 
+/// 提示条的语气色。
+///
+/// **四种语气都取自当前 `ColorScheme`，不写死色值**。这个组件是后加的，最早
+/// 用的是固定的蓝/绿/橙/红，结果在紫、粉、琥珀这些主题下，一条绿色胶囊像从
+/// 别的 App 里贴过来的；自定义强调色和自定义背景更是完全不搭。
+///
+/// 映射沿用仓库里已有的语义约定（见 `gateway_settings_page` 的连接状态、
+/// 自检结果）：成功 = `primary`、失败 = `error`、需要留意 = `tertiary`、
+/// 纯告知 = `onSurfaceVariant`。图标形状负责区分成功/失败，颜色负责跟随主题。
+///
+/// 例外只有"警告"没有用固定的琥珀色：M3 没有 warning 角色，`tertiary` 是
+/// 主题里唯一的"次要提醒色"，与设置页那条「网关在线，但上游不可用」保持一致。
 class _ToastTone {
   const _ToastTone({required this.icon, required this.color});
 
-  factory _ToastTone.from(AppToastType type, Brightness brightness) {
-    final dark = brightness == Brightness.dark;
+  factory _ToastTone.from(AppToastType type, ColorScheme scheme) {
     return switch (type) {
       AppToastType.info => _ToastTone(
         icon: Icons.info_outline_rounded,
-        color: dark ? const Color(0xFF8DB7FF) : const Color(0xFF2F6FED),
+        color: scheme.onSurfaceVariant,
       ),
       AppToastType.success => _ToastTone(
         icon: Icons.check_rounded,
-        color: dark ? const Color(0xFF66D3A5) : const Color(0xFF16865C),
+        color: scheme.primary,
       ),
       AppToastType.warning => _ToastTone(
         icon: Icons.warning_amber_rounded,
-        color: dark ? const Color(0xFFFFBC65) : const Color(0xFFB76800),
+        color: scheme.tertiary,
       ),
       AppToastType.error => _ToastTone(
         icon: Icons.error_outline_rounded,
-        color: dark ? const Color(0xFFFFB4AB) : const Color(0xFFBA1A1A),
+        color: scheme.error,
       ),
     };
   }
