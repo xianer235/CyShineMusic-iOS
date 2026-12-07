@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import os
 import plistlib
 import subprocess
 import sys
@@ -30,10 +31,18 @@ UNSIGNED = OUT_DIR / "renew.unsigned.shortcut"
 SIGNED = OUT_DIR / "renew.shortcut"
 
 SHORTCUT_NAME = "一键续签"
-SIDESTORE_BUNDLE_ID = "com.SideStore.SideStore"
 SIDESTORE_INTENT = "RefreshAllIntent"
-# 侧载后的 SideStore 用你自己的免费证书签名，团队号对不上会导致动作找不到。
-TEAM_ID = "VRRAF8S4X7"
+
+# SideStore 是自签安装的，实际包名会带上签名团队后缀：
+#   com.SideStore.SideStore.VRRAF8S4X7
+# 快捷指令按"已安装 App 的包名"找动作，所以必须用带后缀的完整包名；
+# 换了 Apple ID 重装 SideStore，后缀会变，要重新生成。
+# 查当前值：
+#   xcrun devicectl device info apps --device <UDID> | grep SideStore
+SIDESTORE_BUNDLE_ID = os.environ.get(
+    "SIDESTORE_BUNDLE", "com.SideStore.SideStore.VRRAF8S4X7"
+)
+TEAM_ID = SIDESTORE_BUNDLE_ID.rsplit(".", 1)[-1]
 
 # 中性占位：导入前不能绑定任何具体 VPN，否则等于把别人的配置写死进包里。
 # 同时 iOS 27.3 在 DefaultValue 为空时会崩，必须给一个"存在的空壳"。
