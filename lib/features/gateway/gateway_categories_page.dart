@@ -75,7 +75,10 @@ class _GatewayCategoriesPageState extends ConsumerState<GatewayCategoriesPage> {
       );
       if (!mounted || request != _request) return;
       setState(() {
-        _categories = items;
+        // 解析不到的卡片（没有 id）点了只会跳到一个空分类页，直接不展示。
+        _categories = items
+            .where((item) => item.id.isNotEmpty)
+            .toList(growable: false);
         _loading = false;
       });
     } on GatewayException catch (error) {
@@ -322,7 +325,9 @@ class _GatewayCategoryPlaylistsPageState
       );
       if (!mounted) return;
       setState(() {
-        _playlists = items;
+        _playlists = items
+            .where((item) => item.id.isNotEmpty)
+            .toList(growable: false);
         _loading = false;
       });
     } on GatewayException catch (error) {
