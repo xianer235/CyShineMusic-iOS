@@ -26,6 +26,7 @@ import '../shell/shell_navigation.dart';
 import '../songs/widgets/library_action_strip.dart';
 import '../songs/widgets/library_chrome.dart';
 import '../songs/widgets/library_scope_switch.dart';
+import 'widgets/nas_track_actions_sheet.dart';
 
 /// 把网关曲目翻译成播放器认识的 [MusicInfo]。
 ///
@@ -704,6 +705,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
               coverHeaders: client?.imageHeaders,
               playing: currentId == _playerTrackId(track.id),
               onTap: () => _play(track),
+              onDeleted: () => unawaited(_load(reset: true)),
             );
           },
         ),
@@ -865,6 +867,7 @@ class _NasTrackRow extends ConsumerWidget {
     required this.coverHeaders,
     required this.playing,
     required this.onTap,
+    required this.onDeleted,
   });
 
   final NasTrack track;
@@ -872,6 +875,9 @@ class _NasTrackRow extends ConsumerWidget {
   final Map<String, String>? coverHeaders;
   final bool playing;
   final VoidCallback onTap;
+
+  /// 删除成功后通知页面重新拉一次列表（网关那侧的缓存已经作废）。
+  final VoidCallback onDeleted;
 
   Future<void> _download(BuildContext context, WidgetRef ref) async {
     final accepted = await ref.read(offlineDownloaderProvider).enqueue([track]);
@@ -881,6 +887,75 @@ class _NasTrackRow extends ConsumerWidget {
       accepted ? '已加入下载：${track.title}' : '当前用的是蜂窝网络，已按设置跳过下载',
       type: accepted ? AppToastType.info : AppToastType.warning,
     );
+  }
+
+  /// 长按：播放 / 存到手机 / 从 NAS 删除。
+  ///
+  /// 删除放在这里而不是常驻行尾：它是低频且不可逆的动作，
+  /// 摆在外面会让每行都长一个红色按钮，也和「点一下就是播」冲突。
+  Future<void> _showActions(BuildContext context, WidgetRef ref) async {
+    final subtitle = [
+      track.displayArtist,
+      if (track.album.isNotEmpty) track.album,
+    ].join(' · ');
+    final saved = ref
+        .read(offlineStoreProvider)
+        .any((e) => e.key == offlineKey('nas', track.id));
+
+    await showNasTrackActionsSheet(
+      context,
+      title: track.title,
+      subtitle: subtitle,
+      savedOffline: saved,
+      onPlay: onTap,
+      onDownload: () => unawaited(_download(context, ref)),
+      onDelete: () => unawaited(_deleteFromNas(context, ref)),
+    );
+  }
+
+  Future<void> _deleteFromNas(BuildContext context, WidgetRef ref) async {
+    final scheme = Theme.of(context).colorScheme;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('从 NAS 删除？'),
+        content: Text(
+          '「${track.title.isEmpty ? '(无标题)' : track.title}」的文件会从 NAS 磁盘上永久删除，无法恢复。\n\n'
+          '歌单和收藏里的条目会保留，但会变成失效状态。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: scheme.error,
+              foregroundColor: scheme.onError,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    final client = ref.read(gatewayClientProvider);
+    if (client == null) return;
+    try {
+      await client.deleteLibraryTrack(track.id);
+      if (!context.mounted) return;
+      showAppToast(
+        context,
+        '已从 NAS 删除：${track.title}',
+        type: AppToastType.info,
+      );
+      onDeleted();
+    } on GatewayException catch (error) {
+      if (!context.mounted) return;
+      showAppToast(context, error.message, type: AppToastType.error);
+    }
   }
 
   @override
@@ -905,6 +980,7 @@ class _NasTrackRow extends ConsumerWidget {
       leadingIndicator: playing ? const PlayingEqualizer(active: true) : null,
       playing: playing,
       onTap: onTap,
+      onLongPress: () => unawaited(_showActions(context, ref)),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

@@ -42,8 +42,11 @@ String? shellBackLocationFor(
   if (path == '/nas/collections') return '/nas';
   if (path.startsWith('/nas/collections/')) return '/nas/collections';
 
-  // 探索全网：搜索、存歌队列、歌单/榜单详情都回到探索页。
+  // 探索全网：搜索、存歌队列、歌单/榜单/专辑详情都回到探索页。
+  // 分类是两级：分类下的歌单退回分类页，而不是直接跳回探索页。
   if (path == '/gateway') return '/songs';
+  if (path == '/gateway/categories') return '/gateway';
+  if (path == '/gateway/category') return '/gateway/categories';
   if (path.startsWith('/gateway/')) return '/gateway';
 
   // 设置分支。
@@ -78,8 +81,7 @@ void shellDismissPage(
   }
 
   final router = GoRouter.of(context);
-  final currentPath =
-      router.routerDelegate.currentConfiguration.uri.path;
+  final currentPath = router.routerDelegate.currentConfiguration.uri.path;
   final ownPath = Uri.tryParse(location)?.path ?? location;
   // 只有在栈顶就是本页时才 pop：`/player` 也是压栈进来的，误 pop 会把
   // 播放器一起弹掉。

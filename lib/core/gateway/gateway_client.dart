@@ -222,6 +222,9 @@ class GatewayClient {
   }
 
   /// 专辑详情（上游较慢，网关给到 90 秒）。
+  ///
+  /// 必须用慢请求：music-dl 解析专辑页实测要 40 秒以上，默认 20 秒会先断，
+  /// 用户看到的是「超时」，而网关其实还在等。
   Future<GatewayTrackPage> albumDetail({
     required String source,
     required String id,
@@ -232,9 +235,11 @@ class GatewayClient {
     final params = <String, dynamic>{'page': page};
     if (name != null && name.trim().isNotEmpty) params['name'] = name.trim();
     if (pageSize != null && pageSize > 0) params['page_size'] = pageSize;
-    final json = await _getJson(
+    final json = await _getJsonSlow(
       '/api/albums/${Uri.encodeComponent(source)}/${Uri.encodeComponent(id)}',
       query: params,
+      // 比网关自己的 90 秒再宽一点：宁可多等，也不要在网关快返回时先断开。
+      receiveTimeout: const Duration(seconds: 120),
     );
     return GatewayTrackPage.fromJson(json);
   }
@@ -496,6 +501,14 @@ class GatewayClient {
     await _postJson('/api/library/refresh');
   }
 
+  /// 从 NAS 上删除一首歌（不可逆，调用方必须先二次确认）。
+  ///
+  /// 网关只接受曲库里已有的 id；文件路径与「是否在下载目录内」由 music-dl 校验，
+  /// App 侧不传路径，也就没有路径穿越的空间。
+  Future<void> deleteLibraryTrack(String trackId) async {
+    await _deleteJson('/api/library/tracks/${Uri.encodeComponent(trackId)}');
+  }
+
   // ---- D NAS 曲库聚合 / 集合 / 自检 ----
 
   /// music-dl 里的集合列表（导入过的整单）。
@@ -621,6 +634,42 @@ class GatewayClient {
     return <String, dynamic>{};
   }
 
+  /// DELETE 的返回体是 `{deleted: true}`，没有业务数据；
+  /// 单独写一份是为了把 404 解释成「这首歌没了」，而不是 [_postJson] 里那句
+  /// 「镜像版本过旧」——删歌撞 404 时后者会把人带偏。
+  Future<void> _deleteJson(String path) async {
+    final Response<dynamic> response;
+    try {
+      response = await _dio.delete<dynamic>(
+        path,
+        options: Options(
+          headers: {'Authorization': 'Bearer ${config.token}'},
+          validateStatus: (_) => true,
+        ),
+      );
+    } on DioException catch (error) {
+      throw _mapDioError(error);
+    }
+    final status = response.statusCode ?? 0;
+    if (status == 401) {
+      throw const GatewayException(
+        GatewayErrorKind.unauthorized,
+        '令牌不正确，请到设置里重新填写网关令牌',
+        statusCode: 401,
+      );
+    }
+    if (status == 404) {
+      throw const GatewayException(
+        GatewayErrorKind.notFound,
+        'NAS 上找不到这首歌，可能已经被删掉了',
+        statusCode: 404,
+      );
+    }
+    if (status < 200 || status >= 300) {
+      throw _mapErrorBody(status, response.data);
+    }
+  }
+
   /// 优先用自己配置的地址 + 相对路径，而不是网关推断的绝对地址。
   ///
   /// 网关靠反代的 `X-Forwarded-Proto` 判断协议；反代漏配时它会拼出
@@ -686,11 +735,13 @@ class GatewayClient {
   Future<Map<String, dynamic>> _getJsonSlow(
     String path, {
     required Duration receiveTimeout,
+    Map<String, dynamic>? query,
   }) async {
     final Response<dynamic> response;
     try {
       response = await _dio.get<dynamic>(
         path,
+        queryParameters: query,
         options: Options(
           headers: {'Authorization': 'Bearer ${config.token}'},
           validateStatus: (_) => true,

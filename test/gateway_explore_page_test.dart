@@ -9,6 +9,7 @@ import 'package:cy_shine_music/core/gateway/gateway_models.dart';
 import 'package:cy_shine_music/core/storage/search_history_store.dart';
 import 'package:cy_shine_music/core/storage/settings_store.dart';
 import 'package:cy_shine_music/features/gateway/gateway_explore_page.dart';
+import 'package:cy_shine_music/features/gateway/gateway_widgets.dart';
 
 const _config = GatewayConfig(baseUrl: 'https://gateway.test', token: 'token');
 
@@ -65,6 +66,36 @@ void main() {
     expect(find.textContaining('音乐源页面结构变了'), findsOneWidget);
     expect(find.text('搜索失败'), findsNothing);
   });
+
+  testWidgets('搜索类型切到专辑后按 album 查询并显示专辑卡片', (tester) async {
+    final client = _FakeGatewayClient(
+      collectionResults: const [
+        GatewayCollection(
+          id: 'album-1',
+          source: 'netease',
+          name: '范特西',
+          coverPath: null,
+          creator: '周杰伦',
+          trackCount: 10,
+        ),
+      ],
+    );
+    await _pumpPage(tester, client);
+
+    await tester.tap(find.byTooltip('搜索类型'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('搜专辑'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '范特西');
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pump();
+
+    expect(client.lastType, 'album');
+    // 搜索框里也有「范特西」，所以按卡片找，不能只按文字。
+    expect(find.widgetWithText(GatewayCollectionCard, '范特西'), findsOneWidget);
+    expect(find.text('没搜到'), findsNothing);
+  });
 }
 
 Future<ProviderContainer> _pumpPage(
@@ -100,10 +131,15 @@ class _FakeGatewayConfigController extends GatewayConfigController {
 }
 
 class _FakeGatewayClient implements GatewayClient {
-  _FakeGatewayClient({this.upstreamParseFailed = false});
+  _FakeGatewayClient({
+    this.upstreamParseFailed = false,
+    this.collectionResults = const <GatewayCollection>[],
+  });
 
   final bool upstreamParseFailed;
+  final List<GatewayCollection> collectionResults;
   int searchCalls = 0;
+  String? lastType;
 
   // 只实现页面实际用到的几个方法；其余走 noSuchMethod，避免为了一个
   // 测试去构造真实的 GatewayClient（它会在测试宿主上初始化原生网络适配器）。
@@ -141,6 +177,7 @@ class _FakeGatewayClient implements GatewayClient {
     int page = 1,
   }) async {
     searchCalls++;
+    lastType = type;
     if (upstreamParseFailed) {
       throw const GatewayException(
         GatewayErrorKind.server,
@@ -149,10 +186,13 @@ class _FakeGatewayClient implements GatewayClient {
         requestId: 'req-1',
       );
     }
+    final collections = type == 'song'
+        ? const <GatewayCollection>[]
+        : collectionResults;
     return (
       songs: const <GatewayTrack>[],
-      collections: const <GatewayCollection>[],
-      total: 0,
+      collections: collections,
+      total: collections.length,
       hasMore: false,
     );
   }

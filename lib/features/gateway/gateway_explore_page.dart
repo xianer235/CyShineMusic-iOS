@@ -36,7 +36,7 @@ class GatewayExplorePage extends ConsumerStatefulWidget {
   ConsumerState<GatewayExplorePage> createState() => _GatewayExplorePageState();
 }
 
-enum _SearchKind { song, playlist }
+enum _SearchKind { song, playlist, album }
 
 class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
   static const Duration _debounce = Duration(milliseconds: 400);
@@ -314,7 +314,11 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
     try {
       final result = await client.search(
         query: _query,
-        type: _kind == _SearchKind.song ? 'song' : 'playlist',
+        type: switch (_kind) {
+          _SearchKind.song => 'song',
+          _SearchKind.playlist => 'playlist',
+          _SearchKind.album => 'album',
+        },
         sources: _source == MusicSource.all
             ? const []
             : [gatewaySourceCode(_source)],
@@ -592,7 +596,11 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
               onSubmitted: _submitQuery,
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
-                hintText: _kind == _SearchKind.song ? '搜歌名、歌手、专辑' : '搜歌单',
+                hintText: switch (_kind) {
+                  _SearchKind.song => '搜歌名、歌手、专辑',
+                  _SearchKind.playlist => '搜歌单',
+                  _SearchKind.album => '搜专辑名或歌手',
+                },
                 isDense: true,
                 prefixIcon: const Icon(Icons.search_rounded, size: 20),
                 // 输入框自己不会因为文字变化重建，用 ValueListenableBuilder
@@ -638,13 +646,18 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
             itemBuilder: (context) => const [
               PopupMenuItem(value: _SearchKind.song, child: Text('搜单曲')),
               PopupMenuItem(value: _SearchKind.playlist, child: Text('搜歌单')),
+              PopupMenuItem(value: _SearchKind.album, child: Text('搜专辑')),
             ],
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               child: Row(
                 children: [
                   Text(
-                    _kind == _SearchKind.song ? '单曲' : '歌单',
+                    switch (_kind) {
+                      _SearchKind.song => '单曲',
+                      _SearchKind.playlist => '歌单',
+                      _SearchKind.album => '专辑',
+                    },
                     style: Theme.of(context).textTheme.labelLarge?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
@@ -693,6 +706,21 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
                 },
               ),
             ),
+          // 分类不是搜索源，用分隔线和一列「分类」把它和平台区分开：
+          // 左边是「在哪个平台搜」，右边是「不搜，逛分类」。
+          Container(
+            width: 1,
+            height: 18,
+            margin: const EdgeInsets.symmetric(horizontal: 8),
+            color: Theme.of(context).colorScheme.outlineVariant,
+          ),
+          ActionChip(
+            avatar: const Icon(Icons.grid_view_rounded, size: 15),
+            label: const Text('分类'),
+            visualDensity: VisualDensity.compact,
+            labelStyle: Theme.of(context).textTheme.labelMedium,
+            onPressed: () => context.go('/gateway/categories'),
+          ),
         ],
       ),
     );
@@ -705,9 +733,11 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
     if (_loading) {
       if (buffer.isNotEmpty) buffer.write(' · ');
       buffer.write('搜索中');
-      // 歌单要等上游渲染整页，比单曲慢一个量级，先说清楚免得用户以为卡死。
+      // 歌单与专辑要等上游渲染整页，比单曲慢一个量级，先说清楚免得用户以为卡死。
       if (_kind == _SearchKind.playlist) {
         buffer.write('，歌单搜索较慢，可能要十几秒');
+      } else if (_kind == _SearchKind.album) {
+        buffer.write('，专辑搜索较慢，可能要几十秒');
       }
     }
     if (buffer.isEmpty) return const SizedBox.shrink();
@@ -727,7 +757,8 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
 
   Widget _buildSearchBody() {
     if (_loading) {
-      if (_kind == _SearchKind.playlist) {
+      if (_kind == _SearchKind.playlist || _kind == _SearchKind.album) {
+        final isAlbum = _kind == _SearchKind.album;
         return Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -735,7 +766,7 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
               const CircularProgressIndicator(),
               const SizedBox(height: 16),
               Text(
-                '歌单搜索比较慢，可能要十几秒',
+                isAlbum ? '专辑搜索比较慢，可能要几十秒' : '歌单搜索比较慢，可能要十几秒',
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
@@ -757,12 +788,15 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
         onSecondary: () => context.go('/settings/gateway'),
       );
     }
-    if (_kind == _SearchKind.playlist) {
+    if (_kind == _SearchKind.playlist || _kind == _SearchKind.album) {
+      final isAlbum = _kind == _SearchKind.album;
       if (_collections.isEmpty) {
-        return const GatewayNoticeCard(
-          icon: Icons.queue_music_rounded,
-          title: '没搜到歌单',
-          message: '换个关键词试试。歌单搜索比单曲慢，第一次可能要等十几秒。',
+        return GatewayNoticeCard(
+          icon: isAlbum ? Icons.album_outlined : Icons.queue_music_rounded,
+          title: isAlbum ? '没搜到专辑' : '没搜到歌单',
+          message: isAlbum
+              ? '换个关键词试试。专辑搜索要等上游渲染整页，第一次可能要几十秒。'
+              : '换个关键词试试。歌单搜索比单曲慢，第一次可能要等十几秒。',
         );
       }
       return _buildCollectionGrid(_collections);
@@ -879,8 +913,12 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
               coverUrl: client?.coverUrl(item.coverPath),
               coverHeaders: client?.imageHeaders,
               subtitle: _collectionSubtitle(item),
-              onTap: () =>
-                  _openCollection('playlist', item.source, item.id, item.name),
+              onTap: () => _openCollection(
+                _kind == _SearchKind.album ? 'album' : 'playlist',
+                item.source,
+                item.id,
+                item.name,
+              ),
             );
           },
         ),
@@ -957,8 +995,12 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
               coverUrl: client?.coverUrl(item.coverPath),
               coverHeaders: client?.imageHeaders,
               subtitle: _collectionSubtitle(item),
-              onTap: () =>
-                  _openCollection('playlist', item.source, item.id, item.name),
+              onTap: () => _openCollection(
+                _kind == _SearchKind.album ? 'album' : 'playlist',
+                item.source,
+                item.id,
+                item.name,
+              ),
             ),
           );
         },

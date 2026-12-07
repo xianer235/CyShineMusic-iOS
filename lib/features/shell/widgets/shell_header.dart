@@ -120,6 +120,9 @@ class ShellHeader extends ConsumerWidget {
     if (location.startsWith('/nas/collections/')) return '集合曲目';
     if (location == '/gateway') return '探索全网';
     if (location == '/gateway/downloads') return '存歌队列';
+    if (location == '/gateway/categories') return '歌单分类';
+    if (location == '/gateway/category') return '分类歌单';
+    if (location == '/gateway/album') return '专辑';
     if (location == '/gateway/playlist') return '歌单详情';
     if (location == '/gateway/toplist') return '榜单详情';
     if (location == '/settings/sources') return '音源管理';

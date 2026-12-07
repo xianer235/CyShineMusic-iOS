@@ -6,6 +6,7 @@ import 'features/discovery/leaderboards_page.dart';
 import 'features/discovery/online_playlist_detail_page.dart';
 import 'features/downloads/download_history_page.dart';
 import 'features/equalizer/equalizer_page.dart';
+import 'features/gateway/gateway_categories_page.dart';
 import 'features/gateway/gateway_collection_page.dart';
 import 'features/gateway/gateway_downloads_page.dart';
 import 'features/gateway/gateway_explore_page.dart';
@@ -262,6 +263,40 @@ GoRouter createAppRouter({
                     ),
                   ),
                   GoRoute(
+                    path: '/gateway/categories',
+                    pageBuilder: (context, state) => NoTransitionPage(
+                      child: _shellPageContent(
+                        state,
+                        child: const GatewayCategoriesPage(),
+                      ),
+                    ),
+                  ),
+                  GoRoute(
+                    path: '/gateway/category',
+                    pageBuilder: (context, state) {
+                      final query = state.uri.queryParameters;
+                      return NoTransitionPage(
+                        child: _shellPageContent(
+                          state,
+                          child: GatewayCategoryPlaylistsPage(
+                            source: query['source'] ?? '',
+                            categoryId: query['id'] ?? '',
+                            categoryName: query['name'] ?? '',
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  GoRoute(
+                    path: '/gateway/album',
+                    pageBuilder: (context, state) => NoTransitionPage(
+                      child: _shellPageContent(
+                        state,
+                        child: _gatewayCollectionPage(state, 'album'),
+                      ),
+                    ),
+                  ),
+                  GoRoute(
                     path: '/gateway/playlist',
                     pageBuilder: (context, state) => NoTransitionPage(
                       child: _shellPageContent(
@@ -457,8 +492,7 @@ CustomTransitionPage<void> _containerTransformPage(
     transitionsBuilder: (_, animation, _, child) => SkippableExitTransition(
       animation: animation,
       skipExit: (exitContext) =>
-          _leavesDiscovery(exitContext) ||
-          PageDismissRegistry.peek(location),
+          _leavesDiscovery(exitContext) || PageDismissRegistry.peek(location),
       child: ContainerTransformTransition(
         animation: animation,
         origin: origin,
@@ -491,8 +525,7 @@ CustomTransitionPage<void> _fadeThroughPage(
       return SkippableExitTransition(
         animation: animation,
         skipExit: (exitContext) =>
-          _leavesDiscovery(exitContext) ||
-          PageDismissRegistry.peek(location),
+            _leavesDiscovery(exitContext) || PageDismissRegistry.peek(location),
         child: FadeTransition(
           opacity: eased,
           child: SlideTransition(

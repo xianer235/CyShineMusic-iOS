@@ -89,6 +89,7 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
   }
 
   bool get _isToplist => widget.kind == 'toplist';
+  bool get _isAlbum => widget.kind == 'album';
 
   String _key(GatewayTrack track) => '${track.source}:${track.id}';
 
@@ -109,30 +110,53 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
     });
 
     try {
-      final result = _isToplist
-          ? await client.toplistTracks(
-              source: widget.source,
-              id: widget.id,
-              page: page,
-            )
-          : await client.playlistTracks(
-              source: widget.source,
-              id: widget.id,
-              page: page,
-            );
+      // 三个接口的返回类型不同（歌单/榜单是 record，专辑是 GatewayTrackPage），
+      // 先各自取出来再归一化，避免 switch 表达式被推断成 Object。
+      final List<GatewayTrack> songs;
+      final int total;
+      final int totalPages;
+      if (_isToplist) {
+        final result = await client.toplistTracks(
+          source: widget.source,
+          id: widget.id,
+          page: page,
+        );
+        songs = result.songs;
+        total = result.total;
+        totalPages = result.totalPages;
+      } else if (_isAlbum) {
+        final result = await client.albumDetail(
+          source: widget.source,
+          id: widget.id,
+          name: widget.name,
+          page: page,
+        );
+        songs = result.songs;
+        total = result.total;
+        totalPages = result.totalPages;
+      } else {
+        final result = await client.playlistTracks(
+          source: widget.source,
+          id: widget.id,
+          page: page,
+        );
+        songs = result.songs;
+        total = result.total;
+        totalPages = result.totalPages;
+      }
       if (!mounted) return;
       setState(() {
-        _songs.addAll(result.songs);
+        _songs.addAll(songs);
         _page = page;
-        _total = result.total;
-        _totalPages = result.totalPages <= 0 ? 1 : result.totalPages;
+        _total = total;
+        _totalPages = totalPages <= 0 ? 1 : totalPages;
         _loading = false;
         _loadingMore = false;
       });
       // 后台探测这一页能不能播：不阻塞列表显示，结论到了再标灰。
       // 已探过的曲目在控制器里会被跳过，滚动加载只探新增的部分。
       if (ref.read(settingsProvider).autoProbeTracks) {
-        unawaited(ref.read(trackProbeProvider.notifier).probe(result.songs));
+        unawaited(ref.read(trackProbeProvider.notifier).probe(songs));
       }
     } on GatewayException catch (error) {
       if (!mounted) return;
@@ -211,7 +235,11 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
     return cursor.next;
   }
 
-  String get _kindPath => _isToplist ? 'toplist' : 'playlist';
+  String get _kindPath => switch (widget.kind) {
+    'toplist' => 'toplist',
+    'album' => 'album',
+    _ => 'playlist',
+  };
 
   // ---- 多选 ----
 
@@ -598,7 +626,25 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
   }
 
   Widget _buildBody(GatewayClient client, String? currentId) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) {
+      if (!_isAlbum) return const Center(child: CircularProgressIndicator());
+      // 专辑页上游要 40 秒以上，光转圈会让人以为卡死。
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(height: 16),
+            Text(
+              '专辑页上游较慢，可能要几十秒',
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     if (_error != null) {
       return GatewayNoticeCard(
         icon: Icons.cloud_off_rounded,
@@ -609,10 +655,12 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
       );
     }
     if (_songs.isEmpty) {
-      return const GatewayNoticeCard(
+      return GatewayNoticeCard(
         icon: Icons.music_off_rounded,
-        title: '这个歌单是空的',
-        message: '上游没有返回曲目，可能是歌单已失效，或者需要登录才能查看。',
+        title: _isAlbum ? '这张专辑没有曲目' : '这个歌单是空的',
+        message: _isAlbum
+            ? '上游没有返回曲目，可能是专辑页解析失败，换个来源再试。'
+            : '上游没有返回曲目，可能是歌单已失效，或者需要登录才能查看。',
       );
     }
 

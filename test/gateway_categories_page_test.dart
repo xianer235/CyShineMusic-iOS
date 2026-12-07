@@ -1,0 +1,122 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:cy_shine_music/core/gateway/gateway_client.dart';
+import 'package:cy_shine_music/core/gateway/gateway_config.dart';
+import 'package:cy_shine_music/core/gateway/gateway_models.dart';
+import 'package:cy_shine_music/core/storage/settings_store.dart';
+import 'package:cy_shine_music/features/gateway/gateway_categories_page.dart';
+
+const _config = GatewayConfig(baseUrl: 'https://gateway.test', token: 'token');
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('分类页按当前平台拉分类，切平台会重新请求', (tester) async {
+    final client = _FakeGatewayClient();
+    await _pumpPage(tester, client);
+
+    expect(find.text('摇滚'), findsOneWidget);
+    expect(client.requests.single, ['netease']);
+
+    // 切到 QQ：分类按平台各一套，必须重新请求而不是复用网易云的结果。
+    await tester.tap(find.widgetWithText(ChoiceChip, 'QQ'));
+    await tester.pumpAndSettle();
+
+    expect(client.requests.length, 2);
+    expect(client.requests.last, ['qq']);
+    expect(find.text('摇滚'), findsOneWidget);
+  });
+
+  testWidgets('分类页没有网关时提示去设置，而不是空白', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        gatewayConfigProvider.overrideWith(_NoGatewayConfigController.new),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(body: SafeArea(child: GatewayCategoriesPage())),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('还没有连接网关'), findsOneWidget);
+  });
+}
+
+Future<void> _pumpPage(WidgetTester tester, _FakeGatewayClient client) async {
+  SharedPreferences.setMockInitialValues({});
+  final prefs = await SharedPreferences.getInstance();
+  final container = ProviderContainer(
+    overrides: [
+      sharedPreferencesProvider.overrideWithValue(prefs),
+      gatewayConfigProvider.overrideWith(_FakeGatewayConfigController.new),
+      gatewayClientProvider.overrideWithValue(client),
+    ],
+  );
+  addTearDown(container.dispose);
+
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(
+        home: Scaffold(body: SafeArea(child: GatewayCategoriesPage())),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+class _FakeGatewayConfigController extends GatewayConfigController {
+  @override
+  Future<GatewayConfig> build() async => _config;
+}
+
+/// 模拟「没有配置网关」：provider 返回 null，页面应给出去设置的入口。
+class _NoGatewayConfigController extends GatewayConfigController {
+  @override
+  Future<GatewayConfig> build() async => GatewayConfig.empty;
+}
+
+class _FakeGatewayClient implements GatewayClient {
+  final List<List<String>> requests = <List<String>>[];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('测试里没有实现 ${invocation.memberName}');
+
+  @override
+  String? coverUrl(String? path) => null;
+
+  @override
+  Map<String, String> get imageHeaders => const <String, String>{};
+
+  @override
+  Future<List<GatewayCollection>> playlistCategories({
+    List<String> sources = const [],
+  }) async {
+    requests.add(sources);
+    final source = sources.isEmpty ? 'netease' : sources.first;
+    return [
+      GatewayCollection(
+        id: '$source-rock',
+        source: source,
+        name: '摇滚',
+        coverPath: null,
+        creator: '',
+        trackCount: 0,
+      ),
+    ];
+  }
+}
