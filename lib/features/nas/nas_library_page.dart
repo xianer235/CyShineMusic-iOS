@@ -18,13 +18,14 @@ import '../../core/ui/cover_placeholder.dart';
 import '../../core/ui/track_row.dart';
 import '../gateway/gateway_widgets.dart';
 import '../offline/offline_downloader.dart';
-import '../offline/offline_failed_sheet.dart';
 import '../offline/offline_models.dart';
 import '../offline/offline_store.dart';
 import '../player/player_controller.dart';
 import '../player/queue_item.dart';
 import '../shell/shell_navigation.dart';
-import '../songs/widgets/library_action_bar.dart';
+import '../songs/widgets/library_action_strip.dart';
+import '../songs/widgets/library_chrome.dart';
+import '../songs/widgets/library_scope_switch.dart';
 
 /// 把网关曲目翻译成播放器认识的 [MusicInfo]。
 ///
@@ -160,6 +161,11 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
   /// 重新扫描是异步任务，点了只代表"已排队"，不能立刻刷新列表。
   bool _reindexing = false;
 
+  /// 搜索框默认收起，点顶栏放大镜就地展开——和本机/离线同一个入口，
+  /// 不再让 NAS 独占一整条搜索框。
+  bool _searchVisible = false;
+  final FocusNode _searchFocusNode = FocusNode();
+
   @override
   void initState() {
     super.initState();
@@ -172,7 +178,36 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
     _debounceTimer?.cancel();
     _scrollController.dispose();
     _searchController.dispose();
+    _searchFocusNode.dispose();
     super.dispose();
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    _debounceTimer?.cancel();
+    if (_query.isEmpty) return;
+    setState(() => _query = '');
+    unawaited(_load(reset: true));
+  }
+
+  void _toggleSearch() {
+    final next = !_searchVisible;
+    setState(() => _searchVisible = next);
+    if (next) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _searchFocusNode.requestFocus();
+      });
+      return;
+    }
+    _searchFocusNode.unfocus();
+    if (_query.isEmpty) return;
+    _searchController.clear();
+    _debounceTimer?.cancel();
+    setState(() {
+      _query = '';
+      _groupFilter = null;
+    });
+    unawaited(_load(reset: true));
   }
 
   Future<void> _bootstrap() async {
@@ -454,21 +489,65 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
       );
     }
 
+    // 顶栏的三个入口（标题 / 放大镜 / ⋮）和本机、离线完全一样，
+    // 菜单项由本视图自己声明：重新扫描与「集合」原来挤在搜索框右边，
+    // 现在收进 ⋮，和「重新扫描本机」同一个位置。
+    syncLibraryChrome(
+      context,
+      ref,
+      LibraryChromeActions(
+        scope: LibraryScope.nas,
+        title: '歌曲',
+        onSearch: _toggleSearch,
+        searchLabel: '搜索 NAS 曲库',
+        menu: [
+          LibraryMenuEntry(
+            label: _reindexing ? '正在重新扫描' : '重新扫描曲库',
+            icon: Icons.refresh_rounded,
+            busy: _reindexing,
+            onSelected: () => unawaited(_triggerReindex()),
+          ),
+          LibraryMenuEntry(
+            label: '集合',
+            icon: Icons.collections_bookmark_outlined,
+            onSelected: () => context.push('/nas/collections'),
+          ),
+          LibraryMenuEntry(
+            label: '下载历史',
+            icon: Icons.history_rounded,
+            onSelected: () => context.go('/downloads'),
+          ),
+          LibraryMenuEntry(
+            label: '我的收藏',
+            icon: Icons.favorite_border_rounded,
+            onSelected: () => context.go('/favorites'),
+          ),
+        ],
+      ),
+    );
+
+    final showTracks = _view == _NasView.all || _groupFilter != null;
     return Column(
       children: [
-        _SearchBar(
-          controller: _searchController,
-          onChanged: _handleQueryChanged,
-          reindexing: _reindexing,
-          onReindex: _triggerReindex,
-          onCollections: () => context.push('/nas/collections'),
-        ),
-        _ViewSwitcher(view: _view, onChanged: _switchView),
-        // 「开始听」放在筛选之下、列表之上，三个视图位置一致。
-        if (_view == _NasView.all || _groupFilter != null)
+        if (_searchVisible)
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
-            child: LibraryActionBar(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+            child: LibrarySearchField(
+              key: const ValueKey('nas-search-field'),
+              controller: _searchController,
+              focusNode: _searchFocusNode,
+              hintText: '搜歌名、歌手、专辑',
+              clearable: _query.isNotEmpty,
+              onChanged: _handleQueryChanged,
+              onClear: _clearSearch,
+            ),
+          ),
+        _ViewChips(view: _view, onChanged: _switchView),
+        // 「开始听」放在筛选之下、列表之上，三个视图位置一致。
+        if (showTracks)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+            child: LibraryActionStrip(
               count: _tracks.length,
               meta: _summaryLabel,
               onPlayAll: () => unawaited(_playVisible(shuffle: false)),
@@ -481,7 +560,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
             onClear: _exitGroup,
             onDownloadAll: _enqueueVisible,
           ),
-        const _OfflineQueueBar(),
+        const LibraryDownloadStatus(),
         Expanded(child: _buildBody()),
       ],
     );
@@ -523,7 +602,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
     return AppRefreshIndicator(
       onRefresh: _loadGroups,
       child: ListView.builder(
-        padding: const EdgeInsets.only(bottom: 24),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
         itemCount: _groups.length + 1,
         itemBuilder: (context, index) {
           if (index == 0) {
@@ -603,7 +682,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
         controller: _scrollController,
         child: ListView.builder(
           controller: _scrollController,
-          padding: const EdgeInsets.only(bottom: 24),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
           itemCount: _tracks.length + (_hasMore ? 1 : 0),
           itemBuilder: (context, index) {
             if (index >= _tracks.length) {
@@ -633,100 +712,68 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
   }
 }
 
-class _SearchBar extends StatelessWidget {
-  const _SearchBar({
-    required this.controller,
-    required this.onChanged,
-    required this.reindexing,
-    required this.onReindex,
-    required this.onCollections,
-  });
-
-  final TextEditingController controller;
-  final ValueChanged<String> onChanged;
-  final bool reindexing;
-  final Future<void> Function() onReindex;
-  final VoidCallback onCollections;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: TextField(
-              controller: controller,
-              onChanged: onChanged,
-              textInputAction: TextInputAction.search,
-              decoration: InputDecoration(
-                hintText: '搜歌名、歌手、专辑',
-                isDense: true,
-                prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                filled: true,
-                fillColor: scheme.surfaceContainerHighest.withValues(
-                  alpha: 0.45,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
-                contentPadding: const EdgeInsets.symmetric(vertical: 12),
-              ),
-            ),
-          ),
-          IconButton(
-            tooltip: '重新扫描曲库',
-            onPressed: reindexing ? null : () => onReindex(),
-            icon: reindexing
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.refresh_rounded),
-          ),
-          IconButton(
-            tooltip: '集合',
-            onPressed: onCollections,
-            icon: const Icon(Icons.collections_bookmark_outlined),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 /// 视图切换：全部 / 按歌手 / 按专辑。
 ///
-/// 用 SegmentedButton 而不是 TabBar：这里没有可滑动的内容页，
-/// 三段按钮更贴近"换一种看法"而不是"换一个页签"。
-class _ViewSwitcher extends StatelessWidget {
-  const _ViewSwitcher({required this.view, required this.onChanged});
+/// 用筛选 chip 而不是 SegmentedButton：上面那排「本机 / NAS 库 / 离线」才是
+/// 页面级切换（等宽分段），这里只是「换一种看法」——两级必须视觉分层，
+/// 以前两枚分段控件上下紧挨着，是最刺眼的一处不统一。
+class _ViewChips extends StatelessWidget {
+  const _ViewChips({required this.view, required this.onChanged});
 
   final _NasView view;
   final ValueChanged<_NasView> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
-      child: SizedBox(
-        width: double.infinity,
-        child: SegmentedButton<_NasView>(
-          segments: const [
-            ButtonSegment(value: _NasView.all, label: Text('全部')),
-            ButtonSegment(value: _NasView.artist, label: Text('按歌手')),
-            ButtonSegment(value: _NasView.album, label: Text('按专辑')),
-          ],
-          selected: {view},
-          showSelectedIcon: false,
-          style: const ButtonStyle(
-            visualDensity: VisualDensity.compact,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    final scheme = Theme.of(context).colorScheme;
+    Widget chip(_NasView value, String label) {
+      final selected = value == view;
+      return Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: Semantics(
+          button: true,
+          selected: selected,
+          child: Material(
+            color: selected
+                ? scheme.secondaryContainer
+                : scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+            shape: const StadiumBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: ValueKey('nas-view-${value.name}'),
+              onTap: () => onChanged(value),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 7,
+                ),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.1,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected
+                        ? scheme.onSecondaryContainer
+                        : scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
           ),
-          onSelectionChanged: (value) => onChanged(value.first),
         ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
+      child: Row(
+        children: [
+          chip(_NasView.all, '全部'),
+          chip(_NasView.artist, '按歌手'),
+          chip(_NasView.album, '按专辑'),
+        ],
       ),
     );
   }
@@ -748,7 +795,7 @@ class _GroupFilterBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 0, 18, 4),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
       child: Row(
         children: [
           Expanded(
@@ -796,7 +843,7 @@ class _GroupHeader extends StatelessWidget {
       context,
     ).textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 6, 18, 4),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -806,73 +853,6 @@ class _GroupHeader extends StatelessWidget {
             Text(hint!, style: style?.copyWith(color: scheme.tertiary)),
           ],
         ],
-      ),
-    );
-  }
-}
-
-/// 下载队列的一行状态：正在下什么、还剩几首、失败了几首。
-///
-/// 只在有任务或失败时出现，空队列不占版面——常态下用户不需要知道队列存在。
-class _OfflineQueueBar extends ConsumerWidget {
-  const _OfflineQueueBar();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final queue = ref.watch(offlineQueueProvider);
-    final active = queue.activeTitle;
-    final busy = active != null || queue.pendingCount > 0;
-    if (!busy && queue.failedCount == 0) return const SizedBox.shrink();
-
-    final scheme = Theme.of(context).colorScheme;
-    final text = busy
-        ? [
-            if (active != null) '正在下载《$active》',
-            if (queue.pendingCount > 0) '还有 ${queue.pendingCount} 首在排队',
-          ].join(' · ')
-        : '${queue.failedCount} 首没下完';
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Row(
-          children: [
-            if (busy)
-              const SizedBox.square(
-                dimension: 15,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            else
-              Icon(Icons.error_outline_rounded, size: 17, color: scheme.error),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                text,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: scheme.onSurfaceVariant,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-            if (queue.failedCount > 0)
-              TextButton(
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                ),
-                onPressed: () => showOfflineFailedSheet(context, ref),
-                child: Text('查看 ${queue.failedCount} 首'),
-              ),
-          ],
-        ),
       ),
     );
   }

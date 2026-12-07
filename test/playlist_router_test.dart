@@ -61,7 +61,10 @@ void main() {
       await _pumpUi(tester);
 
       expect(router.routeInformationProvider.value.uri.path, '/songs');
-      await tester.tap(find.byTooltip('歌单'));
+      // 歌单入口从顶栏图标挪进了 ⋮：同一个页面不该有两个「歌单」按钮。
+      await tester.tap(find.byTooltip('更多歌曲操作'));
+      await _pumpUi(tester);
+      await tester.tap(find.text('我的歌单'));
       await _pumpUi(tester);
       expect(find.text('歌单管理'), findsOneWidget);
 
@@ -153,7 +156,7 @@ void main() {
       await _pumpUi(tester);
       expect(router.routeInformationProvider.value.uri.path, '/songs');
       expect(find.text('夜曲'), findsOneWidget);
-      expect(find.text('1 首歌单歌曲'), findsOneWidget);
+      expect(find.text('1 首'), findsOneWidget);
       expect(
         find.byKey(
           const ValueKey('song-playing-playlist:night:music:wy:track-1'),
@@ -187,17 +190,15 @@ void main() {
       expect(find.text('移出歌单'), findsOneWidget);
       expect(find.text('加入歌单'), findsNothing);
       expect(find.text('永久删除'), findsNothing);
-      await tester.tap(find.byTooltip('退出批量管理'));
+      await tester.tap(find.widgetWithText(TextButton, '取消'));
       await _pumpUi(tester);
 
-      // 切换到歌单后，右侧按钮仍保持默认的歌单管理入口。
-      await tester.tap(find.byTooltip('歌单'));
+      // 歌单视图下 ⋮ 里仍有「我的歌单」入口。
+      await tester.tap(find.byTooltip('更多歌曲操作'));
       await _pumpUi(tester);
       expect(router.routeInformationProvider.value.uri.path, '/songs');
-      expect(find.text('歌单管理'), findsOneWidget);
-      await tester.tap(find.text('歌单管理'));
-      await _pumpUi(tester);
-      expect(router.routeInformationProvider.value.uri.path, '/playlists');
+      // 歌单视图下这条入口照旧在（打开面板的完整链路由上一个用例覆盖）。
+      expect(find.text('我的歌单'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

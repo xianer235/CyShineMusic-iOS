@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
-import '../../../theme/app_motion.dart';
 import '../../songs/songs_toolbar_state.dart';
+import '../../songs/widgets/library_chrome.dart';
 import '../../songs/widgets/library_scope_switch.dart';
 import '../page_dismiss_scope.dart';
 import '../shell_back_target.dart';
@@ -41,25 +40,42 @@ class ShellHeader extends ConsumerWidget {
         : _titleFor(location);
 
     // 本机 / NAS 库 / 离线是**同一个页面**的三个视图，共用一套顶栏：
-    // 标题行 + 等宽三段的分段控件。以前 NAS 和离线各有一个「返回」箭头，
-    // 但它们本来就是这里的页签，返回等于回到本机，与页签重复。
+    // 一行「标题 + 放大镜 + ⋮」，下面一排等宽页签。
+    //
+    // 以前三个视图各画各的：本机是「标题下拉 + 搜索 + 歌单 + ⋮」四个控件，
+    // NAS 是一整条搜索框加一枚分段控件，离线什么都没有。标题、搜索、更多
+    // 这三件事每个视图都需要，所以位置固定、样式固定，页面只登记动作与菜单项。
     if (location == '/songs' || location == '/nas' || location == '/offline') {
       final active = switch (location) {
         '/nas' => LibraryScope.nas,
         '/offline' => LibraryScope.offline,
         _ => LibraryScope.local,
       };
+      final chrome = ref.watch(libraryChromeProvider)[active];
       return Column(
         children: [
           Padding(
             padding: EdgeInsets.fromLTRB(16, top + 10, 8, 4),
-            child: location == '/songs'
-                // 本机视图的标题同时是「本地歌曲 / 我的歌单」切换器。
-                ? SongsHeader(
-                    state: ref.watch(songsToolbarStateProvider),
-                    scheme: scheme,
-                  )
-                : const _LibraryTitleRow(),
+            child: SizedBox(
+              height: 44,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _LibraryTitle(chrome: chrome, scheme: scheme),
+                  ),
+                  SizedBox.square(
+                    dimension: 44,
+                    child: IconButton(
+                      tooltip: chrome?.searchLabel ?? '搜索歌曲',
+                      onPressed: chrome?.onSearch,
+                      icon: const Icon(Icons.search_rounded, size: 20),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+                  LibraryOverflowMenu(entries: chrome?.menu ?? const []),
+                ],
+              ),
+            ),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -219,253 +235,39 @@ class ShellSectionHeader extends StatelessWidget {
   }
 }
 
-class SongsHeader extends StatelessWidget {
-  const SongsHeader({super.key, required this.state, required this.scheme});
+/// 顶栏标题：本机视图里它同时是「本地歌曲 / 我的歌单」切换器，
+/// NAS 与离线是同一个「歌曲」——三个视图共用一条标题，才像同一页的三种看法。
+class _LibraryTitle extends StatelessWidget {
+  const _LibraryTitle({required this.chrome, required this.scheme});
 
-  final SongsToolbarState state;
+  final LibraryChromeActions? chrome;
   final ColorScheme scheme;
 
   @override
   Widget build(BuildContext context) {
-    final title = Text(
-      state.libraryTitle,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-        color: scheme.onSurface,
-        fontSize: 22,
-        fontWeight: FontWeight.w600,
-        height: 1.05,
-      ),
-    );
-
-    if (state.batchMode) {
-      return Column(
-        key: const ValueKey('songs-header-batch'),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(
-            height: 44,
-            child: Align(alignment: Alignment.centerLeft, child: title),
-          ),
-          Container(
-            key: const ValueKey('songs-batch-header'),
-            height: 44,
-            decoration: BoxDecoration(
-              border: Border(
-                top: BorderSide(
-                  color: scheme.outlineVariant.withValues(alpha: 0.34),
-                ),
-                bottom: BorderSide(
-                  color: scheme.outlineVariant.withValues(alpha: 0.34),
-                ),
-              ),
-            ),
-            child: Row(
-              children: [
-                TextButton(
-                  onPressed: state.hasSongs ? state.onToggleSelectAll : null,
-                  style: TextButton.styleFrom(
-                    minimumSize: const Size(72, 44),
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    alignment: Alignment.centerLeft,
-                  ),
-                  child: Text(state.allSelected ? '取消全选' : '全选'),
-                ),
-                Expanded(
-                  child: AnimatedSwitcher(
-                    duration: AppMotion.short,
-                    child: Text(
-                      '已选中 ${state.selectedCount} 项',
-                      key: ValueKey(state.selectedCount),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: scheme.onSurface,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ),
-                SizedBox.square(
-                  dimension: 44,
-                  child: IconButton(
-                    tooltip: '退出批量管理',
-                    onPressed: state.onToggleBatch,
-                    icon: const Icon(Icons.close_rounded, size: 20),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+    final onSelect = chrome?.onSelectPlaylist;
+    if (onSelect != null) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: LibraryViewMenu(
+          title: chrome!.title,
+          activePlaylistId: chrome!.activePlaylistId,
+          scheme: scheme,
+          onSelected: onSelect,
+        ),
       );
     }
-
-    return SizedBox(
-      key: const ValueKey('songs-header-normal'),
-      height: 44,
-      child: Row(
-        children: [
-          Expanded(
-            child: Row(
-              children: [
-                Flexible(
-                  child: LibraryViewMenu(
-                    title: state.libraryTitle,
-                    activePlaylistId: state.activePlaylistId,
-                    scheme: scheme,
-                    onSelected: state.onSelectLibraryPlaylist ?? (_) {},
-                  ),
-                ),
-                const SizedBox(width: 4),
-                // 搜索原来藏在右上角「更多」里，两步才到；提到外面一步即达。
-                _SongsHeaderIconButton(
-                  tooltip: state.searchLabel,
-                  icon: Icons.search_rounded,
-                  onPressed: state.onSearch,
-                ),
-                _SongsHeaderIconButton(
-                  tooltip: '歌单',
-                  icon: Icons.queue_music_rounded,
-                  onPressed: state.onOpenPlaylists,
-                ),
-                // 随机播放挪到列表上方的操作行：那里才是「开始听歌」的位置，
-                // 标题栏只留「找」与「管理」两类入口。
-              ],
-            ),
-          ),
-          _LibraryOverflowMenu(
-            onOpenHistory: state.onOpenHistory,
-            onUpdatePlaylist: state.onUpdatePlaylist,
-            updatingPlaylist: state.updatingPlaylist,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// NAS 库 / 离线视图的标题行。标题统一叫「歌曲」，由下面的页签说明当前在
-/// 哪个视图——三个视图共用一个页面名，才不会看起来像三个不同页面。
-class _LibraryTitleRow extends StatelessWidget {
-  const _LibraryTitleRow();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
-      height: 44,
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: Text(
-          '歌曲',
-          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-            color: scheme.onSurface,
-            fontSize: 22,
-            fontWeight: FontWeight.w600,
-            height: 1.05,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SongsHeaderIconButton extends StatelessWidget {
-  const _SongsHeaderIconButton({
-    required this.tooltip,
-    required this.icon,
-    required this.onPressed,
-  });
-
-  final String tooltip;
-  final IconData icon;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox.square(
-      dimension: 44,
-      child: IconButton(
-        tooltip: tooltip,
-        onPressed: onPressed,
-        icon: Icon(icon, size: 20),
-        visualDensity: VisualDensity.compact,
-      ),
-    );
-  }
-}
-
-class _LibraryOverflowMenu extends StatelessWidget {
-  const _LibraryOverflowMenu({
-    this.onOpenHistory,
-    this.onUpdatePlaylist,
-    this.updatingPlaylist = false,
-  });
-
-  final VoidCallback? onOpenHistory;
-  final VoidCallback? onUpdatePlaylist;
-  final bool updatingPlaylist;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return MenuAnchor(
-      key: const ValueKey('songs-overflow-menu'),
-      useRootOverlay: true,
-      style: MenuStyle(
-        backgroundColor: WidgetStatePropertyAll(scheme.surfaceContainerHigh),
-        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-        elevation: const WidgetStatePropertyAll(3),
-        padding: const WidgetStatePropertyAll(
-          EdgeInsets.symmetric(vertical: 6),
-        ),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-      ),
-      menuChildren: [
-        // 搜索不再放在这里：顶栏已经有独立的放大镜按钮，菜单里再来一条
-        // 就是「同一件事两个入口」，正是这次梳理要消掉的东西。
-        if (onUpdatePlaylist != null)
-          MenuItemButton(
-            leadingIcon: updatingPlaylist
-                ? const SizedBox.square(
-                    dimension: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2.2),
-                  )
-                : const Icon(Icons.refresh_rounded, size: 20),
-            onPressed: updatingPlaylist ? null : onUpdatePlaylist,
-            child: Text(updatingPlaylist ? '正在更新' : '更新歌单'),
-          ),
-        MenuItemButton(
-          leadingIcon: const Icon(Icons.history_rounded, size: 20),
-          onPressed: onOpenHistory ?? () => context.go('/downloads'),
-          child: const Text('下载历史'),
-        ),
-        // 收藏是纯本地数据，和下载历史并列放在这里。
-        MenuItemButton(
-          leadingIcon: const Icon(Icons.favorite_border_rounded, size: 20),
-          onPressed: () => context.go('/favorites'),
-          child: const Text('我的收藏'),
-        ),
-        // 不再放「我的歌单」「设置」：前者与标题左边的歌单按钮重复，
-        // 后者底部就有独立 tab，菜单里再出现一次只会让人怀疑是两个页面。
-      ],
-      builder: (context, controller, child) => SizedBox.square(
-        dimension: 44,
-        child: IconButton(
-          tooltip: '更多歌曲操作',
-          onPressed: () {
-            if (controller.isOpen) {
-              controller.close();
-            } else {
-              controller.open();
-            }
-          },
-          icon: const Icon(Icons.more_vert_rounded, size: 21),
-          visualDensity: VisualDensity.compact,
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Text(
+        chrome?.title ?? '歌曲',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+          color: scheme.onSurface,
+          fontSize: 22,
+          fontWeight: FontWeight.w600,
+          height: 1.05,
         ),
       ),
     );

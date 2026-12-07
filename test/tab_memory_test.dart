@@ -52,8 +52,10 @@ void main() {
     await _usePhoneViewport(tester);
     final router = await _pumpApp(tester, initialLocation: '/songs');
 
-    // 经歌单管理进入详情，路由带 ?from=manage。
-    await tester.tap(find.byTooltip('歌单'));
+    // 经歌单管理进入详情，路由带 ?from=manage。入口在顶栏的 ⋮ 里。
+    await tester.tap(find.byTooltip('更多歌曲操作'));
+    await _pumpUi(tester);
+    await tester.tap(find.text('我的歌单'));
     await _pumpUi(tester);
     await tester.tap(find.text('歌单管理'));
     await _pumpUi(tester);

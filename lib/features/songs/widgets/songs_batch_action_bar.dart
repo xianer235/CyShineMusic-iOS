@@ -21,48 +21,48 @@ class SongsBatchActionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Material(
-      key: const ValueKey('songs-batch-bottom-bar'),
-      color: scheme.surfaceContainer,
-      elevation: 5,
-      shadowColor: scheme.shadow.withValues(alpha: 0.18),
-      child: Container(
-        height: 64,
-        decoration: BoxDecoration(
-          border: Border(
-            top: BorderSide(
-              color: scheme.outlineVariant.withValues(alpha: 0.42),
-            ),
-          ),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: _SongsBatchAction(
-                icon: playlistMode
-                    ? Icons.playlist_remove_rounded
-                    : Icons.delete_outline_rounded,
-                label: playlistMode ? '移出歌单' : '永久删除',
-                onPressed: onDelete,
-                enabledColor: scheme.error,
-              ),
-            ),
-            if (!playlistMode)
+    // 悬浮胶囊，和底部导航同一套语言：左右留 14、圆角 22、不带分割线。
+    // 以前是贴着屏底的直角条 + elevation，和页面里其它圆角控件不像一家人。
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+      child: Material(
+        key: const ValueKey('songs-batch-bottom-bar'),
+        color: scheme.surfaceContainerHigh,
+        elevation: 3,
+        shadowColor: scheme.shadow.withValues(alpha: 0.16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          height: 60,
+          child: Row(
+            children: [
               Expanded(
                 child: _SongsBatchAction(
-                  icon: Icons.playlist_add_rounded,
-                  label: '加入歌单',
-                  onPressed: onAddToPlaylist,
+                  icon: playlistMode
+                      ? Icons.playlist_remove_rounded
+                      : Icons.delete_outline_rounded,
+                  label: playlistMode ? '移出歌单' : '永久删除',
+                  onPressed: onDelete,
+                  enabledColor: scheme.error,
                 ),
               ),
-            Expanded(
-              child: _SongsBatchAction(
-                icon: Icons.playlist_play_rounded,
-                label: selectedCount == 0 ? '播放选中' : '播放 $selectedCount 首',
-                onPressed: onPlaySelected,
+              if (!playlistMode)
+                Expanded(
+                  child: _SongsBatchAction(
+                    icon: Icons.playlist_add_rounded,
+                    label: '加入歌单',
+                    onPressed: onAddToPlaylist,
+                  ),
+                ),
+              Expanded(
+                child: _SongsBatchAction(
+                  icon: Icons.playlist_play_rounded,
+                  label: selectedCount == 0 ? '播放选中' : '播放 $selectedCount 首',
+                  onPressed: onPlaySelected,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

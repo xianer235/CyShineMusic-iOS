@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -16,9 +17,10 @@ import '../player/player_controller.dart';
 import '../player/queue_item.dart';
 import '../shell/shell_bottom_area.dart';
 import '../shell/shell_navigation.dart';
-import '../songs/widgets/library_action_bar.dart';
+import '../songs/widgets/library_action_strip.dart';
+import '../songs/widgets/library_chrome.dart';
+import '../songs/widgets/library_scope_switch.dart';
 import 'offline_downloader.dart';
-import 'offline_failed_sheet.dart';
 import 'offline_models.dart';
 import 'offline_store.dart';
 
@@ -34,12 +36,34 @@ class OfflinePage extends ConsumerStatefulWidget {
 
 class _OfflinePageState extends ConsumerState<OfflinePage> {
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
   String _query = '';
+  bool _searchVisible = false;
 
   @override
   void dispose() {
     _searchController.dispose();
+    _searchFocusNode.dispose();
     super.dispose();
+  }
+
+  void _toggleSearch() {
+    final next = !_searchVisible;
+    setState(() => _searchVisible = next);
+    if (next) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _searchFocusNode.requestFocus();
+      });
+      return;
+    }
+    _searchFocusNode.unfocus();
+    _clearSearch();
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    if (_query.isEmpty) return;
+    setState(() => _query = '');
   }
 
   bool _matches(OfflineEntry entry) {
@@ -130,191 +154,110 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
     final entries = ref.watch(offlineStoreProvider);
     final client = ref.watch(gatewayClientProvider);
     final scheme = Theme.of(context).colorScheme;
-
-    if (entries.isEmpty) {
-      return AppEmptyState(
-        icon: Icons.download_done_rounded,
-        title: '还没有离线音乐',
-        message:
-            '在「NAS 库」里点歌曲右侧的下载按钮，就会存到手机；'
-            '存好后这里能看到占用空间，断网也能直接播放。',
-        actionLabel: '去 NAS 库',
-        onAction: () => context.go('/nas'),
-        bottomInset: ShellBottomArea.contentPadding(context, 108),
-      );
-    }
-
     final totalBytes = entries.fold<int>(0, (sum, e) => sum + e.bytes);
     final visible = entries.where(_matches).toList(growable: false);
-    // 只有十来首时不占一行搜索框，列表长了才需要找。
-    final showSearch = entries.length > 8;
-    final headerCount = 1 + (showSearch ? 1 : 0);
 
-    return ListView.separated(
-      padding: EdgeInsets.fromLTRB(
-        12,
-        4,
-        12,
-        ShellBottomArea.contentPadding(context, 140),
-      ),
-      itemCount: visible.length + headerCount,
-      separatorBuilder: (_, index) => index < headerCount - 1
-          ? const SizedBox(height: 10)
-          : Divider(
-              height: 1,
-              indent: 64,
-              color: scheme.outlineVariant.withValues(alpha: 0.28),
+    // 和本机、NAS 完全同一条顶栏：标题 + 放大镜 + ⋮。
+    // 离线视图没有「重新扫描」这类动作，菜单里就只剩跨页入口与删除全部。
+    syncLibraryChrome(
+      context,
+      ref,
+      LibraryChromeActions(
+        scope: LibraryScope.offline,
+        title: '歌曲',
+        onSearch: entries.isEmpty ? null : _toggleSearch,
+        searchLabel: '搜索离线歌曲',
+        menu: [
+          LibraryMenuEntry(
+            label: '下载历史',
+            icon: Icons.history_rounded,
+            onSelected: () => context.go('/downloads'),
+          ),
+          LibraryMenuEntry(
+            label: '我的收藏',
+            icon: Icons.favorite_border_rounded,
+            onSelected: () => context.go('/favorites'),
+          ),
+          if (entries.isNotEmpty)
+            LibraryMenuEntry(
+              label: '删除全部离线文件',
+              icon: Icons.delete_sweep_outlined,
+              destructive: true,
+              onSelected: () => unawaited(_clearAll(entries)),
             ),
-      itemBuilder: (context, index) {
-        if (index == 0) {
-          return _OfflineSummary(
-            count: entries.length,
-            totalBytes: totalBytes,
-            onClearAll: () => _clearAll(entries),
-            onPlayAll: () => _playAll(entries),
-            onShuffle: () => _playAll(entries, shuffle: true),
-          );
-        }
-        if (showSearch && index == 1) {
-          return _OfflineSearchBar(
-            controller: _searchController,
-            onChanged: (value) => setState(() => _query = value),
-          );
-        }
-        final entry = visible[index - headerCount];
-        return _OfflineRow(
-          entry: entry,
-          coverUrl: client?.coverUrl(entry.coverPath),
-          coverHeaders: client?.imageHeaders,
-        );
-      },
-    );
-  }
-}
-
-class _OfflineSearchBar extends StatelessWidget {
-  const _OfflineSearchBar({required this.controller, required this.onChanged});
-
-  final TextEditingController controller;
-  final ValueChanged<String> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return TextField(
-      key: const ValueKey('offline-search'),
-      controller: controller,
-      onChanged: onChanged,
-      textInputAction: TextInputAction.search,
-      decoration: InputDecoration(
-        hintText: '搜歌名、歌手、专辑',
-        isDense: true,
-        prefixIcon: const Icon(Icons.search_rounded, size: 20),
-        filled: true,
-        fillColor: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
-        ),
-        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+        ],
       ),
     );
-  }
-}
-
-class _OfflineSummary extends ConsumerWidget {
-  const _OfflineSummary({
-    required this.count,
-    required this.totalBytes,
-    required this.onClearAll,
-    required this.onPlayAll,
-    required this.onShuffle,
-  });
-
-  final int count;
-  final int totalBytes;
-  final VoidCallback onClearAll;
-  final VoidCallback onPlayAll;
-  final VoidCallback onShuffle;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final scheme = Theme.of(context).colorScheme;
-    final queue = ref.watch(offlineQueueProvider);
-    final active = queue.activeTitle;
-    final busy = active != null || queue.pendingCount > 0;
-    final detail = busy
-        ? [
-            if (active != null) '正在下载《$active》',
-            if (queue.pendingCount > 0) '还有 ${queue.pendingCount} 首排队',
-            if (queue.failedCount > 0) '${queue.failedCount} 首失败',
-          ].join(' · ')
-        : (queue.failedCount > 0 ? '${queue.failedCount} 首没下完' : null);
 
     return Column(
       children: [
-        LibraryActionBar(
-          count: count,
-          meta: '共 $count 首 · ${formatBytes(totalBytes)}',
-          onPlayAll: onPlayAll,
-          onShuffle: onShuffle,
-          trailing: SizedBox.square(
-            dimension: 42,
-            child: PopupMenuButton<String>(
-              key: const ValueKey('offline-more'),
-              tooltip: '更多操作',
-              padding: EdgeInsets.zero,
-              icon: const Icon(Icons.more_horiz_rounded, size: 20),
-              onSelected: (value) {
-                if (value == 'clear') onClearAll();
-              },
-              itemBuilder: (context) => const [
-                PopupMenuItem(value: 'clear', child: Text('删除全部离线文件')),
-              ],
-            ),
-          ),
-        ),
-        if (detail != null)
+        if (_searchVisible && entries.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Row(
-              children: [
-                if (busy)
-                  const SizedBox.square(
-                    dimension: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                else
-                  Icon(
-                    Icons.error_outline_rounded,
-                    size: 16,
-                    color: scheme.error,
-                  ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    detail,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: scheme.onSurfaceVariant,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-                if (queue.failedCount > 0)
-                  TextButton(
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                    ),
-                    onPressed: () => showOfflineFailedSheet(context, ref),
-                    child: Text('查看 ${queue.failedCount} 首'),
-                  ),
-              ],
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+            child: LibrarySearchField(
+              key: const ValueKey('offline-search'),
+              controller: _searchController,
+              focusNode: _searchFocusNode,
+              hintText: '搜歌名、歌手、专辑',
+              clearable: _query.isNotEmpty,
+              onChanged: (value) => setState(() => _query = value),
+              onClear: _clearSearch,
             ),
           ),
+        if (entries.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+            child: LibraryActionStrip(
+              count: entries.length,
+              meta: '共 ${entries.length} 首 · ${formatBytes(totalBytes)}',
+              onPlayAll: () => unawaited(_playAll(entries)),
+              onShuffle: () => unawaited(_playAll(entries, shuffle: true)),
+            ),
+          ),
+        const LibraryDownloadStatus(),
+        Expanded(
+          child: entries.isEmpty
+              ? AppEmptyState(
+                  icon: Icons.download_done_rounded,
+                  title: '还没有离线音乐',
+                  message:
+                      '在「NAS 库」里点歌曲右侧的下载按钮，就会存到手机；'
+                      '存好后这里能看到占用空间，断网也能直接播放。',
+                  actionLabel: '去 NAS 库',
+                  onAction: () => context.go('/nas'),
+                  bottomInset: ShellBottomArea.contentPadding(context, 108),
+                )
+              : visible.isEmpty
+              ? AppEmptyState(
+                  icon: Icons.search_off_rounded,
+                  title: '没有匹配的歌曲',
+                  message: '换一个歌曲名、歌手或专辑试试',
+                  bottomInset: ShellBottomArea.contentPadding(context, 108),
+                )
+              : ListView.separated(
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    4,
+                    16,
+                    ShellBottomArea.contentPadding(context, 140),
+                  ),
+                  itemCount: visible.length,
+                  separatorBuilder: (_, _) => Divider(
+                    height: 1,
+                    thickness: 0.7,
+                    indent: 66,
+                    color: scheme.outlineVariant.withValues(alpha: 0.3),
+                  ),
+                  itemBuilder: (context, index) {
+                    final entry = visible[index];
+                    return _OfflineRow(
+                      entry: entry,
+                      coverUrl: client?.coverUrl(entry.coverPath),
+                      coverHeaders: client?.imageHeaders,
+                    );
+                  },
+                ),
+        ),
       ],
     );
   }

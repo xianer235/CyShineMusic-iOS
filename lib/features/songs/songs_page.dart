@@ -31,7 +31,9 @@ import 'local_song_scan_cache.dart';
 import 'scanned_song_file.dart';
 import 'song_search.dart';
 import 'songs_toolbar_state.dart';
-import 'widgets/library_action_bar.dart';
+import 'widgets/library_action_strip.dart';
+import 'widgets/library_chrome.dart';
+import 'widgets/library_scope_switch.dart';
 import 'widgets/song_actions_sheet.dart';
 import 'widgets/song_row.dart';
 import 'widgets/songs_batch_action_bar.dart';
@@ -764,6 +766,20 @@ class _SongsPageState extends ConsumerState<SongsPage> {
     context.go('/downloads');
   }
 
+  void _openFavorites() {
+    context.go('/favorites');
+  }
+
+  /// 操作条右侧的说明文字。搜索态只说「找到几首」，常态给总数——
+  /// 搜索时再报总数会让人以为筛选没生效。
+  String _stripMeta(int visible, int total, {required bool playlistMode}) {
+    if (widget.searchMode && _searchQuery.trim().isNotEmpty) {
+      return '找到 $visible 首';
+    }
+    if (playlistMode) return '共 $visible 首';
+    return '共 $total 首';
+  }
+
   void _openSearch() {
     ref.read(songsSearchAutoFocusProvider.notifier).state = true;
     context.go('/songs/search');
@@ -1022,6 +1038,52 @@ class _SongsPageState extends ConsumerState<SongsPage> {
     final updatingPlaylist =
         activePlaylist != null &&
         _updatingPlaylistIds.contains(activePlaylist.id);
+
+    // 顶栏的统一外壳：标题（下拉切换歌单）+ 放大镜 + ⋮。菜单内容在这里
+    // 声明一次，NAS / 离线用同一个模型登记自己的菜单。
+    syncLibraryChrome(
+      context,
+      ref,
+      LibraryChromeActions(
+        scope: LibraryScope.local,
+        title: libraryTitle,
+        activePlaylistId: activePlaylistId,
+        onSelectPlaylist: _selectLibraryPlaylist,
+        onSearch: _openSearch,
+        searchLabel: activePlaylistId == null ? '搜索本地歌曲' : '搜索歌单歌曲',
+        menu: [
+          if (canUpdatePlaylist)
+            LibraryMenuEntry(
+              label: updatingPlaylist ? '正在更新歌单' : '更新歌单',
+              icon: Icons.refresh_rounded,
+              busy: updatingPlaylist,
+              onSelected: () => _updatePlaylist(activePlaylist!),
+            ),
+          if (activePlaylistId == null)
+            LibraryMenuEntry(
+              label: '重新扫描本机',
+              icon: Icons.radar_rounded,
+              onSelected: () => unawaited(_scanLocalMusicFolder()),
+            ),
+          LibraryMenuEntry(
+            label: '我的歌单',
+            icon: Icons.queue_music_rounded,
+            onSelected: _openPlaylists,
+          ),
+          LibraryMenuEntry(
+            label: '下载历史',
+            icon: Icons.history_rounded,
+            onSelected: _openHistory,
+          ),
+          LibraryMenuEntry(
+            label: '我的收藏',
+            icon: Icons.favorite_border_rounded,
+            onSelected: _openFavorites,
+          ),
+        ],
+      ),
+    );
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
           !TickerMode.valuesOf(context).enabled ||
@@ -1141,7 +1203,7 @@ class _SongsPageState extends ConsumerState<SongsPage> {
         slivers: [
           if (widget.searchMode)
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(14, 2, 14, 0),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
               sliver: SliverToBoxAdapter(
                 child: SongsSearchBar(
                   controller: _searchController,
@@ -1153,34 +1215,45 @@ class _SongsPageState extends ConsumerState<SongsPage> {
                 ),
               ),
             ),
-          if (songs.isNotEmpty && !_batchMode)
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(14, 6, 14, 2),
-              sliver: SliverToBoxAdapter(
-                child: LibraryActionBar(
-                  count: songs.length,
-                  onPlayAll: () => unawaited(_playAll(songs)),
-                  onShuffle: _shuffleVisibleSongs,
-                ),
-              ),
-            ),
           if (allSongs.isNotEmpty)
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 2),
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
               sliver: SliverToBoxAdapter(
-                child: SongsListSummary(
-                  count: songs.length,
-                  totalCount: allSongs.length,
-                  searching:
-                      widget.searchMode && _searchQuery.trim().isNotEmpty,
-                  sortMode: _sortMode,
-                  ascending: _ascending,
-                  batchMode: _batchMode,
-                  onOpenSort: () => unawaited(_openSortSheet()),
-                  onToggleBatch: songs.isEmpty ? null : _toggleBatchMode,
-                  showSort: !playlistMode,
-                  collectionLabel: playlistMode ? '歌单歌曲' : '本地歌曲',
-                ),
+                child: _batchMode
+                    ? LibraryBatchStrip(
+                        selectedCount: selectedCount,
+                        allSelected:
+                            songs.isNotEmpty && selectedCount == songs.length,
+                        onToggleSelectAll: songs.isEmpty
+                            ? null
+                            : _toggleVisibleSelection,
+                        onExit: _toggleBatchMode,
+                      )
+                    : LibraryActionStrip(
+                        count: songs.length,
+                        meta: _stripMeta(
+                          songs.length,
+                          allSongs.length,
+                          playlistMode: playlistMode,
+                        ),
+                        onPlayAll: songs.isEmpty
+                            ? null
+                            : () => unawaited(_playAll(songs)),
+                        onShuffle: songs.isEmpty ? null : _shuffleVisibleSongs,
+                        buildActions: (compact) => [
+                          if (!playlistMode)
+                            LibrarySortButton(
+                              mode: _sortMode,
+                              ascending: _ascending,
+                              showLabel: !compact,
+                              onPressed: () => unawaited(_openSortSheet()),
+                            ),
+                          LibrarySelectButton(
+                            active: false,
+                            onPressed: songs.isEmpty ? null : _toggleBatchMode,
+                          ),
+                        ],
+                      ),
               ),
             ),
           if (allSongs.isEmpty)
@@ -1201,10 +1274,10 @@ class _SongsPageState extends ConsumerState<SongsPage> {
           else
             SliverPadding(
               padding: EdgeInsets.fromLTRB(
-                12,
+                16,
                 0,
-                12,
-                _batchMode ? 12 : ShellBottomArea.contentPadding(context, 104),
+                16,
+                _batchMode ? 16 : ShellBottomArea.contentPadding(context, 104),
               ),
               sliver: SlidableAutoCloseBehavior(
                 child: SliverList.separated(

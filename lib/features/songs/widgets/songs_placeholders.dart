@@ -3,109 +3,10 @@ import 'package:flutter/material.dart';
 import '../../../core/ui/empty_state.dart';
 import '../../../core/ui/expressive_loading_status.dart';
 import '../../shell/shell_bottom_area.dart';
-import '../songs_toolbar_state.dart';
+import 'library_action_strip.dart';
 
-class SongsListSummary extends StatelessWidget {
-  const SongsListSummary({
-    super.key,
-    required this.count,
-    required this.totalCount,
-    required this.searching,
-    required this.sortMode,
-    required this.ascending,
-    required this.batchMode,
-    required this.onOpenSort,
-    required this.onToggleBatch,
-    this.showSort = true,
-    this.collectionLabel = '本地歌曲',
-  });
-
-  final int count;
-  final int totalCount;
-  final bool searching;
-  final SongSortMode sortMode;
-  final bool ascending;
-  final bool batchMode;
-  final VoidCallback onOpenSort;
-  final VoidCallback? onToggleBatch;
-  final bool showSort;
-  final String collectionLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
-      height: 52,
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              searching ? '找到 $count 首歌曲' : '$totalCount 首$collectionLabel',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: scheme.onSurfaceVariant,
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-          if (showSort)
-            _SummaryIconButton(
-              key: const ValueKey('songs-sort-button'),
-              tooltip: '排序：${sortMode.label}（${ascending ? '升序' : '降序'}）',
-              onPressed: onOpenSort,
-              icon: const Icon(Icons.sort_rounded, size: 21),
-            ),
-          _SummaryIconButton(
-            key: const ValueKey('songs-batch-button'),
-            tooltip: batchMode ? '退出批量操作' : '批量操作',
-            onPressed: onToggleBatch,
-            active: batchMode,
-            icon: const Icon(Icons.checklist_rounded, size: 21),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SummaryIconButton extends StatelessWidget {
-  const _SummaryIconButton({
-    super.key,
-    required this.tooltip,
-    required this.icon,
-    required this.onPressed,
-    this.active = false,
-  });
-
-  final String tooltip;
-  final Widget icon;
-  final VoidCallback? onPressed;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return SizedBox.square(
-      dimension: 48,
-      child: IconButton(
-        tooltip: tooltip,
-        onPressed: onPressed,
-        style: IconButton.styleFrom(
-          minimumSize: const Size.square(48),
-          foregroundColor: active
-              ? scheme.onSecondaryContainer
-              : scheme.onSurfaceVariant,
-          backgroundColor: active ? scheme.secondaryContainer : null,
-          disabledForegroundColor: scheme.onSurface.withValues(alpha: 0.34),
-        ),
-        icon: icon,
-      ),
-    );
-  }
-}
-
+/// 本机视图的搜索框（独立搜索路由里用）。
+/// 实现在 [LibrarySearchField]，NAS 与离线就地展开的是同一个控件。
 class SongsSearchBar extends StatelessWidget {
   const SongsSearchBar({
     super.key,
@@ -126,41 +27,15 @@ class SongsSearchBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return SearchBar(
+    return LibrarySearchField(
       key: const ValueKey('songs-search-bar'),
       controller: controller,
       focusNode: focusNode,
-      autoFocus: autofocus,
       hintText: '搜索歌曲、歌手或专辑',
-      leading: Icon(
-        Icons.search_rounded,
-        size: 21,
-        color: scheme.onSurfaceVariant,
-      ),
-      trailing: query.isEmpty
-          ? null
-          : [
-              IconButton(
-                tooltip: '清除搜索',
-                onPressed: onClear,
-                icon: const Icon(Icons.close_rounded, size: 20),
-              ),
-            ],
+      autofocus: autofocus,
+      clearable: query.isNotEmpty,
       onChanged: onChanged,
-      onSubmitted: (_) => FocusManager.instance.primaryFocus?.unfocus(),
-      elevation: const WidgetStatePropertyAll(0),
-      backgroundColor: WidgetStatePropertyAll(scheme.surfaceContainerLow),
-      side: WidgetStatePropertyAll(
-        BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.56)),
-      ),
-      shape: WidgetStatePropertyAll(
-        RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      ),
-      constraints: const BoxConstraints(minHeight: 50, maxHeight: 50),
-      padding: const WidgetStatePropertyAll(
-        EdgeInsets.symmetric(horizontal: 14),
-      ),
+      onClear: onClear,
     );
   }
 }
