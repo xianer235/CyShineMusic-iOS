@@ -273,6 +273,9 @@ jobs:
           rm -rf build/ipa
           mkdir -p build/ipa/Payload
           cp -R "$APP_PATH" build/ipa/Payload/
+          # SideStore / AltStore 用 CFBundleDisplayName 当 App ID 名称，苹果只收 ASCII，
+          # 中文名会报 invalid value ... 'appIdName'。改成 ASCII，中文名走 zh-Hans 本地化。
+          python3 tool/ascii_display_name.py build/ipa/Payload/Runner.app Qixian
           cd build/ipa
           zip -qry ../CyShineMusic-unsigned.ipa Payload
           cd ../..

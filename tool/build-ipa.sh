@@ -52,6 +52,13 @@ echo "==> 打包未签名 IPA"
 rm -rf build/ipa
 mkdir -p build/ipa/Payload
 cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/
+
+# SideStore / AltStore 签名时拿 CFBundleDisplayName 当 App ID 名称提交给苹果，
+# 这个字段只收 ASCII，「栖弦」会直接报 invalid value ... 'appIdName' 装不上。
+# 这里换成 ASCII（默认 Qixian），中文名靠 zh-Hans 本地化保住，桌面显示不变。
+echo "==> 显示名转 ASCII（给 SideStore 申请 App ID 用）"
+python3 tool/ascii_display_name.py build/ipa/Payload/Runner.app "${SIDELOAD_DISPLAY_NAME:-Qixian}"
+
 ( cd build/ipa && zip -qry ../CyShineMusic-unsigned.ipa Payload )
 
 echo
