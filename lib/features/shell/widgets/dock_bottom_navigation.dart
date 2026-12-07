@@ -511,6 +511,12 @@ class _DockPlayerStripState extends ConsumerState<_DockPlayerStrip> {
             ),
     );
 
+    // 进度条只在**完全展开**时可拖。收起后胶囊只剩 42% 宽、又贴着菜单行，
+    // 底部 16pt 的拖动热区正好落在拇指去点菜单的必经位置，擦一下就会把歌
+    // 跳走。收起态保留轻点（打开播放页）与左右滑（切歌），只关掉最不该误
+    // 触的拖进度；用 0.2 而不是 0，避免滚动刚开始的抖动反复开关手势。
+    final scrubProgress = widget.merged < 0.2;
+
     // 播放页展开/收起时，那一层圆角表面要「从这条胶囊长出来、再收回这条
     // 胶囊」。转场靠 PlayerTransition.surfaceKey 找起点/终点矩形，以前只有
     // 悬浮播放条（native / dualCapsule 两模式）挂了它，Dock 模式没有，于是
@@ -623,6 +629,7 @@ class _DockPlayerStripState extends ConsumerState<_DockPlayerStrip> {
                       key: const ValueKey('dock-progress'),
                       bottomInset: 2,
                       horizontalInset: 8,
+                      scrubEnabled: scrubProgress,
                     ),
                   ),
                 ],

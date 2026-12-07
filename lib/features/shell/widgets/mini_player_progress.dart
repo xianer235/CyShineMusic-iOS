@@ -25,6 +25,11 @@ import '../../player/player_controller.dart';
 ///
 /// 拖动过程中只改本地预览值（`_dragFraction`），松手才真正 seek ——
 /// 与播放页 `TransportBar` 的 `_dragMs` 同一套做法，避免每帧都发跳转请求。
+///
+/// 收起成小胶囊时要传 [scrubEnabled] = false：胶囊只有 42% 宽、又紧贴菜单行，
+/// 底部这 16pt 热区正好在拇指去点菜单的必经位置，轻擦一下就把歌跳走了。
+/// 关闭后这条线只当进度指示，横向滑动交还给父级「左右滑切歌」，轻点照旧
+/// 打开播放页 —— 三个动作里只有最不该误触的那个被拿掉。
 class MiniPlayerProgressBar extends ConsumerStatefulWidget {
   const MiniPlayerProgressBar({
     super.key,
@@ -32,6 +37,7 @@ class MiniPlayerProgressBar extends ConsumerStatefulWidget {
     this.trackHeight = 3,
     this.horizontalInset = 0,
     this.bottomInset = 2,
+    this.scrubEnabled = true,
   });
 
   /// 可拖动热区的高度（视觉上只有 [trackHeight] 那么粗的线）。
@@ -45,6 +51,10 @@ class MiniPlayerProgressBar extends ConsumerStatefulWidget {
 
   /// 进度线距热区底边的高度，用来把线贴到胶囊底边上。
   final double bottomInset;
+
+  /// 是否允许横向拖动跳转。false 时这条线只显示进度，不接收任何手势
+  /// （轻点与横向滑动都会落到父级播放条上）。
+  final bool scrubEnabled;
 
   @override
   ConsumerState<MiniPlayerProgressBar> createState() =>
@@ -85,7 +95,18 @@ class _MiniPlayerProgressBarState
     }
 
     final durationMs = vm.durationMs;
-    final canScrub = vm.trackId != null && durationMs > 0 && !vm.loading;
+    final canScrub =
+        widget.scrubEnabled &&
+        vm.trackId != null &&
+        durationMs > 0 &&
+        !vm.loading;
+    // 手势中途被关掉（胶囊正收进菜单行）时，GestureDetector 是直接丢识别器
+    // 的，不会走 onHorizontalDragCancel，预览值会一直卡在手指最后的位置。
+    // 这里在重建时兜底清一次——只改字段不 setState，因为本来就在 build 里。
+    if (!canScrub) {
+      _dragFraction = null;
+      _interactionToken = null;
+    }
     final live = durationMs > 0
         ? (vm.positionMs / durationMs).clamp(0.0, 1.0).toDouble()
         : 0.0;

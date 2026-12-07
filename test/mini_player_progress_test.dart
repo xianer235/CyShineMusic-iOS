@@ -102,6 +102,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(harness.controller.seeks, isEmpty);
   });
+
+  testWidgets('scrubEnabled=false passes the swipe back to the parent', (
+    tester,
+  ) async {
+    // 收起成小胶囊时的防误触：底部这条热区不再 seek，横向滑动整条播放条
+    // 交给父级做「左右滑切歌」。
+    final harness = await _pumpBar(
+      tester,
+      position: const Duration(seconds: 30),
+      scrubEnabled: false,
+    );
+    final rect = tester.getRect(find.byType(MiniPlayerProgressBar));
+    final gesture = await tester.startGesture(
+      Offset(rect.left + rect.width * 0.25, rect.bottom - 3),
+    );
+    await gesture.moveBy(const Offset(60, 0));
+    await gesture.moveBy(const Offset(60, 0));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(harness.controller.seeks, isEmpty);
+    expect(harness.controller.nextCalls, 1);
+  });
 }
 
 Future<_Harness> _pumpBar(
@@ -109,6 +132,7 @@ Future<_Harness> _pumpBar(
   required Duration position,
   Duration duration = const Duration(minutes: 2),
   bool loading = false,
+  bool scrubEnabled = true,
   VoidCallback? onParentTap,
 }) async {
   final prefs = await SharedPreferences.getInstance();
@@ -155,6 +179,7 @@ Future<_Harness> _pumpBar(
                       key: const ValueKey('progress-under-test'),
                       // 用例里用可命名的 key 取尺寸/装饰。
                       horizontalInset: 8,
+                      scrubEnabled: scrubEnabled,
                     ),
                   ),
                 ),
