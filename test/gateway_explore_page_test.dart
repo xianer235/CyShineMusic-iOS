@@ -157,6 +157,11 @@ class _FakeGatewayClient implements GatewayClient {
   Future<List<GatewayCollection>> recommend() async =>
       const <GatewayCollection>[];
 
+  // 首页并发拉三路；「我的歌单」依赖上游登录态，这里按未配置返回空。
+  @override
+  Future<List<GatewayCollection>> userPlaylists() async =>
+      const <GatewayCollection>[];
+
   @override
   Future<List<GatewayToplistGroup>> toplists() async =>
       const <GatewayToplistGroup>[];

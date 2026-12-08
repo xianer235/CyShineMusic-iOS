@@ -343,8 +343,10 @@ class GatewayClient {
     String? album,
     int? duration,
     Map<String, dynamic>? extra,
+    bool autoSave = false,
   }) async {
     final params = <String, dynamic>{};
+    if (autoSave) params['autoSave'] = 1;
     if (name != null) params['name'] = name;
     if (artist != null) params['artist'] = artist;
     if (album != null) params['album'] = album;

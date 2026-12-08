@@ -9,8 +9,8 @@ import 'package:go_router/go_router.dart';
 import '../../core/gateway/gateway_client.dart';
 import '../../core/gateway/gateway_config.dart';
 import '../../core/gateway/gateway_models.dart';
+import '../../core/gateway/gateway_track_mapper.dart';
 import '../../core/models/enums.dart';
-import '../../core/models/music_info.dart';
 import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
@@ -27,42 +27,6 @@ import '../songs/widgets/library_action_strip.dart';
 import '../songs/widgets/library_chrome.dart';
 import '../songs/widgets/library_scope_switch.dart';
 import 'widgets/nas_track_actions_sheet.dart';
-
-/// 把网关曲目翻译成播放器认识的 [MusicInfo]。
-///
-/// 音质按源文件后缀推断 —— 网关不转码，文件是什么就是什么。
-MusicInfo nasTrackToMusicInfo(NasTrack track) {
-  final quality = switch (track.ext?.toLowerCase()) {
-    'flac' => Quality.flac,
-    'ape' => Quality.ape,
-    'wav' => Quality.wav,
-    _ => Quality.k320,
-  };
-  return MusicInfo(
-    id: track.id,
-    name: track.title,
-    singer: track.artist,
-    source: MusicSource.nas,
-    interval: track.intervalLabel,
-    meta: MusicMeta(
-      songId: track.id,
-      albumName: track.album,
-      qualitys: [QualityOption(type: quality)],
-      raw: <String, dynamic>{
-        if (track.filename != null) 'filename': track.filename,
-        if (track.ext != null) 'ext': track.ext,
-      },
-    ),
-    raw: <String, dynamic>{
-      'album': track.album,
-      'filename': track.filename,
-      // 播放页/锁屏需要无头封面地址：播放器拿得到网关令牌，会在播放时
-      // 用这个路径现签一个，列表页不需要额外传参。
-      if (track.coverPath != null && track.coverPath!.isNotEmpty)
-        'coverPath': track.coverPath,
-    },
-  );
-}
 
 /// 与 [PlayerTrack.fromMusic] 生成的 id 保持一致（`来源:曲目:remote`）。
 String _playerTrackId(String trackId) =>

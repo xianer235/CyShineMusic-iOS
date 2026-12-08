@@ -76,6 +76,9 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
   // 首页（无关键词时）
   List<GatewayToplistGroup> _toplists = const <GatewayToplistGroup>[];
   List<GatewayCollection> _recommend = const <GatewayCollection>[];
+  // 平台账号里收藏的歌单（A5）。只有 music-dl 侧配了 Cookie、上游登录态
+  // 有效时才非空；取不到不算错误，整块隐藏。
+  List<GatewayCollection> _userPlaylists = const <GatewayCollection>[];
   // 首帧就是加载态：配置读盘期间不该闪一下「没有推荐内容」。
   bool _homeLoading = true;
   String? _homeError;
@@ -271,15 +274,20 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
       _homeError = null;
     });
     try {
-      // 两路都慢（榜单页 594KB），并发拿，谁失败都不影响另一个。
+      // 三路并发拿，谁失败都不影响另外两路：
+      // · 榜单页 594KB，本来就慢；
+      // · 我的歌单依赖上游登录态，没配 Cookie 时上游会直接报错，不能把
+      //   整页拖成「没读到推荐和榜单」。
       final results = await Future.wait<Object>([
         client.recommend(),
         client.toplists(),
+        client.userPlaylists().catchError((_) => const <GatewayCollection>[]),
       ]);
       if (!mounted) return;
       setState(() {
         _recommend = results[0] as List<GatewayCollection>;
         _toplists = results[1] as List<GatewayToplistGroup>;
+        _userPlaylists = results[2] as List<GatewayCollection>;
         _homeLoading = false;
       });
     } on GatewayException catch (error) {
@@ -937,7 +945,7 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
         onAction: _loadHome,
       );
     }
-    if (_recommend.isEmpty && _toplists.isEmpty) {
+    if (_recommend.isEmpty && _toplists.isEmpty && _userPlaylists.isEmpty) {
       return const GatewayNoticeCard(
         icon: Icons.travel_explore_rounded,
         title: '没有推荐内容',
@@ -953,6 +961,10 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
           controller: _scrollController,
           padding: const EdgeInsets.only(top: 4, bottom: 28),
           children: [
+            if (_userPlaylists.isNotEmpty) ...[
+              const _SectionTitle('我的歌单'),
+              _horizontalCollections(_userPlaylists),
+            ],
             if (_recommend.isNotEmpty) ...[
               const _SectionTitle('推荐歌单'),
               _horizontalCollections(_recommend),

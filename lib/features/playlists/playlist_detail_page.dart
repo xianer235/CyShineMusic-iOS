@@ -3,17 +3,20 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/models/enums.dart';
+import '../../core/models/track_key.dart';
 import '../../core/services/embedded_artwork_cache.dart';
 import '../../core/services/download_service.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/car_display_layout.dart';
+import '../../core/ui/track_row.dart';
 import '../downloads/download_history_store.dart';
 import '../downloads/download_progress.dart';
 import '../music_sources/music_source_action_guard.dart';
@@ -55,6 +58,10 @@ class PlaylistDetailPage extends ConsumerStatefulWidget {
 class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
   final Set<String> _selectedTrackIds = {};
   final ScrollController _scrollController = ScrollController();
+
+  /// 「定位当前曲目」要算出列表在滚动内容里的起点：汇总条是按钮所在地，
+  /// 一定已经布局过，用 `getOffsetToReveal` 反推它的内容偏移即可。
+  final GlobalKey _summaryKey = GlobalKey();
   bool _batchMode = false;
   bool _batchSubmitting = false;
   bool _removingFavorite = false;
@@ -151,6 +158,17 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
         ? filterResolvedTracksByQuery(resolved, _searchQuery)
         : resolved;
     final filtered = _sortResolvedTracks(matching);
+    // 当前正在播放的那首在不在这张歌单里。用队列 id 反查（规则见
+    // `core/models/track_key.dart`），这样本地文件与远程流两种形态都能对上。
+    final currentTrackId = ref.watch(
+      playerControllerProvider.select((s) => s.track?.id),
+    );
+    var currentIndex = -1;
+    if (currentTrackId != null) {
+      currentIndex = filtered.indexWhere(
+        (item) => _queueTrackId(item) == currentTrackId,
+      );
+    }
     final queue = [
       for (final item in filtered)
         if (item.queueEntry != null) item.queueEntry!,
@@ -222,6 +240,8 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                     selectedCount: selectedCount,
                     localCount: localCount,
                     artworkProvider: artworkProvider,
+                    currentTrackId: currentTrackId,
+                    currentIndex: currentIndex,
                   )
                 : _buildCompactBody(
                     playlist: playlist,
@@ -231,6 +251,8 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                     selectedCount: selectedCount,
                     localCount: localCount,
                     artworkProvider: artworkProvider,
+                    currentTrackId: currentTrackId,
+                    currentIndex: currentIndex,
                   ),
           );
         },
@@ -246,6 +268,8 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     required int selectedCount,
     required int localCount,
     required ImageProvider<Object>? artworkProvider,
+    required String? currentTrackId,
+    required int currentIndex,
   }) {
     return AppScrollbar(
       controller: _scrollController,
@@ -279,6 +303,8 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
             resolved: resolved,
             filtered: filtered,
             queue: queue,
+            currentTrackId: currentTrackId,
+            currentIndex: currentIndex,
           ),
         ],
       ),
@@ -293,6 +319,8 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     required int selectedCount,
     required int localCount,
     required ImageProvider<Object>? artworkProvider,
+    required String? currentTrackId,
+    required int currentIndex,
   }) {
     return PlaylistWideBody(
       topBar: _buildImmersiveTopBar(
@@ -328,6 +356,8 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
             resolved: resolved,
             filtered: filtered,
             queue: queue,
+            currentTrackId: currentTrackId,
+            currentIndex: currentIndex,
           ),
         ),
       ),
@@ -358,6 +388,8 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     required List<ResolvedPlaylistTrack> resolved,
     required List<ResolvedPlaylistTrack> filtered,
     required List<DownloadHistoryEntry> queue,
+    required String? currentTrackId,
+    required int currentIndex,
   }) {
     return [
       if (_searchMode)
@@ -389,6 +421,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
           sliver: SliverToBoxAdapter(
             child: Center(
               child: ConstrainedBox(
+                key: _summaryKey,
                 constraints: CarDisplayLayout.contentConstraints(
                   context,
                   maxWidth: 900,
@@ -406,6 +439,9 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                   onToggleBatch: filtered.isEmpty || _batchSubmitting
                       ? null
                       : _toggleBatchMode,
+                  onLocateCurrent: currentIndex < 0
+                      ? null
+                      : () => _locateTrack(currentIndex),
                 ),
               ),
             ),
@@ -454,12 +490,21 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                       playlistId: playlist.id,
                       index: index,
                       item: item,
-                      playing: false,
+                      playing:
+                          currentTrackId != null &&
+                          _queueTrackId(item) == currentTrackId,
                       batchMode: _batchMode,
                       batchSubmitting: _batchSubmitting,
                       selected: _selectedTrackIds.contains(item.track.id),
                       onToggleSelected: () => _toggleSelection(item),
                       onPlay: () => _playTrack(context, ref, item, queue),
+                      onPlayInline: () => _playTrack(
+                        context,
+                        ref,
+                        item,
+                        queue,
+                        openPage: false,
+                      ),
                       onDownload: item.track.musicInfo == null
                           ? null
                           : () => showQualityPickerSheet(
@@ -1099,8 +1144,9 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     BuildContext context,
     WidgetRef ref,
     ResolvedPlaylistTrack item,
-    List<DownloadHistoryEntry> queue,
-  ) async {
+    List<DownloadHistoryEntry> queue, {
+    bool openPage = true,
+  }) async {
     final entry = item.queueEntry;
     if (entry == null) {
       showAppToast(context, '这首歌曲暂时无法播放', type: AppToastType.warning);
@@ -1111,10 +1157,44 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
       entry,
     );
     if (!available || !context.mounted) return;
-    openPlayer(context, returnLocation: _resolvedReturnLocation);
+    // 行点击仍然直接进播放页；行尾那个播放键只开始播放、留在列表里，
+    // 方便连着挑几首（配合「定位当前」一起用）。
+    if (openPage) openPlayer(context, returnLocation: _resolvedReturnLocation);
     await ref
         .read(playerControllerProvider.notifier)
         .playFromPlaylistQueue(entry, queue);
+  }
+
+  /// 这首歌在播放队列里的稳定 id，规则与 `QueueItem` / `PlayerTrack` 一致。
+  String? _queueTrackId(ResolvedPlaylistTrack item) {
+    final local = item.localEntry;
+    if (local != null) return localTrackKey(local.id);
+    final entry = item.queueEntry;
+    if (entry == null) return null;
+    return remoteTrackKey(entry.sourceCode, entry.musicId);
+  }
+
+  /// 把正在播放的那首滚到可视区：汇总条的内容偏移 + 行高 × 序号。
+  ///
+  /// 行高是固定的（68 + 1 分隔线），汇总条用 `getOffsetToReveal` 反推，
+  /// 不需要给每一行挂 GlobalKey —— 长歌单里那些行根本没被 build 过。
+  void _locateTrack(int index) {
+    final box = _summaryKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !_scrollController.hasClients) return;
+    final viewport = RenderAbstractViewport.of(box);
+    final reveal = viewport.getOffsetToReveal(box, 0);
+    final top = reveal.offset + box.size.height;
+    final target = (top + index * (trackRowMinHeight + 1) - 6).clamp(
+      0.0,
+      _scrollController.position.maxScrollExtent,
+    );
+    unawaited(
+      _scrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      ),
+    );
   }
 
   Future<void> _removeTrack(
@@ -1142,6 +1222,7 @@ class _PlaylistTracksSummary extends StatelessWidget {
     required this.batchMode,
     required this.onOpenSort,
     required this.onToggleBatch,
+    required this.onLocateCurrent,
   });
 
   final int count;
@@ -1152,6 +1233,9 @@ class _PlaylistTracksSummary extends StatelessWidget {
   final bool batchMode;
   final VoidCallback? onOpenSort;
   final VoidCallback? onToggleBatch;
+
+  /// 正在播放的曲目就在这张歌单里时，才给一个「定位」按钮。
+  final VoidCallback? onLocateCurrent;
 
   @override
   Widget build(BuildContext context) {
@@ -1171,6 +1255,12 @@ class _PlaylistTracksSummary extends StatelessWidget {
                 fontWeight: FontWeight.w500,
               ),
             ),
+          ),
+          _PlaylistSummaryIconButton(
+            key: const ValueKey('playlist-locate-current'),
+            tooltip: '定位正在播放的曲目',
+            icon: Icons.my_location_rounded,
+            onPressed: onLocateCurrent,
           ),
           _PlaylistSummaryIconButton(
             key: const ValueKey('playlist-sort-button'),

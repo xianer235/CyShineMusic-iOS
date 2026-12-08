@@ -16,6 +16,7 @@ import 'package:cy_shine_music/features/discovery/online_playlist_detail_page.da
 import 'package:cy_shine_music/features/playlists/playlist_detail_page.dart';
 import 'package:cy_shine_music/features/playlists/playlist_models.dart';
 import 'package:cy_shine_music/features/playlists/playlist_store.dart';
+import 'package:cy_shine_music/features/player/player_audio_handler.dart';
 
 const _wideLayoutKey = ValueKey('playlist-wide-layout');
 const _infoPaneKey = ValueKey('playlist-wide-info-pane');
@@ -35,7 +36,11 @@ void main() {
     tester,
   ) async {
     await _useViewport(tester, const Size(1024, 600));
-    await _pumpLocalDetail(tester, playlist: _localPlaylist(), carPadMode: true);
+    await _pumpLocalDetail(
+      tester,
+      playlist: _localPlaylist(),
+      carPadMode: true,
+    );
 
     expect(find.byKey(_wideLayoutKey), findsOneWidget);
     expect(find.byKey(_infoPaneKey), findsOneWidget);
@@ -275,9 +280,13 @@ Future<void> _useViewport(WidgetTester tester, Size size) async {
 }
 
 ProviderContainer _newContainer(SharedPreferences prefs, {MusicApi? musicApi}) {
+  // 详情页会读当前在播曲目（行内高亮 + 定位按钮），需要播放控制器。
+  final audioHandler = PlayerAudioHandler();
+  addTearDown(() => unawaited(audioHandler.disposeHandler()));
   final container = ProviderContainer(
     overrides: [
       sharedPreferencesProvider.overrideWithValue(prefs),
+      playerAudioHandlerProvider.overrideWithValue(audioHandler),
       if (musicApi != null) musicApiProvider.overrideWithValue(musicApi),
     ],
   );

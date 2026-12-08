@@ -22,6 +22,7 @@ import 'features/favorites/favorites_page.dart';
 import 'features/playlists/playlist_management_page.dart';
 import 'features/search/search_page.dart';
 import 'features/settings/settings_page.dart';
+import 'features/settings/cache_management_page.dart';
 import 'features/settings/webdav_sync_page.dart';
 import 'features/music_sources/music_source_page.dart';
 import 'features/nas/nas_collections_page.dart';
@@ -383,6 +384,15 @@ GoRouter createAppRouter({
                       child: _shellPageContent(
                         state,
                         child: const GatewaySettingsPage(),
+                      ),
+                    ),
+                  ),
+                  GoRoute(
+                    path: '/settings/cache',
+                    pageBuilder: (context, state) => NoTransitionPage(
+                      child: _shellPageContent(
+                        state,
+                        child: const CacheManagementPage(),
                       ),
                     ),
                   ),

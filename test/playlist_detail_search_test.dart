@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -12,6 +13,7 @@ import 'package:cy_shine_music/features/playlists/playlist_detail_page.dart';
 import 'package:cy_shine_music/features/playlists/playlist_detail_toolbar_state.dart';
 import 'package:cy_shine_music/features/playlists/playlist_models.dart';
 import 'package:cy_shine_music/features/playlists/playlist_store.dart';
+import 'package:cy_shine_music/features/player/player_audio_handler.dart';
 import 'package:cy_shine_music/features/shell/shell_toolbar_visibility.dart';
 import 'package:cy_shine_music/features/songs/widgets/songs_placeholders.dart';
 
@@ -138,8 +140,15 @@ Future<ProviderContainer> _pumpDetailPage(WidgetTester tester) async {
     ],
   });
   final prefs = await SharedPreferences.getInstance();
+  final audioHandler = PlayerAudioHandler();
+  addTearDown(() => unawaited(audioHandler.disposeHandler()));
   final container = ProviderContainer(
-    overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+    overrides: [
+      sharedPreferencesProvider.overrideWithValue(prefs),
+      // 页面要读「当前在播的那首」来判断行内高亮与定位按钮，这会拉起
+      // 播放控制器；测试里给一个真的 handler 就够了（不做任何 IO）。
+      playerAudioHandlerProvider.overrideWithValue(audioHandler),
+    ],
   );
   addTearDown(container.dispose);
 

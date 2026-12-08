@@ -17,6 +17,7 @@ import 'widgets/discovery_source_selector.dart';
 import 'widgets/featured_category_menu.dart';
 import 'widgets/leaderboard_spotlight.dart';
 import 'widgets/masonry_playlist_grid.dart';
+import 'widgets/new_library_strip.dart';
 import 'widgets/recent_playback_strip.dart';
 
 class DiscoveryContent extends ConsumerStatefulWidget {
@@ -338,6 +339,18 @@ class _DiscoveryListState extends State<_DiscoveryList> {
           ),
           // 原来这里有两张卡：探索全网 / 存歌队列。前者和顶部搜索框是同一件事
           // （搜索本来就打网关），后者属于「一首歌的操作」，已挪进曲目菜单。
+          const SizedBox(height: 18),
+          // 接着听之后是「刚存进来的歌」：存 NAS 这个动作需要有回声，
+          // 否则用户只能去曲库翻。没有网关或库里还没有新歌时整块隐藏。
+          Center(
+            child: ConstrainedBox(
+              constraints: CarDisplayLayout.contentConstraints(
+                context,
+                maxWidth: 960,
+              ),
+              child: const NewLibraryStrip(),
+            ),
+          ),
           const SizedBox(height: 18),
           Center(
             child: ConstrainedBox(

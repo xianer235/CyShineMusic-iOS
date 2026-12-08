@@ -24,6 +24,7 @@ import 'package:cy_shine_music/features/playlists/playlist_detail_toolbar_state.
 import 'package:cy_shine_music/features/playlists/playlist_management_page.dart';
 import 'package:cy_shine_music/features/playlists/playlist_models.dart';
 import 'package:cy_shine_music/features/playlists/playlist_store.dart';
+import 'package:cy_shine_music/features/player/player_audio_handler.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -156,6 +157,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
+        _audioHandlerOverride(),
         musicApiProvider.overrideWithValue(_FakeMusicApi(parsed)),
       ],
     );
@@ -305,6 +307,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
+        _audioHandlerOverride(),
         musicApiProvider.overrideWithValue(api),
         lxPlaylistFilePickerProvider.overrideWithValue(
           () async => LxPlaylistPickedFile(
@@ -384,6 +387,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
+        _audioHandlerOverride(),
         musicApiProvider.overrideWithValue(api),
       ],
     );
@@ -479,6 +483,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
+        _audioHandlerOverride(),
         musicApiProvider.overrideWithValue(api),
       ],
     );
@@ -526,6 +531,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
+        _audioHandlerOverride(),
         downloadServiceProvider.overrideWith(
           (ref) => service = _BlockingBatchDownloadService(ref),
         ),
@@ -610,6 +616,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
+        _audioHandlerOverride(),
         downloadServiceProvider.overrideWith(
           (ref) => service = _BlockingBatchDownloadService(ref),
         ),
@@ -722,7 +729,10 @@ Future<SharedPreferences> _prefsWith(List<LocalPlaylist> playlists) async {
 
 Widget _testApp(SharedPreferences prefs, Widget home) {
   return ProviderScope(
-    overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+    overrides: [
+      sharedPreferencesProvider.overrideWithValue(prefs),
+      _audioHandlerOverride(),
+    ],
     child: MaterialApp(
       theme: ThemeData(
         useMaterial3: true,
@@ -731,6 +741,14 @@ Widget _testApp(SharedPreferences prefs, Widget home) {
       home: home,
     ),
   );
+}
+
+/// 歌单详情要读「当前在播的那首」来点亮行内状态，这会拉起播放控制器。
+/// 测试里给一个真的 handler（不做 IO）即可。
+Override _audioHandlerOverride() {
+  final handler = PlayerAudioHandler();
+  addTearDown(() => unawaited(handler.disposeHandler()));
+  return playerAudioHandlerProvider.overrideWithValue(handler);
 }
 
 Widget _testAppWithContainer(ProviderContainer container, Widget home) {

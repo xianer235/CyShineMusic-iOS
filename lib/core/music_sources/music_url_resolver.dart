@@ -5,6 +5,7 @@ import '../models/enums.dart';
 import '../models/music_info.dart';
 import '../models/music_url.dart';
 import '../services/app_logger.dart';
+import '../storage/settings_store.dart';
 import 'music_source_controller.dart';
 import 'music_source_models.dart';
 import 'music_source_runtime.dart';
@@ -272,6 +273,9 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
           album: music.meta.albumName,
           duration: _durationSeconds(music.interval),
           extra: _playExtra(music),
+          // 「边听边存」的开关在 App 设置里，跟着这次点播一起告诉网关；
+          // 网关不再有全局强制入库的环境变量。
+          autoSave: _ref.read(settingsProvider).autoSaveOnPlay,
         );
         // 用自己配置的地址 + 相对路径，绕开反代 X-Forwarded-Proto 漏配。
         uri = info.path.isNotEmpty ? '${client.baseUrl}${info.path}' : info.url;
@@ -293,12 +297,10 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
     }
 
     // NAS 曲目用 NAS 那条记录，在线曲目用网关那条，失败提示才不会串味。
-    final record =
-        music.source == MusicSource.nas ? _nasSourceRecord : _gatewaySourceRecord;
-    final value = await use(
-      record,
-      MusicUrl(url: uri, type: quality),
-    );
+    final record = music.source == MusicSource.nas
+        ? _nasSourceRecord
+        : _gatewaySourceRecord;
+    final value = await use(record, MusicUrl(url: uri, type: quality));
     return MusicSourceFallbackResult(
       source: record,
       value: value,
@@ -310,14 +312,14 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
 /// App 平台代码 → music-dl 平台代码。
 /// 五个内置平台的 code 与 music-dl 的 source 不同名，这里做映射。
 String _gatewaySourceCode(MusicSource source) => switch (source) {
-      MusicSource.wy => 'netease',
-      MusicSource.tx => 'qq',
-      MusicSource.kg => 'kugou',
-      MusicSource.kw => 'kuwo',
-      MusicSource.mg => 'migu',
-      MusicSource.nas => 'local',
-      _ => source.code,
-    };
+  MusicSource.wy => 'netease',
+  MusicSource.tx => 'qq',
+  MusicSource.kg => 'kugou',
+  MusicSource.kw => 'kuwo',
+  MusicSource.mg => 'migu',
+  MusicSource.nas => 'local',
+  _ => source.code,
+};
 
 /// 播放要用的 extra 放在 MusicInfo.raw 里（由网关搜索结果转换时写入）。
 Map<String, dynamic>? _playExtra(MusicInfo music) {

@@ -49,6 +49,45 @@ Quality qualityFromGatewayBitrate(String? bitrate) {
   return Quality.k320;
 }
 
+/// 把网关的本地库曲目翻译成播放器认识的 [MusicInfo]。
+///
+/// 音质按源文件后缀推断 —— 网关不转码，文件是什么就是什么。
+///
+/// 放在 core 而不是 NAS 页面里：首页「新入库」、搜索命中本地库都需要
+/// 这一步转换，不能为了一个 20 行的纯函数反向依赖某个 feature 页面。
+MusicInfo nasTrackToMusicInfo(NasTrack track) {
+  final quality = switch (track.ext?.toLowerCase()) {
+    'flac' => Quality.flac,
+    'ape' => Quality.ape,
+    'wav' => Quality.wav,
+    _ => Quality.k320,
+  };
+  return MusicInfo(
+    id: track.id,
+    name: track.title,
+    singer: track.artist,
+    source: MusicSource.nas,
+    interval: track.intervalLabel,
+    meta: MusicMeta(
+      songId: track.id,
+      albumName: track.album,
+      qualitys: [QualityOption(type: quality)],
+      raw: <String, dynamic>{
+        if (track.filename != null) 'filename': track.filename,
+        if (track.ext != null) 'ext': track.ext,
+      },
+    ),
+    raw: <String, dynamic>{
+      'album': track.album,
+      'filename': track.filename,
+      // 播放页/锁屏需要无头封面地址：播放器拿得到网关令牌，会在播放时
+      // 用这个路径现签一个，列表页不需要额外传参。
+      if (track.coverPath != null && track.coverPath!.isNotEmpty)
+        'coverPath': track.coverPath,
+    },
+  );
+}
+
 /// 网关搜索结果 / 榜单曲目 → 播放器认识的 [MusicInfo]。
 ///
 /// 平台不在已知五个之内时返回 null，由界面提示「暂不支持」——

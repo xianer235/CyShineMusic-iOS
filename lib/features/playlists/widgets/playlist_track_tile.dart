@@ -20,6 +20,7 @@ class PlaylistTrackTile extends ConsumerWidget {
     required this.selected,
     required this.onToggleSelected,
     required this.onPlay,
+    required this.onPlayInline,
     required this.onDownload,
     required this.onRemove,
   });
@@ -33,6 +34,9 @@ class PlaylistTrackTile extends ConsumerWidget {
   final bool selected;
   final VoidCallback onToggleSelected;
   final VoidCallback onPlay;
+
+  /// 行尾播放键：只开始播放，不跳播放页。点整行仍然直接进播放页。
+  final VoidCallback onPlayInline;
   final VoidCallback? onDownload;
   final VoidCallback onRemove;
 
@@ -76,9 +80,7 @@ class PlaylistTrackTile extends ConsumerWidget {
         item.track.singer.trim().isEmpty ? '未知歌手' : item.track.singer,
         isLocal ? '本地' : item.track.source.label,
       ].join(' · '),
-      leadingIndicator: playing
-          ? const PlayingEqualizer(active: true)
-          : null,
+      leadingIndicator: playing ? const PlayingEqualizer(active: true) : null,
       playing: playing,
       selected: batchMode && selected,
       semanticHint: batchMode ? '轻触选择歌曲' : null,
@@ -94,6 +96,28 @@ class PlaylistTrackTile extends ConsumerWidget {
                 key: const ValueKey('playlist-track-actions'),
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  // 先播放、再决定要不要进播放页：挑歌的时候不用来回切页。
+                  // 正在播放的那首把图标换成高亮色，和行内状态保持一致。
+                  SizedBox.square(
+                    dimension: 44,
+                    child: IconButton(
+                      key: const ValueKey('playlist-inline-play-action'),
+                      tooltip: playing ? '正在播放' : '播放（不离开列表）',
+                      onPressed: playing ? null : onPlayInline,
+                      style: IconButton.styleFrom(
+                        foregroundColor: playing
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                        disabledForegroundColor: scheme.primary,
+                      ),
+                      icon: Icon(
+                        playing
+                            ? Icons.graphic_eq_rounded
+                            : Icons.play_arrow_rounded,
+                        size: 23,
+                      ),
+                    ),
+                  ),
                   if (!isLocal && onDownload != null)
                     ExpressiveDownloadButton(
                       key: const ValueKey('playlist-download-action'),

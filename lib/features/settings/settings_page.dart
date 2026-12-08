@@ -325,6 +325,18 @@ class SettingsPage extends ConsumerWidget {
                             ),
                             const SizedBox(height: 4),
                             SettingsSwitchAction(
+                              key: const ValueKey('auto-save-on-play-setting'),
+                              icon: Icons.cloud_download_outlined,
+                              title: '边听边存到 NAS',
+                              subtitle: settings.autoSaveOnPlay
+                                  ? '播放成功同时加入 NAS 下载队列（同一首 10 分钟内只提交一次）'
+                                  : '只播放，不自动存。需要时用曲目菜单手动存',
+                              value: settings.autoSaveOnPlay,
+                              onChanged: (value) => ref
+                                  .read(settingsProvider.notifier)
+                                  .setAutoSaveOnPlay(value),
+                            ),
+                            SettingsSwitchAction(
                               key: const ValueKey(
                                 'allow-mix-with-others-setting',
                               ),
@@ -414,6 +426,14 @@ class SettingsPage extends ConsumerWidget {
                               subtitle: settings.downloadDir,
                               trailing: Symbols.chevron_right,
                               onTap: () => _pickDownloadDir(context, ref),
+                            ),
+                            SettingsAction(
+                              key: const ValueKey('settings-cache-management'),
+                              icon: Icons.cleaning_services_outlined,
+                              title: '缓存管理',
+                              subtitle: '封面缓存与离线音乐的占用、清理',
+                              trailing: Symbols.chevron_right,
+                              onTap: () => context.go('/settings/cache'),
                             ),
                             SettingsAction(
                               key: const ValueKey('settings-offline-music'),
