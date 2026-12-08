@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 /// 单行文字，放不下时自动横向滚动（跑马灯）。
@@ -18,6 +20,7 @@ class MarqueeText extends StatefulWidget {
     this.velocity = 32,
     this.gap = 56,
     this.pause = const Duration(milliseconds: 1400),
+    this.deadline,
   });
 
   final String text;
@@ -31,6 +34,13 @@ class MarqueeText extends StatefulWidget {
 
   /// 每滚完一段，在终点停多久再回到起点。
   final Duration pause;
+
+  /// 这一轮最多用多久滚完（可选）。
+  ///
+  /// 给歌词用时传「这一句唱多久」：句子长、时间短就自动加快，
+  /// 保证字在唱完之前走完；时间够就按 [velocity] 慢慢滚，不会突然加速。
+  /// deadline 不满一个来回时，停顿也会相应压缩。
+  final Duration? deadline;
 
   @override
   State<MarqueeText> createState() => _MarqueeTextState();
@@ -57,7 +67,8 @@ class _MarqueeTextState extends State<MarqueeText>
     if (oldWidget.text != widget.text ||
         oldWidget.style != widget.style ||
         oldWidget.gap != widget.gap ||
-        oldWidget.velocity != widget.velocity) {
+        oldWidget.velocity != widget.velocity ||
+        oldWidget.deadline != widget.deadline) {
       _controller.stop();
       _controller.value = 0;
     }
@@ -87,11 +98,26 @@ class _MarqueeTextState extends State<MarqueeText>
       return;
     }
     final distance = textWidth + widget.gap;
-    final travelMs = (distance / widget.velocity * 1000).round().clamp(
+    var travelMs = (distance / widget.velocity * 1000).round().clamp(
       800,
       90000,
     );
-    final totalMs = travelMs + widget.pause.inMilliseconds;
+    var pauseMs = widget.pause.inMilliseconds;
+    final budget = widget.deadline?.inMilliseconds;
+    if (budget != null && budget > 0) {
+      // 按「这一句唱多久」反推节奏：留一成余量给换句的瞬间，剩下全给滚动，
+      // 还富余才停顿。就这样也不会滚得比平时更慢 —— 时间多就照原速。
+      final available = (budget * 0.9).round();
+      if (travelMs + pauseMs > available) {
+        if (travelMs > available) {
+          travelMs = math.max(500, available);
+          pauseMs = 0;
+        } else {
+          pauseMs = math.max(0, available - travelMs);
+        }
+      }
+    }
+    final totalMs = math.max(1, travelMs + pauseMs);
     _distance = distance;
     _travelFraction = travelMs / totalMs;
     if (_controller.duration?.inMilliseconds != totalMs) {

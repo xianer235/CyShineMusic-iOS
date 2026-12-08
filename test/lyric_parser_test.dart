@@ -72,4 +72,33 @@ void main() {
       expect(lyrics.lines.single.translation, 'Hello');
     });
   });
+
+  group('按时间码定位当前句', () {
+    final lyrics = KaraokeLyricsParser.parse(
+      const LyricInfo(lyric: '[00:05.00]第一行\n[00:09.00]第二行'),
+    );
+
+    test('前奏阶段没有当前句', () {
+      expect(lyrics.lineAt(const Duration(seconds: 2)), isNull);
+    });
+
+    test('落在一句之内就是这一句', () {
+      final at = lyrics.lineAt(const Duration(seconds: 6))!;
+      expect(lyrics.lines[at.index].text, '第一行');
+      expect(at.ended, isFalse);
+    });
+
+    test('过了最后一句标记为已唱完', () {
+      final at = lyrics.lineAt(const Duration(seconds: 30))!;
+      expect(lyrics.lines[at.index].text, '第二行');
+      expect(at.ended, isTrue);
+    });
+
+    test('空歌词返回空', () {
+      expect(
+        const KaraokeLyrics([]).lineAt(const Duration(seconds: 3)),
+        isNull,
+      );
+    });
+  });
 }

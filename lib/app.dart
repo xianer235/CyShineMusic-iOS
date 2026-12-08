@@ -15,6 +15,7 @@ import 'package:material_color_utilities/material_color_utilities.dart';
 import 'core/services/app_logger.dart';
 import 'core/services/permission_service.dart';
 import 'core/storage/settings_store.dart';
+import 'core/sync/playlist_backup_controller.dart';
 import 'core/sync/webdav_sync_controller.dart';
 import 'core/ui/app_toast.dart';
 import 'core/ui/car_display_layout.dart';
@@ -131,6 +132,9 @@ class _CyShineMusicAppState extends ConsumerState<CyShineMusicApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed || !mounted) return;
     unawaited(ref.read(webDavSyncControllerProvider.notifier).onAppResumed());
+    unawaited(
+      ref.read(playlistBackupControllerProvider.notifier).onAppResumed(),
+    );
   }
 
   Future<void> _onStartupReady() async {

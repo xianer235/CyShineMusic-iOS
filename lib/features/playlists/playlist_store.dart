@@ -212,16 +212,7 @@ class LocalPlaylistNotifier extends Notifier<List<LocalPlaylist>> {
   }
 
   List<Map<String, dynamic>> exportForSync() {
-    return List<Map<String, dynamic>>.unmodifiable([
-      for (final playlist in state)
-        <String, dynamic>{
-          ...playlist.toJson(),
-          'tracks': [
-            for (final track in playlist.tracks)
-              if (track.musicInfo != null) track.withoutLocalPath().toJson(),
-          ],
-        },
-    ]);
+    return List<Map<String, dynamic>>.unmodifiable(portablePlaylistRows(state));
   }
 
   Future<void> applyFromSync(Object value) async {

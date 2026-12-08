@@ -19,6 +19,7 @@ import '../../core/services/app_icon_service.dart';
 import '../../core/services/app_logger.dart';
 import '../../core/services/download_notification_service.dart';
 import '../../core/storage/settings_store.dart';
+import '../../core/sync/playlist_backup_controller.dart';
 import '../../core/sync/webdav_sync_controller.dart';
 import '../../core/ui/app_toast.dart';
 import '../offline/offline_page.dart' show formatBytes;
@@ -53,6 +54,7 @@ class SettingsPage extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     final sourceState = ref.watch(musicSourceControllerProvider);
     final webDavState = ref.watch(webDavSyncControllerProvider);
+    final backupState = ref.watch(playlistBackupControllerProvider);
     final dynamicColor = ref.watch(dynamicColorStatusProvider);
     final equalizer = ref.watch(equalizerProvider);
     final downloadNotificationEnabled = ref.watch(
@@ -764,6 +766,14 @@ class SettingsPage extends ConsumerWidget {
                           title: '其他',
                           children: [
                             SettingsAction(
+                              key: const ValueKey('playlist-backup-setting'),
+                              icon: Icons.backup_outlined,
+                              title: '歌单备份到服务器',
+                              subtitle: _playlistBackupSubtitle(backupState),
+                              trailing: Symbols.chevron_right,
+                              onTap: () => context.go('/settings/backup'),
+                            ),
+                            SettingsAction(
                               key: const ValueKey('webdav-sync-setting'),
                               icon: Icons.cloud_sync_outlined,
                               title: 'WebDAV 同步',
@@ -1336,6 +1346,23 @@ String _webDavSubtitle(AsyncValue<WebDavSyncState> value) {
       final lastSyncedAt = sync.lastSyncedAt?.toLocal();
       if (lastSyncedAt == null) return '已连接，尚未同步';
       return '上次同步 ${_shortDateTime(lastSyncedAt)}';
+    },
+  );
+}
+
+String _playlistBackupSubtitle(AsyncValue<PlaylistBackupState> value) {
+  return value.when(
+    loading: () => '正在读取备份状态',
+    error: (_, _) => '备份状态读取失败',
+    data: (backup) {
+      if (!backup.enabled) return '已关闭，歌单只存在这台手机';
+      if (backup.phase == PlaylistBackupPhase.syncing) return '正在备份';
+      if (backup.phase == PlaylistBackupPhase.failure) {
+        return backup.errorMessage ?? '最近一次备份失败';
+      }
+      final lastSyncedAt = backup.lastSyncedAt?.toLocal();
+      if (lastSyncedAt == null) return '已开启，还没有传过';
+      return '上次备份 ${_shortDateTime(lastSyncedAt)}';
     },
   );
 }

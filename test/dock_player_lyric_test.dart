@@ -71,6 +71,37 @@ void main() {
       findsOneWidget,
     );
   });
+  testWidgets('前奏阶段不抢跑第一句歌词', (tester) async {
+    await _pumpDock(
+      tester,
+      reveal: 1,
+      position: const Duration(seconds: 2),
+      lyrics: const KaraokeLyrics([
+        KaraokeLyricLine(startMs: 8000, endMs: 12000, text: '八秒才开口'),
+        KaraokeLyricLine(startMs: 12000, endMs: 16000, text: '第二句歌词'),
+      ]),
+    );
+    expect(find.byKey(const ValueKey('dock-lyric-line')), findsNothing);
+    final expanded = find.byKey(const ValueKey('dock-controls-expanded'));
+    expect(
+      find.descendant(of: expanded, matching: find.text('栖弦')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('开头几行是制作人员时不留歌词行', (tester) async {
+    await _pumpDock(
+      tester,
+      reveal: 1,
+      position: const Duration(seconds: 1),
+      lyrics: const KaraokeLyrics([
+        KaraokeLyricLine(startMs: 0, endMs: 1000, text: '作词 : 某某'),
+        KaraokeLyricLine(startMs: 1000, endMs: 2000, text: '作曲 : 某某'),
+        KaraokeLyricLine(startMs: 2000, endMs: 6000, text: '第一句歌词'),
+      ]),
+    );
+    expect(find.byKey(const ValueKey('dock-lyric-line')), findsNothing);
+  });
 }
 
 Future<void> _pumpDock(

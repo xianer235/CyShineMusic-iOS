@@ -364,6 +364,52 @@ class _DockTabBar extends ConsumerWidget {
   }
 }
 
+/// 播放条上的那一行歌词。
+///
+/// 三件事都靠歌词自带的时间码：
+/// - **换句淡入**：硬切会让一行字突然跳出来，淡入 150ms 才不会显得闪；
+/// - **按句长定速**：一句两秒四十个字，还按平时那点速度慢慢挪，歌都唱完了
+///   字还没走完；这里把这一句的时长当作滚动预算交给 [MarqueeText]；
+/// - **唱完压暗**：尾奏、间奏里这一句已经不唱了，压到 45% 表示「过去了」，
+///   而不是继续亮着让人以为还在唱。
+class _DockLyricRow extends StatelessWidget {
+  const _DockLyricRow({required this.line});
+
+  final DockLyricLine line;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AnimatedOpacity(
+      opacity: line.ended ? 0.45 : 1,
+      duration: AppMotion.short,
+      curve: Curves.easeOut,
+      child: TweenAnimationBuilder<double>(
+        key: ValueKey(line.text),
+        tween: Tween<double>(begin: 0, end: 1),
+        duration: AppMotion.short,
+        curve: Curves.easeOut,
+        builder: (context, value, child) =>
+            Opacity(opacity: value, child: child),
+        child: MarqueeText(
+          key: const ValueKey('dock-lyric-line'),
+          text: line.text,
+          velocity: 26,
+          deadline: line.lineMs > 0
+              ? Duration(milliseconds: line.lineMs)
+              : null,
+          style: TextStyle(
+            color: scheme.primary.withValues(alpha: 0.92),
+            fontSize: 10.5,
+            fontWeight: FontWeight.w500,
+            height: 1.2,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 播放条：展开时信息完整并带上一首/下一首，并入后只剩封面、单行标题和播放键。
 /// 底部一条进度线始终在，这样收起时也能看出播到哪儿。
 class _DockPlayerStrip extends ConsumerStatefulWidget {
@@ -468,7 +514,7 @@ class _DockPlayerStripState extends ConsumerState<_DockPlayerStrip> {
 
     final title = vm.track?.title ?? '暂无播放';
     final artist = vm.track?.artist.trim() ?? '';
-    final lyric = ref.watch(activeLyricLineProvider);
+    final lyric = ref.watch(dockLyricLineProvider);
     // 歌词只在**完全展开**时出现：展开↔收起的过渡里胶囊高度正在往 44 收，
     // 多一行就会挤成溢出。收起成胶囊后按用户要求不显示歌词。
     final showLyricLine = lyric != null && merge < 0.05;
@@ -506,19 +552,10 @@ class _DockPlayerStripState extends ConsumerState<_DockPlayerStrip> {
         ],
         // 一行歌词，随当前播放位置换句。放不下就横向滚动——歌词常常比
         // 「标题 + 歌手」那一列的宽度长，省略号会把后半句直接吃掉。
+        // 滚动节奏按这一句自己的时长算，换句时淡入（见 _DockLyricRow）。
         if (showArtist && showLyricLine) ...[
           const SizedBox(height: 1),
-          MarqueeText(
-            key: const ValueKey('dock-lyric-line'),
-            text: lyric,
-            velocity: 26,
-            style: TextStyle(
-              color: scheme.primary.withValues(alpha: 0.92),
-              fontSize: 10.5,
-              fontWeight: FontWeight.w500,
-              height: 1.2,
-            ),
-          ),
+          _DockLyricRow(line: lyric),
         ],
       ],
     );

@@ -661,3 +661,42 @@ class NasCollection {
     );
   }
 }
+
+/// App 自己在服务器上的那份备份（`/api/app-state/{name}`）。
+///
+/// `rev` 是服务器侧版本号：写的时候要把读到的 rev 带上，服务器发现对不上
+/// 会拒绝（另一台设备先写过），客户端合并后再写，避免互相覆盖。
+class AppStateRecord {
+  const AppStateRecord({required this.rev, this.updatedAt, this.data});
+
+  final int rev;
+  final DateTime? updatedAt;
+
+  /// 原样保存的业务数据（歌单备份是 `{schemaVersion, playlists, deleted}`）。
+  final Object? data;
+
+  bool get hasData => data != null;
+
+  static const AppStateRecord empty = AppStateRecord(rev: 0);
+
+  factory AppStateRecord.fromJson(Map<String, dynamic> json) {
+    final rawRev = json['rev'];
+    return AppStateRecord(
+      rev: rawRev is int ? rawRev : int.tryParse('$rawRev') ?? 0,
+      updatedAt: DateTime.tryParse(
+        json['updatedAt']?.toString() ?? '',
+      )?.toLocal(),
+      data: json['data'],
+    );
+  }
+}
+
+/// 写入时 rev 对不上：`current` 是服务器上现在那份，合并后带新 rev 重写。
+class AppStateConflict implements Exception {
+  const AppStateConflict(this.current);
+
+  final AppStateRecord current;
+
+  @override
+  String toString() => 'AppStateConflict(rev: ${current.rev})';
+}

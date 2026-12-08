@@ -3,12 +3,47 @@ import 'dart:math' as math;
 
 import '../../core/models/lyric_info.dart';
 
+/// 某一时刻在唱哪一句，以及这一句是否已经唱完（进入尾奏/间奏）。
+class KaraokeLinePosition {
+  const KaraokeLinePosition({
+    required this.index,
+    required this.ended,
+  });
+
+  final int index;
+
+  /// 已经过了这一句的时间范围：声音已经唱完，下一句还没开始。
+  final bool ended;
+}
+
 class KaraokeLyrics {
   const KaraokeLyrics(this.lines);
 
   final List<KaraokeLyricLine> lines;
 
   bool get isEmpty => lines.isEmpty;
+
+  /// 按时间码取「此刻该显示哪一句」。
+  ///
+  /// 与 [activeIndex] 的区别只在**前奏**：这里在第一个时间码之前返回 null，
+  /// 因为那时候一个字都还没唱，抢先把第一句挂出来会让人觉得「歌词和歌对不上」。
+  /// [activeIndex] 保持原样给播放页用——那边整块歌词是可见的，提前高亮第一行
+  /// 反而有助于看清位置。
+  KaraokeLinePosition? lineAt(Duration position) {
+    if (lines.isEmpty) return null;
+    final ms = position.inMilliseconds;
+    if (ms < lines.first.startMs) return null;
+    var index = -1;
+    for (var i = 0; i < lines.length; i++) {
+      if (ms < lines[i].startMs) break;
+      index = i;
+    }
+    if (index < 0) return null;
+    return KaraokeLinePosition(
+      index: index,
+      ended: ms >= lines[index].endMs,
+    );
+  }
 
   int activeIndex(Duration position) {
     if (lines.isEmpty) return -1;

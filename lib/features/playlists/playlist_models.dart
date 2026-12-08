@@ -388,3 +388,23 @@ DateTime? _dateTime(Object? value) {
   if (value is! String) return null;
   return DateTime.tryParse(value);
 }
+
+/// 把歌单导出成「换台手机也能还原」的 JSON。
+///
+/// 只带走带 [PlaylistTrack.musicInfo] 的引用（来源 + id）：歌名、歌手、源都在
+/// 里面，新手机上点开就能重新取流。手机本地文件（musicInfo 为空）换个设备
+/// 根本没这个文件，带上只会变成一堆点不动的行。
+List<Map<String, dynamic>> portablePlaylistRows(
+  Iterable<LocalPlaylist> playlists,
+) {
+  return [
+    for (final playlist in playlists)
+      <String, dynamic>{
+        ...playlist.toJson(),
+        'tracks': [
+          for (final track in playlist.tracks)
+            if (track.musicInfo != null) track.withoutLocalPath().toJson(),
+        ],
+      },
+  ];
+}

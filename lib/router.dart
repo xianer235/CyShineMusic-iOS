@@ -23,6 +23,7 @@ import 'features/playlists/playlist_management_page.dart';
 import 'features/search/search_page.dart';
 import 'features/settings/settings_page.dart';
 import 'features/settings/cache_management_page.dart';
+import 'features/settings/playlist_backup_page.dart';
 import 'features/settings/webdav_sync_page.dart';
 import 'features/music_sources/music_source_page.dart';
 import 'features/nas/nas_collections_page.dart';
@@ -400,6 +401,15 @@ GoRouter createAppRouter({
                       child: _shellPageContent(
                         state,
                         child: const CacheManagementPage(),
+                      ),
+                    ),
+                  ),
+                  GoRoute(
+                    path: '/settings/backup',
+                    pageBuilder: (context, state) => NoTransitionPage(
+                      child: _shellPageContent(
+                        state,
+                        child: const PlaylistBackupPage(),
                       ),
                     ),
                   ),

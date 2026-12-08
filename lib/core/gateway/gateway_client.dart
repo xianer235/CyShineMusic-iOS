@@ -561,8 +561,83 @@ class GatewayClient {
     return GatewaySelfCheck.fromJson(json);
   }
 
-  // ---- 内部工具 ----
+  // ---- App 备份（歌单） ----
 
+  /// 读服务器上那份备份。没有做过备份时返回 `rev=0`、`data=null`。
+  Future<AppStateRecord> readAppState(String name) async {
+    final json = await _getJson('/api/app-state/${Uri.encodeComponent(name)}');
+    return AppStateRecord.fromJson(json);
+  }
+
+  /// 写备份。`baseRev` 必须等于读到的 rev，否则抛 [AppStateConflict]，
+  /// 由调用方合并后用 [AppStateConflict.current] 里的 rev 重写一次。
+  Future<AppStateRecord> writeAppState(
+    String name, {
+    required int baseRev,
+    required Object data,
+  }) async {
+    final Response<dynamic> response;
+    final path = '/api/app-state/${Uri.encodeComponent(name)}';
+    try {
+      response = await _dio.put<dynamic>(
+        path,
+        data: <String, dynamic>{'baseRev': baseRev, 'data': data},
+        options: Options(
+          headers: {'Authorization': 'Bearer ${config.token}'},
+          validateStatus: (_) => true,
+        ),
+      );
+    } on DioException catch (error) {
+      throw _mapDioError(error);
+    }
+
+    final status = response.statusCode ?? 0;
+    final body = response.data;
+    if (status == 401) {
+      throw const GatewayException(
+        GatewayErrorKind.unauthorized,
+        '令牌不正确，请到设置里重新填写网关令牌',
+        statusCode: 401,
+      );
+    }
+    if (status == 409) {
+      final current = _mapOrNull(body)?['current'];
+      final map = current is Map ? Map<String, dynamic>.from(current) : null;
+      throw AppStateConflict(
+        map == null ? AppStateRecord.empty : AppStateRecord.fromJson(map),
+      );
+    }
+    if (status == 503) {
+      // 网关没挂数据卷：把「怎么补」说清楚，比一句“服务器错误”有用。
+      final hint = _errorHint(body);
+      throw GatewayException(
+        GatewayErrorKind.server,
+        hint == null || hint.isEmpty
+            ? '服务器没有开启数据目录，暂时存不了备份'
+            : '服务器没有开启数据目录：$hint',
+        statusCode: 503,
+      );
+    }
+    if (status < 200 || status >= 300) {
+      throw _mapErrorBody(status, body);
+    }
+    final map = _mapOrNull(body);
+    return map == null ? AppStateRecord.empty : AppStateRecord.fromJson(map);
+  }
+
+  String? _errorHint(Object? data) {
+    final error = _mapOrNull(data)?['error'];
+    if (error is! Map) return null;
+    return (error['hint'] as String?)?.trim();
+  }
+
+  Map<String, dynamic>? _mapOrNull(Object? value) {
+    if (value is Map<String, dynamic>) return value;
+    if (value is Map) return Map<String, dynamic>.from(value);
+    return null;
+  }
+
+  // ---- 内部工具 ----
   List<GatewayTrack> _tracksFromJson(Map<String, dynamic> json) {
     final songs = <GatewayTrack>[];
     final raw = json['songs'];
