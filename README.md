@@ -115,6 +115,7 @@
 - **iOS 版本号独立编号**，唯一来源是 `tool/ios_version.txt`，当前 `2.0.17`；tag 形如 `ios-v2.0.17`，由 CI 自动构建并发布 Release。
 - `pubspec.yaml` 里的版本是上游 Android 的号，**不要拿它当 iOS 版本**。
 - 发版：`bash tool/release-ios.sh 2.0.18`（脚本负责改版本文件、提交、打 tag、推送）。
+- **同一个 tag 会同时构建安卓包**：CI 里 IPA 与 APK 并行编译，挂到同一个 Release。APK 版本号取 `tool/android_version.txt`（与 iOS 分开编号），所以 Release 标题是 iOS 版本、说明里单列 Android 版本。
 
 ## 自己构建
 

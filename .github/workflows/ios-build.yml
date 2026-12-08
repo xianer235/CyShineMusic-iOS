@@ -310,15 +310,133 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # 安卓包：与 iOS 并行构建，让同一个 tag 的 Release 里 IPA 和 APK 一起出现。
+  # 安卓的版本号来自 tool/android_version.txt（与 iOS 分开编号），构建要求也不同
+  # （Gradle 9.3.1 起要求 Flutter 3.50+），所以这里单独写版本，不继承顶层。
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # 平时推 iOS 代码不必白等一次安卓构建；只在发版（tag）时出 APK。
+    # 改完安卓代码想单独要个包，跑 android-build.yml（同一步骤，别忘同步改）。
+    if: startsWith(github.ref, 'refs/tags/ios-v')
+    outputs:
+      version: ${{ steps.version.outputs.name }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.ref }}
+
+      - name: Read Android version
+        id: version
+        run: |
+          set -e
+          VERSION="$(tr -d '[:space:]' < tool/android_version.txt)"
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$'; then
+            echo "::error::tool/android_version.txt 内容 '$VERSION' 不是 x.y.z 形式"
+            exit 1
+          fi
+          echo "name=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Android 版本: $VERSION"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      # 与本机 tool/build-apk.sh 相同的两步修补：pub 缓存里的插件 compileSdk
+      # 与自带 jar 的 Java 版本都要改，漏了会在编译期失败。
+      - name: Patch plugins for AGP 9
+        run: |
+          python3 tool/patch_android_compile_sdk.py
+          python3 tool/patch_audio_tagger_jar.py
+
+      # 签名文件不入库，从 Secrets 还原。覆盖升级要求与上一版同签名，
+      # 所以这几个 Secrets 必须就是本机 android/signing 下那一份。
+      - name: Restore signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MAIN_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.MAIN_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MAIN_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MAIN_KEY_PASSWORD }}
+        run: |
+          set -e
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::缺少签名 Secrets（MAIN_KEYSTORE_BASE64 等），无法出已签名 APK。"
+            echo "::error::按 android/signing/README.md 配好 4 个 Secrets 后重跑。"
+            exit 1
+          fi
+          mkdir -p android/signing
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/signing/main-release.jks
+          {
+            echo "storeFile=main-release.jks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > android/signing/main.properties
+
+      - name: Build release APK
+        env:
+          # tag 检出是 detached HEAD，渠道判定读不到分支名（会落到 main）——
+          # 显式钉住，避免以后在 dev 分支手动跑时产出 com.cyshine.music.dev。
+          APP_CHANNEL: main
+        run: |
+          flutter build apk --release \
+            --target-platform android-arm64 \
+            --build-name="${{ steps.version.outputs.name }}" \
+            --build-number="$(( $(date +%s) / 60 ))"
+
+      - name: Package APK
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+        run: |
+          set -e
+          mkdir -p dist
+          # 本仓 Gradle buildDir 被重定向到仓库根的 build/，两处都找一遍。
+          SRC=""
+          for p in build/app/outputs/flutter-apk/app-release.apk \
+                   build/outputs/flutter-apk/app-release.apk; do
+            if [ -f "$p" ]; then SRC="$p"; break; fi
+          done
+          if [ -z "$SRC" ]; then
+            echo "::error::找不到 app-release.apk"
+            find build -name 'app-release.apk' -maxdepth 5 || true
+            exit 1
+          fi
+          cp "$SRC" "dist/CyShineMusic-${VERSION}.apk"
+          ls -lh "dist/CyShineMusic-${VERSION}.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk-${{ steps.version.outputs.name }}
+          path: dist/*.apk
+          retention-days: 14
+
   # 发版：只在推送 ios-v* tag 时跑，构建成功才发。分支推送与手动触发只出
   # artifact，不动 Release 页面 —— 否则每提交一次手机端就提示「有新版本」。
   #
   # 工作流名字（name:）故意不改：run_number 是 CFBundleVersion 的来源，
   # 换了工作流标识它会从 1 重新数，装过的包版本号就比新包大了。
   release:
-    name: Publish iOS Release
-    needs: build-ios
-    if: startsWith(github.ref, 'refs/tags/ios-v')
+    name: Publish Release (IPA + APK)
+    needs: [ build-ios, build-android ]
+    # 安卓失败**不拦** iOS 发版：SideStore 用户靠 Release 提示更新，不该被
+    # 另一端的构建环境问题堵住。缺 APK 时说明里会明确标注，不静默少包。
+    if: always() && startsWith(github.ref, 'refs/tags/ios-v') && needs.build-ios.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # 建 Release + 上传附件要 contents: write；从构建任务取 artifact 要 actions: read。
@@ -348,6 +466,15 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # 安卓包可能不存在（见 release 的 if 注释），所以下载失败不算错。
+      - name: Download built APK
+        if: needs.build-android.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: android-apk-*
+          path: dist-apk
+          merge-multiple: true
+
       # 文件名在构建任务里已经带上版本号，这里只做校验 + 算校验和。
       # 校验是有意义的：万一拿到的是别的版本的 artifact，Release 就会挂错包。
       - name: Verify IPA name and compute checksum
@@ -373,6 +500,29 @@ jobs:
           echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
           ls -lh "$ASSET"
 
+      # 没有 APK 是允许的情况（安卓构建失败/被跳过），只告警不失败，
+      # 但要留下「为什么会缺」的痕迹，不能静默少一个包。
+      - name: Verify APK and compute checksum
+        id: apk
+        env:
+          ANDROID_VERSION: ${{ needs.build-android.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_VERSION:-}" ]; then
+            echo "::warning::安卓构建任务没有产出（未成功），本次 Release 只发 IPA"
+            exit 0
+          fi
+          ASSET="dist-apk/CyShineMusic-${ANDROID_VERSION}.apk"
+          if [ ! -f "$ASSET" ]; then
+            echo "::warning::没有找到 $ASSET，本次 Release 只发 IPA"
+            ls -la dist-apk 2>/dev/null || true
+            exit 0
+          fi
+          echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "$ASSET" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "version=$ANDROID_VERSION" >> "$GITHUB_OUTPUT"
+          ls -lh "$ASSET"
+
       # 说明里不放反引号（heredoc 里会被 shell 当命令执行），纯文本 + 表格足够。
       - name: Compose release notes
         env:
@@ -380,6 +530,9 @@ jobs:
           BUILD_NUMBER: ${{ needs.build-ios.outputs.build_number }}
           ASSET: ${{ steps.package.outputs.asset }}
           SHA256: ${{ steps.package.outputs.sha256 }}
+          APK_ASSET: ${{ steps.apk.outputs.asset }}
+          APK_SHA256: ${{ steps.apk.outputs.sha256 }}
+          ANDROID_VERSION: ${{ steps.apk.outputs.version }}
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF#refs/tags/}"
@@ -387,8 +540,16 @@ jobs:
           PREV="$(git describe --tags --abbrev=0 --match 'ios-v*' "${TAG}^" 2>/dev/null || true)"
           {
             printf '## 栖弦 iOS %s（build %s）\n\n' "$VERSION" "$BUILD_NUMBER"
-            printf '未签名 IPA，用 SideStore / AltStore 自签安装。免费证书 7 天过期，到期在 SideStore 里刷新即可续期。\n\n'
-            printf '### 本次变更\n\n'
+            printf '### 下载\n\n'
+            printf '| 平台 | 附件 | 安装方式 |\n|---|---|---|\n'
+            printf '| iPhone / iPad | %s | 未签名，用 SideStore / AltStore 自签 |\n' "$ASSET_FILE"
+            if [ -n "${APK_ASSET:-}" ]; then
+              printf '| Android | %s | 已签名，传到手机直接装（版本 %s，与 iOS 分开编号） |\n' \
+                "$(basename "$APK_ASSET")" "$ANDROID_VERSION"
+            else
+              printf '| Android | 本次未构建成功 | 见 Actions 里 Build Android APK 的日志 |\n'
+            fi
+            printf '\n### 本次变更\n\n'
             if [ -n "$PREV" ]; then
               printf '相对 %s：\n\n' "$PREV"
               git log --no-merges --pretty='- %s (%h)' "$PREV..$TAG"
@@ -396,17 +557,27 @@ jobs:
               printf '仓库里还没有上一个 ios-v* tag，列出最近 20 条提交：\n\n'
               git log --no-merges --pretty='- %s (%h)' -20 "$TAG"
             fi
-            printf '\n### 安装\n\n'
+            printf '\n### 安装（iPhone）\n\n'
             printf '1. 下载附件 %s\n' "$ASSET_FILE"
             printf '2. 用 SideStore / AltStore 打开该 IPA 安装\n'
             printf '3. 首次运行到 设置 → 通用 → VPN 与设备管理 信任开发者证书\n'
             printf '4. 装完重启一次 iPhone（桌面小组件与灵动岛要等系统重新扫描扩展）\n'
-            printf '5. 第一次播放会弹通知授权，选「允许」——实时活动依赖它\n\n'
-            printf '### 构建信息\n\n'
+            printf '5. 第一次播放会弹通知授权，选「允许」——实时活动依赖它\n'
+            if [ -n "${APK_ASSET:-}" ]; then
+              printf '\n### 安装（Android）\n\n'
+              printf '1. 下载附件 %s\n' "$(basename "$APK_ASSET")"
+              printf '2. 传到手机打开安装（仅 arm64-v8a，Android 7.0 以上一般都没问题）\n'
+              printf '3. 覆盖升级要求与上一版同一签名；签名不一致时必须先卸载旧版\n'
+            fi
+            printf '\n### 构建信息\n\n'
             printf '| 项 | 值 |\n|---|---|\n'
-            printf '| 版本 | %s |\n' "$VERSION"
+            printf '| iOS 版本 | %s |\n' "$VERSION"
             printf '| CFBundleVersion | %s |\n' "$BUILD_NUMBER"
-            printf '| SHA-256 | %s |\n' "$SHA256"
+            printf '| Android 版本 | %s |\n' "${ANDROID_VERSION:-本次未构建}"
+            printf '| IPA SHA-256 | %s |\n' "$SHA256"
+            if [ -n "${APK_ASSET:-}" ]; then
+              printf '| APK SHA-256 | %s |\n' "$APK_SHA256"
+            fi
             printf '| CI 运行 | %s/%s/actions/runs/%s |\n' \
               "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
           } > notes.md
@@ -420,20 +591,31 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.build-ios.outputs.version }}
           ASSET: ${{ steps.package.outputs.asset }}
+          APK_ASSET: ${{ steps.apk.outputs.asset }}
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF#refs/tags/}"
+          FILES=("$ASSET")
+          TITLE="栖弦 iOS $VERSION"
+          if [ -n "${APK_ASSET:-}" ] && [ -f "$APK_ASSET" ]; then
+            FILES+=("$APK_ASSET")
+            TITLE="栖弦 iOS $VERSION（含 Android 包）"
+          else
+            echo "::warning::本次没有安卓包，Release 只挂 IPA"
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG 已存在：覆盖附件与说明"
-            gh release upload "$TAG" "$ASSET" --clobber
-            gh release edit "$TAG" --title "栖弦 iOS $VERSION" --notes-file notes.md
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file notes.md
           else
-            echo "新建 Release $TAG"
-            gh release create "$TAG" "$ASSET" \
-              --title "栖弦 iOS $VERSION" \
+            echo "新建 Release $TAG（附件 ${#FILES[@]} 个）"
+            gh release create "$TAG" "${FILES[@]}" \
+              --title "$TITLE" \
               --notes-file notes.md \
               --verify-tag
           fi
           echo "### Release $TAG 已发布" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "附件：$(basename "$ASSET")（$(du -h "$ASSET" | cut -f1)）" >> "$GITHUB_STEP_SUMMARY"
+          for f in "${FILES[@]}"; do
+            echo "附件：$(basename "$f")（$(du -h "$f" | cut -f1)）" >> "$GITHUB_STEP_SUMMARY"
+          done

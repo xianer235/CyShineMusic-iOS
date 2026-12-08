@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # 一键发版：改版本号 → 提交 → 打 tag → 推送。编译、出 IPA、发 GitHub Release
 # 全部交给 CI（见 .github/workflows/ios-build.yml 末尾的 release 任务）。
+# 同一个 tag 还会并行构建安卓 APK（版本号取 tool/android_version.txt），
+# 两个包挂在同一个 Release 上。
 #
 # 用法：
 #   bash tool/release-ios.sh 2.0.11        # 改成 2.0.11 并发版
@@ -113,6 +115,7 @@ git push origin "refs/tags/$TAG"
 
 REPO="$(git remote get-url origin | sed -E 's#.*github\.com[:/]([^/]+/[^/.]+)(\.git)?#\1#')"
 printf '\n%s已推送 %s。%s\n' "$BOLD" "$TAG" "$RESET"
+printf 'CI 会同时构建 iOS 与安卓两个包，等两个都跑完 Release 里才有 APK。\n'
 if printf '%s' "$REPO" | grep -Eq '^[^/]+/[^/]+$'; then
   printf '构建与发版进度：https://github.com/%s/actions\n' "$REPO"
   printf '发好后的 Release：https://github.com/%s/releases/tag/%s\n' "$REPO" "$TAG"

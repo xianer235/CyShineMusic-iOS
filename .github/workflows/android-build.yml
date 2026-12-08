@@ -2,9 +2,13 @@ name: Android Build (APK)
 
 # 在 ubuntu runner 上编译安卓包。产物是**已签名**的 release APK，可以直接装手机。
 #
-# 触发方式：
-#   1) 手动 Run workflow（可选择分支）
-#   2) 推 `android-v2.0.17` 这类 tag → 构建成功自动发 GitHub Release（附 APK）
+# 这里只负责「单独出一个安卓包」，用于改完安卓代码后快速验证（产物在 Actions
+# 的 artifact 里，保留 14 天）。
+#
+# **发版不跑这个文件**：推 `ios-v*` tag 时，`ios-build.yml` 里的 Build Android APK
+# 任务会同时构建 APK，与 IPA 一起挂到同一个 GitHub Release。以前这里有个
+# `android-v*` tag 触发 + 自己发 Release 的路径，会导致同一个版本出现两个
+# Release 页面，已去掉 —— 发版只留一个入口。
 #
 # 签名：从仓库 Secrets 恢复 android/signing 下的两个文件（见 android/signing/README.md）：
 #   MAIN_KEYSTORE_BASE64 / MAIN_STORE_PASSWORD / MAIN_KEY_ALIAS / MAIN_KEY_PASSWORD
@@ -16,8 +20,6 @@ on:
         description: '要构建的分支或 tag'
         required: false
         default: ''
-  push:
-    tags: [ 'android-v*' ]
 
 env:
   # 必须与本地一致：Gradle 9.3.1+ 的最低要求是 Flutter 3.50，用老版本会直接构建失败。
@@ -36,18 +38,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.ref || github.ref }}
-
-      - name: Verify tag matches android_version.txt
-        if: startsWith(github.ref, 'refs/tags/android-v')
-        run: |
-          set -e
-          TAG_VERSION="${GITHUB_REF#refs/tags/android-v}"
-          FILE_VERSION="$(tr -d '[:space:]' < tool/android_version.txt)"
-          echo "tag: android-v$TAG_VERSION / tool/android_version.txt: $FILE_VERSION"
-          if [ "$TAG_VERSION" != "$FILE_VERSION" ]; then
-            echo "::error::tag 与 tool/android_version.txt 不一致，改好再推。"
-            exit 1
-          fi
 
       - name: Read version
         id: version
@@ -126,15 +116,13 @@ jobs:
           name: android-apk-${{ steps.version.outputs.name }}
           path: dist/*.apk
 
-      - name: Release
-        if: startsWith(github.ref, 'refs/tags/android-v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*.apk
-          name: 栖弦 Android ${{ steps.version.outputs.name }}
-          body: |
-            安卓安装包（arm64-v8a，已签名）。
-
-            直接下载 APK 传到手机安装即可。覆盖升级要求与上一版同一签名。
-          draft: false
-          prerelease: false
+      - name: Summary
+        run: |
+          {
+            echo "### 安卓包（未发 Release）"
+            echo ""
+            echo "产物：dist/CyShineMusic-${{ steps.version.outputs.name }}.apk"
+            echo ""
+            echo "要发版，请改 tool/ios_version.txt 后推 ios-v* tag ——"
+            echo "那会同时构建 IPA 与 APK，挂到同一个 Release 上。"
+          } >> "$GITHUB_STEP_SUMMARY"
