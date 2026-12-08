@@ -84,7 +84,7 @@ class _NasCollectionsPageState extends ConsumerState<NasCollectionsPage> {
       return GatewayNoticeCard(
         icon: Icons.lan_outlined,
         title: '还没有连接网关',
-        message: '集合存在 NAS 的 music-dl 里，要经过网关读取。',
+        message: '集合存在服务器的 music-dl 里，要经过网关读取。',
         actionLabel: '去设置网关',
         onAction: () => context.go('/settings/gateway'),
       );
@@ -253,7 +253,7 @@ class _NasCollectionSongsPageState
           .playQueue(
             items,
             startIndex: startIndex,
-            origin: widget.title.isEmpty ? 'NAS · 集合' : 'NAS · ${widget.title}',
+            origin: widget.title.isEmpty ? '服务器库 · 集合' : '服务器库 · ${widget.title}',
           );
     } on Object catch (error) {
       if (!mounted) return;

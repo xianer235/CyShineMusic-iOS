@@ -140,7 +140,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
-      for (final label in ['本机', 'NAS 库', '离线']) {
+      for (final label in ['本机', '服务器库', '离线']) {
         expect(find.text(label), findsOneWidget);
       }
       expect(

@@ -73,12 +73,12 @@ class SearchResultTile extends StatelessWidget {
       if (music.albumName.trim().isNotEmpty) music.albumName.trim(),
     ].join(' · ');
     final buttonTooltip = inNasLibrary
-        ? '已在 NAS 音乐库，点此选择其他下载方式'
+        ? '已在服务器库，点此选择其他下载方式'
         : done
         ? '已下载完成'
         : failed
         ? '重新选择音质下载'
-        : '选择存到 NAS 或手机';
+        : '选择存到服务器库或手机';
     final backgroundColor = selected
         ? scheme.primaryContainer.withValues(alpha: 0.24)
         : done
@@ -266,7 +266,7 @@ class _NasStoredBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
-        '已在 NAS',
+        '已在服务器库',
         style: TextStyle(
           color: scheme.onPrimaryContainer,
           fontSize: 10,

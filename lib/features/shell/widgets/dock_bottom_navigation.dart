@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/ui/liquid_glass.dart';
 import '../../../theme/app_motion.dart';
+import '../../player/active_lyric_line.dart';
 import '../../player/player_controller.dart';
 import '../../player/widgets/spinning_cover_art.dart';
 import '../player_pull_scope.dart';
@@ -448,6 +449,10 @@ class _DockPlayerStripState extends ConsumerState<_DockPlayerStrip> {
 
     final title = vm.track?.title ?? '暂无播放';
     final artist = vm.track?.artist.trim() ?? '';
+    final lyric = ref.watch(activeLyricLineProvider);
+    // 歌词只在**完全展开**时出现：展开↔收起的过渡里胶囊高度正在往 44 收，
+    // 多一行就会挤成溢出。收起成胶囊后按用户要求不显示歌词。
+    final showLyricLine = lyric != null && merge < 0.05;
 
     Widget labels({required bool showArtist}) => Column(
       mainAxisSize: MainAxisSize.min,
@@ -474,6 +479,22 @@ class _DockPlayerStripState extends ConsumerState<_DockPlayerStrip> {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: scheme.onSurfaceVariant,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w500,
+              height: 1.2,
+            ),
+          ),
+        ],
+        // 一行歌词，随当前播放位置换句；太长就省略号，不做滚动。
+        if (showArtist && showLyricLine) ...[
+          const SizedBox(height: 1),
+          Text(
+            lyric!,
+            key: const ValueKey('dock-lyric-line'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: scheme.primary.withValues(alpha: 0.92),
               fontSize: 10.5,
               fontWeight: FontWeight.w500,
               height: 1.2,

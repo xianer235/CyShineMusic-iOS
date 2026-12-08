@@ -892,7 +892,7 @@ void main() {
       expect(find.byType(BackdropFilter), findsNothing);
       expect(find.byTooltip('返回上一页'), findsNothing);
       expect(find.text('播放全部'), findsOneWidget);
-      expect(find.byTooltip('选择存到 NAS 或手机'), findsWidgets);
+      expect(find.byTooltip('选择存到服务器库或手机'), findsWidgets);
       await tester.tap(find.text('收藏歌单'));
       await tester.pumpAndSettle();
 

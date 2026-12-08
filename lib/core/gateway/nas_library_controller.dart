@@ -60,10 +60,10 @@ class NasLibraryController extends AsyncNotifier<NasLibraryIndex?> {
       // 界面退化成「没有已在 NAS 标记」，下载照常。
       await AppLogger.write(
         'nas-library',
-        '拉取 NAS 库索引失败(${error.kind.name}): ${error.message}',
+        '拉取服务器库索引失败(${error.kind.name}): ${error.message}',
       );
     } catch (error) {
-      await AppLogger.write('nas-library', '拉取 NAS 库索引异常: $error');
+      await AppLogger.write('nas-library', '拉取服务器库索引异常: $error');
     }
     return NasLibraryIndex.fromTracks(collected);
   }

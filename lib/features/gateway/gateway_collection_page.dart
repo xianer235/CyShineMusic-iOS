@@ -364,9 +364,9 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('全部存到 NAS'),
+        title: const Text('全部存到服务器库'),
         content: Text(
-          '把这个歌单的 $totalHint 首全部存到 NAS？\n\n提交后在 NAS 后台排队下载，可以离开这个页面。',
+          '把这个歌单的 $totalHint 首全部存到服务器库？\n\n提交后在服务器后台排队下载，可以离开这个页面。',
         ),
         actions: [
           TextButton(
@@ -537,7 +537,7 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
             : const Icon(Icons.download_for_offline_outlined, size: 19),
-        label: Text(_batchSaving ? '正在加入队列…' : '存 ${_selected.length} 首到 NAS'),
+        label: Text(_batchSaving ? '正在加入队列…' : '存 ${_selected.length} 首到服务器库'),
       ),
     );
   }
@@ -605,7 +605,7 @@ class _GatewayCollectionPageState extends ConsumerState<GatewayCollectionPage> {
           ),
           IconButton(
             key: const ValueKey('gateway-collection-save-all'),
-            tooltip: '全部存到 NAS',
+            tooltip: '全部存到服务器库',
             onPressed: _songs.isEmpty || _savingAll ? null : _saveAll,
             icon: _savingAll
                 ? const SizedBox.square(

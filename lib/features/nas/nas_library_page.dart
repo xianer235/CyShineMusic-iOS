@@ -131,6 +131,13 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
   bool _searchVisible = false;
   final FocusNode _searchFocusNode = FocusNode();
 
+  /// 多选：从曲库里挑若干首下到手机。
+  ///
+  /// 「整组下载」只解决「按歌手/专辑整块拿走」，想挑 20 首混着听时只能
+  /// 一首首点行尾图标；这里补的是这个缺口。
+  bool _selectionMode = false;
+  final Set<String> _selectedIds = <String>{};
+
   @override
   void initState() {
     super.initState();
@@ -297,6 +304,62 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
     );
   }
 
+  void _setSelectionMode(bool enabled) {
+    if (_selectionMode == enabled) return;
+    setState(() {
+      _selectionMode = enabled;
+      if (!enabled) _selectedIds.clear();
+    });
+  }
+
+  void _toggleSelection(NasTrack track) {
+    setState(() {
+      if (!_selectedIds.add(track.id)) _selectedIds.remove(track.id);
+    });
+  }
+
+  /// 已选曲目（按当前列表顺序，队列看起来才不会乱）。
+  List<NasTrack> get _selectedTracks =>
+      _tracks.where((track) => _selectedIds.contains(track.id)).toList();
+
+  Future<void> _enqueueSelected() async {
+    final tracks = _selectedTracks;
+    if (tracks.isEmpty) {
+      showAppToast(context, '请先选择要下载的歌曲', type: AppToastType.warning);
+      return;
+    }
+    final accepted = await ref.read(offlineDownloaderProvider).enqueue(tracks);
+    if (!mounted) return;
+    if (!accepted) {
+      showAppToast(context, '当前用的是蜂窝网络，已按设置跳过下载', type: AppToastType.warning);
+      return;
+    }
+    _setSelectionMode(false);
+    showAppToast(
+      context,
+      '已加入下载队列：${tracks.length} 首',
+      type: AppToastType.info,
+    );
+  }
+
+  /// 整库对比：只补手机上还没有的那部分。
+  Future<void> _openLibrarySync() async {
+    final started = await showDialog<int>(
+      context: context,
+      builder: (_) => const _LibrarySyncDialog(),
+    );
+    if (!mounted || started == null) return;
+    if (started < 0) {
+      showAppToast(context, '当前用的是蜂窝网络，已按设置跳过下载', type: AppToastType.warning);
+      return;
+    }
+    showAppToast(
+      context,
+      started == 0 ? '手机上已经是最新的了' : '已加入下载队列：$started 首',
+      type: started == 0 ? AppToastType.info : AppToastType.success,
+    );
+  }
+
   /// 让 NAS 重新扫描曲库。上游是异步任务，这里只能确认"已受理"。
   Future<void> _triggerReindex() async {
     final client = ref.read(gatewayClientProvider);
@@ -378,8 +441,8 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
             items,
             startIndex: startIndex,
             origin: _groupFilter == null
-                ? 'NAS · 曲库'
-                : 'NAS · ${_groupFilter!.name}',
+                ? '服务器库 · 曲库'
+                : '服务器库 · ${_groupFilter!.name}',
           );
     } on Object catch (error) {
       if (!mounted) return;
@@ -408,8 +471,8 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
             items,
             startIndex: 0,
             origin: _groupFilter == null
-                ? 'NAS · 曲库'
-                : 'NAS · ${_groupFilter!.name}',
+                ? '服务器库 · 曲库'
+                : '服务器库 · ${_groupFilter!.name}',
           );
     } on Object catch (error) {
       if (!mounted) return;
@@ -448,7 +511,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
       return GatewayNoticeCard(
         icon: Icons.lan_outlined,
         title: '还没有连接网关',
-        message: 'NAS 音乐库通过网关读取。填好网关地址和令牌，这里就会列出你存进 NAS 的歌。',
+        message: '服务器库通过网关读取。填好网关地址和令牌，这里就会列出你存进服务器库的歌。',
         actionLabel: '去设置网关',
         onAction: () => context.go('/settings/gateway'),
       );
@@ -464,13 +527,18 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
         scope: LibraryScope.nas,
         title: '歌曲',
         onSearch: _toggleSearch,
-        searchLabel: '搜索 NAS 曲库',
+        searchLabel: '搜索服务器库',
         menu: [
           LibraryMenuEntry(
             label: _reindexing ? '正在重新扫描' : '重新扫描曲库',
             icon: Icons.refresh_rounded,
             busy: _reindexing,
             onSelected: () => unawaited(_triggerReindex()),
+          ),
+          LibraryMenuEntry(
+            label: '同步到手机',
+            icon: Icons.sync_rounded,
+            onSelected: () => unawaited(_openLibrarySync()),
           ),
           LibraryMenuEntry(
             label: '集合',
@@ -512,12 +580,34 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
         if (showTracks)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
-            child: LibraryActionStrip(
-              count: _tracks.length,
-              meta: _summaryLabel,
-              onPlayAll: () => unawaited(_playVisible(shuffle: false)),
-              onShuffle: () => unawaited(_playVisible(shuffle: true)),
-            ),
+            child: _selectionMode
+                ? _NasSelectionBar(
+                    count: _selectedIds.length,
+                    bytes: _selectedTracks.fold<int>(
+                      0,
+                      (sum, track) => sum + (track.size ?? 0),
+                    ),
+                    onCancel: () => _setSelectionMode(false),
+                    onDownload: _enqueueSelected,
+                  )
+                : LibraryActionStrip(
+                    count: _tracks.length,
+                    meta: _summaryLabel,
+                    onPlayAll: () => unawaited(_playVisible(shuffle: false)),
+                    onShuffle: () => unawaited(_playVisible(shuffle: true)),
+                    // 多选入口：整组拿走之外，还想挑几首。
+                    buildActions: (compact) => [
+                      IconButton(
+                        key: const ValueKey('nas-selection-enter'),
+                        tooltip: '选择歌曲下载到手机',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _tracks.isEmpty
+                            ? null
+                            : () => _setSelectionMode(true),
+                        icon: const Icon(Icons.checklist_rounded, size: 20),
+                      ),
+                    ],
+                  ),
           ),
         if (_groupFilter != null)
           _GroupFilterBar(
@@ -557,7 +647,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
       return GatewayNoticeCard(
         icon: Icons.library_music_outlined,
         title: '还没有可聚合的曲目',
-        message: 'NAS 曲库还是空的。先在「探索全网」里存几首歌，再回来按歌手或专辑看。',
+        message: '服务器库还是空的。先在「探索全网」里存几首歌，再回来按歌手或专辑看。',
         actionLabel: '去探索全网',
         onAction: () => context.go('/gateway'),
       );
@@ -623,11 +713,11 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
         icon: Icons.library_music_outlined,
         title: filtered
             ? '这个${_groupFilter!.label}下没找到歌'
-            : (_query.isEmpty ? 'NAS 上还没有歌' : '没搜到'),
+            : (_query.isEmpty ? '服务器库里还没有歌' : '没搜到'),
         message: filtered
             ? '网关的搜索是模糊匹配，可能这条记录刚被重新扫描移除，返回分组列表再看看。'
             : (_query.isEmpty
-                  ? '在「探索全网」里搜到喜欢的歌，点右侧的下载图标就会存到 NAS，存好后出现在这里。'
+                  ? '在「探索全网」里搜到喜欢的歌，点右侧的下载图标就会存到服务器库，存好后出现在这里。'
                   : '换个关键词试试，比如只填歌名或只填歌手。'),
         actionLabel: filtered ? '返回分组列表' : (_query.isEmpty ? '去探索全网' : null),
         onAction: filtered
@@ -668,7 +758,11 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
               coverUrl: client?.coverUrl(track.coverPath),
               coverHeaders: client?.imageHeaders,
               playing: currentId == _playerTrackId(track.id),
-              onTap: () => _play(track),
+              selectionMode: _selectionMode,
+              selected: _selectedIds.contains(track.id),
+              onToggleSelected: () => _toggleSelection(track),
+              onTap: () =>
+                  _selectionMode ? _toggleSelection(track) : _play(track),
               onDeleted: () => unawaited(_load(reset: true)),
             );
           },
@@ -832,6 +926,9 @@ class _NasTrackRow extends ConsumerWidget {
     required this.playing,
     required this.onTap,
     required this.onDeleted,
+    this.selectionMode = false,
+    this.selected = false,
+    this.onToggleSelected,
   });
 
   final NasTrack track;
@@ -842,6 +939,10 @@ class _NasTrackRow extends ConsumerWidget {
 
   /// 删除成功后通知页面重新拉一次列表（网关那侧的缓存已经作废）。
   final VoidCallback onDeleted;
+
+  final bool selectionMode;
+  final bool selected;
+  final VoidCallback? onToggleSelected;
 
   Future<void> _download(BuildContext context, WidgetRef ref) async {
     final accepted = await ref.read(offlineDownloaderProvider).enqueue([track]);
@@ -882,9 +983,9 @@ class _NasTrackRow extends ConsumerWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('从 NAS 删除？'),
+        title: const Text('从服务器库删除？'),
         content: Text(
-          '「${track.title.isEmpty ? '(无标题)' : track.title}」的文件会从 NAS 磁盘上永久删除，无法恢复。\n\n'
+          '「${track.title.isEmpty ? '(无标题)' : track.title}」的文件会从服务器的磁盘上永久删除，无法恢复。\n\n'
           '歌单和收藏里的条目会保留，但会变成失效状态。',
         ),
         actions: [
@@ -910,11 +1011,7 @@ class _NasTrackRow extends ConsumerWidget {
     try {
       await client.deleteLibraryTrack(track.id);
       if (!context.mounted) return;
-      showAppToast(
-        context,
-        '已从 NAS 删除：${track.title}',
-        type: AppToastType.info,
-      );
+      showAppToast(context, '已从服务器库删除：${track.title}', type: AppToastType.info);
       onDeleted();
     } on GatewayException catch (error) {
       if (!context.mounted) return;
@@ -941,65 +1038,86 @@ class _NasTrackRow extends ConsumerWidget {
       cover: _Cover(url: coverUrl, headers: coverHeaders),
       title: track.title.isEmpty ? '(无标题)' : track.title,
       subtitle: saved ? '$subtitle · 已离线' : subtitle,
-      leadingIndicator: playing ? const PlayingEqualizer(active: true) : null,
+      leadingIndicator: playing && !selectionMode
+          ? const PlayingEqualizer(active: true)
+          : null,
       playing: playing,
+      selected: selected,
+      // 多选态：封面左边让出一个勾选框，点整行就是勾选。
+      leading: selectionMode
+          ? TrackRowCheckbox(
+              key: ValueKey('nas-select-$key'),
+              selected: selected,
+              onChanged: onToggleSelected,
+            )
+          : null,
       onTap: onTap,
-      onLongPress: () => unawaited(_showActions(context, ref)),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            track.intervalLabel ?? '',
-            style: Theme.of(
-              context,
-            ).textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
-          ),
-          const SizedBox(width: 8),
-          SizedBox.square(
-            dimension: 40,
-            child: switch ((progress, saved, failed, queued)) {
-              (final double value, _, _, _) => Padding(
-                padding: const EdgeInsets.all(11),
-                child: CircularProgressIndicator(
-                  value: value <= 0 ? null : value,
-                  strokeWidth: 2.2,
-                ),
+      onLongPress: selectionMode
+          ? onToggleSelected
+          : () => unawaited(_showActions(context, ref)),
+      trailing: selectionMode
+          ? null
+          : TrackRowTrailingSwitcher(
+              child: Row(
+                key: const ValueKey('nas-track-actions'),
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    track.intervalLabel ?? '',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  SizedBox.square(
+                    dimension: 40,
+                    child: switch ((progress, saved, failed, queued)) {
+                      (final double value, _, _, _) => Padding(
+                        padding: const EdgeInsets.all(11),
+                        child: CircularProgressIndicator(
+                          value: value <= 0 ? null : value,
+                          strokeWidth: 2.2,
+                        ),
+                      ),
+                      (_, true, _, _) => Icon(
+                        Icons.offline_pin_rounded,
+                        size: 20,
+                        color: scheme.primary,
+                      ),
+                      (_, _, true, _) => IconButton(
+                        key: ValueKey('nas-offline-retry-$key'),
+                        tooltip: '上次没下完，点这里重试',
+                        onPressed: () => _download(context, ref),
+                        icon: Icon(
+                          Icons.error_outline_rounded,
+                          size: 20,
+                          color: scheme.error,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      (_, _, _, true) => Tooltip(
+                        message: '已排队，等待下载',
+                        child: Icon(
+                          Icons.schedule_rounded,
+                          size: 20,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      _ => IconButton(
+                        key: ValueKey('nas-offline-$key'),
+                        tooltip: '存到手机（离线听）',
+                        onPressed: () => _download(context, ref),
+                        icon: const Icon(
+                          Icons.download_for_offline_outlined,
+                          size: 21,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    },
+                  ),
+                ],
               ),
-              (_, true, _, _) => Icon(
-                Icons.offline_pin_rounded,
-                size: 20,
-                color: scheme.primary,
-              ),
-              (_, _, true, _) => IconButton(
-                key: ValueKey('nas-offline-retry-$key'),
-                tooltip: '上次没下完，点这里重试',
-                onPressed: () => _download(context, ref),
-                icon: Icon(
-                  Icons.error_outline_rounded,
-                  size: 20,
-                  color: scheme.error,
-                ),
-                visualDensity: VisualDensity.compact,
-              ),
-              (_, _, _, true) => Tooltip(
-                message: '已排队，等待下载',
-                child: Icon(
-                  Icons.schedule_rounded,
-                  size: 20,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-              _ => IconButton(
-                key: ValueKey('nas-offline-$key'),
-                tooltip: '存到手机（离线听）',
-                onPressed: () => _download(context, ref),
-                icon: const Icon(Icons.download_for_offline_outlined, size: 21),
-                visualDensity: VisualDensity.compact,
-              ),
-            },
-          ),
-        ],
-      ),
+            ),
     );
   }
 }
@@ -1044,6 +1162,270 @@ class _Cover extends StatelessWidget {
         placeholder: (_, _) => placeholder,
         errorWidget: (_, _, _) => placeholder,
       ),
+    );
+  }
+}
+
+/// 多选态的操作条：与 [LibraryActionStrip] 同高同位置，切换时列表不跳。
+class _NasSelectionBar extends StatelessWidget {
+  const _NasSelectionBar({
+    required this.count,
+    required this.bytes,
+    required this.onCancel,
+    required this.onDownload,
+  });
+
+  final int count;
+  final int bytes;
+  final VoidCallback onCancel;
+  final VoidCallback onDownload;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      key: const ValueKey('nas-selection-bar'),
+      height: LibraryActionStrip.height,
+      child: Row(
+        children: [
+          TextButton(
+            key: const ValueKey('nas-selection-cancel'),
+            onPressed: onCancel,
+            child: const Text('取消'),
+          ),
+          const SizedBox(width: 2),
+          Expanded(
+            child: Text(
+              count == 0
+                  ? '点歌曲勾选，可多选'
+                  : '已选 $count 首${bytes > 0 ? ' · 约 ${_sizeLabel(bytes)}' : ''}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(
+                context,
+              ).textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ),
+          const SizedBox(width: 8),
+          FilledButton.icon(
+            key: const ValueKey('nas-selection-download'),
+            onPressed: count == 0 ? null : onDownload,
+            icon: const Icon(Icons.download_for_offline_outlined, size: 19),
+            label: const Text('下载到手机'),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, LibraryActionStrip.controlHeight),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              shape: const StadiumBorder(),
+              textStyle: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _sizeLabel(int bytes) {
+  if (bytes <= 0) return '';
+  final mb = bytes / (1024 * 1024);
+  if (mb >= 1024) return '${(mb / 1024).toStringAsFixed(1)} GB';
+  return '${mb.toStringAsFixed(mb >= 10 ? 0 : 1)} MB';
+}
+
+/// 「同步到手机」：拉一遍全量曲库，和离线索引做差集，只补缺的那部分。
+///
+/// 为什么不做成一键「全部重下」：两万多首、无损一首几十兆，整库可能是几十
+/// GB，NAS 也只有一核；而且大部分其实已经在手机上。先算清楚要下多少、
+/// 占多少空间，用户确认后再排队。
+///
+/// 判断「已离线」不只看 id 在不在索引里：索引记的字节数和云端对不上时，
+/// 说明是半截文件或库里换过源文件，一并重下。
+class _LibrarySyncDialog extends ConsumerStatefulWidget {
+  const _LibrarySyncDialog();
+
+  @override
+  ConsumerState<_LibrarySyncDialog> createState() => _LibrarySyncDialogState();
+}
+
+class _LibrarySyncDialogState extends ConsumerState<_LibrarySyncDialog> {
+  static const int _pageSize = 500;
+
+  /// 上游没给文件大小时按这个估，宁可估高一点。
+  static const int _assumedBytes = 8 * 1024 * 1024;
+
+  bool _scanning = true;
+  String? _error;
+  int _scanned = 0;
+  int _libraryTotal = 0;
+  List<NasTrack> _missing = const <NasTrack>[];
+  bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_scan());
+  }
+
+  Future<void> _scan() async {
+    final client = ref.read(gatewayClientProvider);
+    if (client == null) {
+      setState(() {
+        _scanning = false;
+        _error = '还没配置网关，读不到服务器库';
+      });
+      return;
+    }
+    final existing = <String, OfflineEntry>{
+      for (final entry in ref.read(offlineStoreProvider)) entry.key: entry,
+    };
+    final missing = <NasTrack>[];
+    var offset = 0;
+    try {
+      while (true) {
+        final page = await client.libraryTracks(
+          offset: offset,
+          limit: _pageSize,
+        );
+        for (final track in page.tracks) {
+          final entry = existing[offlineKey('nas', track.id)];
+          if (entry == null) {
+            missing.add(track);
+            continue;
+          }
+          final size = track.size;
+          if (size != null &&
+              size > 0 &&
+              entry.bytes > 0 &&
+              entry.bytes != size) {
+            missing.add(track);
+          }
+        }
+        offset += page.tracks.length;
+        if (!mounted) return;
+        setState(() {
+          _scanned = offset;
+          _libraryTotal = page.total;
+        });
+        if (!page.hasMore || page.tracks.isEmpty) break;
+      }
+      if (!mounted) return;
+      setState(() {
+        _missing = missing;
+        _scanning = false;
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _scanning = false;
+        _error = '$error';
+      });
+    }
+  }
+
+  Future<void> _start() async {
+    if (_missing.isEmpty) {
+      Navigator.of(context).pop(0);
+      return;
+    }
+    setState(() => _submitting = true);
+    final accepted = await ref
+        .read(offlineDownloaderProvider)
+        .enqueue(_missing);
+    if (!mounted) return;
+    Navigator.of(context).pop(accepted ? _missing.length : -1);
+  }
+
+  int get _missingBytes => _missing.fold<int>(
+    0,
+    (sum, track) => sum + (track.size ?? _assumedBytes),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    Widget content;
+    if (_scanning) {
+      content = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          LinearProgressIndicator(
+            value: _libraryTotal > 0 ? _scanned / _libraryTotal : null,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            _libraryTotal > 0
+                ? '正在对比：已读 $_scanned / $_libraryTotal 首'
+                : '正在对比：已读 $_scanned 首',
+            style: text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '曲库大时要十几秒，先读完再算差集。',
+            style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ],
+      );
+    } else if (_error != null) {
+      content = Text('对比失败：$_error');
+    } else if (_missing.isEmpty) {
+      content = Text(
+        '服务器库 $_libraryTotal 首都已经在手机上了，不用再下。',
+        style: text.bodyMedium,
+      );
+    } else {
+      final offlineCount = _libraryTotal - _missing.length;
+      content = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '服务器库 $_libraryTotal 首，手机上已有 $offlineCount 首。',
+            style: text.bodyMedium,
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '还要下载 ${_missing.length} 首，约 ${_sizeLabel(_missingBytes)}。',
+            style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '按现有队列一首一首下，可以随时在下载条上暂停；中途用蜂窝网络会被「仅 Wi-Fi 下载」拦住。',
+            style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ],
+      );
+    }
+
+    return AlertDialog(
+      title: const Text('同步到手机'),
+      content: content,
+      actions: _scanning
+          ? [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('取消'),
+              ),
+            ]
+          : [
+              TextButton(
+                onPressed: _submitting
+                    ? null
+                    : () => Navigator.of(context).pop(),
+                child: Text(_missing.isEmpty || _error != null ? '知道了' : '取消'),
+              ),
+              if (_error == null && _missing.isNotEmpty)
+                FilledButton(
+                  key: const ValueKey('nas-sync-start'),
+                  onPressed: _submitting ? null : _start,
+                  child: Text(_submitting ? '正在加入…' : '开始下载'),
+                ),
+            ],
     );
   }
 }

@@ -101,7 +101,7 @@ class DownloadNotificationService {
       await _plugin.show(
         id: taskId.hashCode & 0x7fffffff,
         title: '下载完成',
-        body: '已存入 NAS：$name',
+        body: '已存入服务器库：$name',
         notificationDetails: details,
       );
     } catch (error) {

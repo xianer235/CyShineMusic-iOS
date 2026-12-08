@@ -57,7 +57,7 @@ class NewLibraryStrip extends ConsumerWidget {
               ),
               const SizedBox(width: 8),
               Text(
-                '刚存进 NAS 的 ${tracks.length} 首',
+                '刚存进服务器库的 ${tracks.length} 首',
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
@@ -123,7 +123,7 @@ class NewLibraryStrip extends ConsumerWidget {
     try {
       await ref
           .read(playerControllerProvider.notifier)
-          .playQueue(items, startIndex: startIndex, origin: 'NAS · 新入库');
+          .playQueue(items, startIndex: startIndex, origin: '服务器库 · 新入库');
     } on Object catch (error) {
       if (context.mounted) {
         showAppToast(context, '$error', type: AppToastType.error);

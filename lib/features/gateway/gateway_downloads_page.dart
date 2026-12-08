@@ -163,7 +163,7 @@ class _GatewayDownloadsPageState extends ConsumerState<GatewayDownloadsPage> {
       return GatewayNoticeCard(
         icon: Icons.lan_outlined,
         title: '还没有连接网关',
-        message: '存歌队列在 NAS 上跑，要经过网关查看。',
+        message: '存歌队列在服务器上跑，要经过网关查看。',
         actionLabel: '去设置网关',
         onAction: () => context.go('/settings/gateway'),
       );
@@ -249,7 +249,7 @@ class _GatewayDownloadsPageState extends ConsumerState<GatewayDownloadsPage> {
   };
 
   String _emptyMessage(bool queueEmpty) {
-    if (queueEmpty) return '在探索页或歌单详情里点「存到 NAS」，任务就会出现在这里。';
+    if (queueEmpty) return '在探索页或歌单详情里点「存到服务器库」，任务就会出现在这里。';
     return switch (_currentBucket) {
       DownloadBucket.running => '队列现在是空的，切到「已完成」看看存好了哪些。',
       DownloadBucket.completed => '任务跑完之后会出现在这里。',

@@ -231,7 +231,7 @@ class GatewayTrackTile extends StatelessWidget {
                     icon: const Icon(Icons.more_horiz_rounded, size: 21),
                   ),
                 IconButton(
-                  tooltip: '存到 NAS',
+                  tooltip: '存到服务器库',
                   visualDensity: VisualDensity.compact,
                   onPressed: saving ? null : onSave,
                   icon: saving
@@ -437,7 +437,7 @@ String gatewaySourceLabel(String source) {
     'kugou' => '酷狗',
     'kuwo' => '酷我',
     'migu' => '咪咕',
-    'local' || 'nas' => 'NAS',
+    'local' || 'nas' => '服务器库',
     _ => source.isEmpty ? '未知平台' : source,
   };
 }

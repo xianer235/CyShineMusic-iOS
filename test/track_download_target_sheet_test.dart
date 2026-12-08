@@ -13,7 +13,7 @@ import 'package:cy_shine_music/core/models/music_info.dart';
 import 'package:cy_shine_music/features/downloads/track_download_target_sheet.dart';
 
 void main() {
-  testWidgets('已配网关时下载按钮问「NAS / 手机」两个去处', (tester) async {
+  testWidgets('已配网关时下载按钮问「服务器库 / 手机」两个去处', (tester) async {
     await tester.pumpWidget(_app(_music('夜曲', '周杰伦', '3:45'), seed: const []));
     // 索引是异步加载的，等它落地后再点下载。
     await tester.pump();
@@ -21,7 +21,7 @@ void main() {
     await tester.tap(find.text('下载'));
     await tester.pumpAndSettle();
 
-    expect(find.text('存到 NAS'), findsOneWidget);
+    expect(find.text('存到服务器库'), findsOneWidget);
     expect(find.text('存到手机'), findsOneWidget);
     expect(
       tester
@@ -33,7 +33,7 @@ void main() {
     );
   });
 
-  testWidgets('NAS 库里已有的歌：NAS 一项置灰并说明原因', (tester) async {
+  testWidgets('服务器库里已有的歌：服务器库一项置灰并说明原因', (tester) async {
     await tester.pumpWidget(
       _app(
         _music('夜曲', '周杰伦', '3:45'),
@@ -53,8 +53,8 @@ void main() {
     await tester.tap(find.text('下载'));
     await tester.pumpAndSettle();
 
-    expect(find.text('已在 NAS 音乐库'), findsOneWidget);
-    expect(find.text('存到 NAS'), findsNothing);
+    expect(find.text('已在服务器库'), findsOneWidget);
+    expect(find.text('存到服务器库'), findsNothing);
     expect(
       tester
           .widget<ListTile>(

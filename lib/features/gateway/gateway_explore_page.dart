@@ -442,7 +442,7 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
       return GatewayNoticeCard(
         icon: Icons.lan_outlined,
         title: '还没有连接网关',
-        message: '探索全网要经过网关查 music-dl。填好地址和令牌后，这里就能搜歌、看榜单，并一键存到 NAS。',
+        message: '探索全网要经过网关查 music-dl。填好地址和令牌后，这里就能搜歌、看榜单，并一键存到服务器库。',
         actionLabel: '去设置网关',
         onAction: () => context.go('/settings/gateway'),
       );
@@ -515,7 +515,7 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
             : const Icon(Icons.download_for_offline_outlined, size: 19),
-        label: Text(_batchSaving ? '正在加入队列…' : '存 ${_selected.length} 首到 NAS'),
+        label: Text(_batchSaving ? '正在加入队列…' : '存 ${_selected.length} 首到服务器库'),
       ),
     );
   }
@@ -690,44 +690,58 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
   }
 
   Widget _buildFilterRow() {
+    final scheme = Theme.of(context).colorScheme;
     return SizedBox(
       height: 40,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: Row(
         children: [
-          for (final source in _sources)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 3),
-              child: ChoiceChip(
-                label: Text(source.label),
-                selected: _source == source,
-                visualDensity: VisualDensity.compact,
-                labelStyle: Theme.of(context).textTheme.labelMedium,
-                onSelected: (_) {
-                  if (_source == source) return;
-                  setState(() {
-                    _source = source;
-                    _clearSelectionState();
-                  });
-                  if (_query.isNotEmpty) unawaited(_search(reset: true));
-                },
-              ),
+          Expanded(
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.only(left: 14),
+              children: [
+                for (final source in _sources)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: ChoiceChip(
+                      label: Text(source.label),
+                      selected: _source == source,
+                      visualDensity: VisualDensity.compact,
+                      labelStyle: Theme.of(context).textTheme.labelMedium,
+                      onSelected: (_) {
+                        if (_source == source) return;
+                        setState(() {
+                          _source = source;
+                          _clearSelectionState();
+                        });
+                        if (_query.isNotEmpty) unawaited(_search(reset: true));
+                      },
+                    ),
+                  ),
+              ],
             ),
-          // 分类不是搜索源，用分隔线和一列「分类」把它和平台区分开：
-          // 左边是「在哪个平台搜」，右边是「不搜，逛分类」。
+          ),
+          // 「分类」固定在右侧，不跟着平台横滑。
+          //
+          // 以前它接在 chip 列表末尾，屏宽不够时被五个平台挤到屏幕外——
+          // 用户既看不见、也想不到要往右滑，等于没有入口。
           Container(
             width: 1,
             height: 18,
-            margin: const EdgeInsets.symmetric(horizontal: 8),
-            color: Theme.of(context).colorScheme.outlineVariant,
+            margin: const EdgeInsets.only(left: 6, right: 8),
+            color: scheme.outlineVariant,
           ),
-          ActionChip(
-            avatar: const Icon(Icons.grid_view_rounded, size: 15),
-            label: const Text('分类'),
-            visualDensity: VisualDensity.compact,
-            labelStyle: Theme.of(context).textTheme.labelMedium,
-            onPressed: () => context.go('/gateway/categories'),
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: ActionChip(
+              key: const ValueKey('gateway-categories-entry'),
+              avatar: const Icon(Icons.grid_view_rounded, size: 15),
+              label: const Text('分类'),
+              visualDensity: VisualDensity.compact,
+              labelStyle: Theme.of(context).textTheme.labelMedium,
+              tooltip: '按平台逛歌单分类',
+              onPressed: () => context.go('/gateway/categories'),
+            ),
           ),
         ],
       ),
@@ -977,7 +991,7 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
               child: Text(
-                '点右侧按钮把单曲存到 NAS；搜索结果里长按曲目可多选批量存；歌单详情里能整单入库。',
+                '点右侧按钮把单曲存到服务器库；搜索结果里长按曲目可多选批量存；歌单详情里能整单入库。',
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),

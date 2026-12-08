@@ -115,8 +115,8 @@ class _GatewayTrackMenuSheet extends StatelessWidget {
               icon: saving
                   ? Icons.downloading_rounded
                   : Icons.download_for_offline_outlined,
-              title: saving ? '正在加入存歌队列' : '存到 NAS',
-              subtitle: '加入存歌队列，由网关下载到 NAS',
+              title: saving ? '正在加入存歌队列' : '存到服务器库',
+              subtitle: '加入存歌队列，由网关下载到服务器',
               enabled: !saving,
               onTap: () =>
                   Navigator.of(context).pop(_GatewayTrackAction.save),

@@ -17,7 +17,7 @@ class LibraryScopeSwitch extends StatelessWidget {
 
   static const _segments = <(LibraryScope, String, IconData)>[
     (LibraryScope.local, '本机', Icons.phone_iphone_rounded),
-    (LibraryScope.nas, 'NAS 库', Icons.lan_outlined),
+    (LibraryScope.nas, '服务器库', Icons.lan_outlined),
     (LibraryScope.offline, '离线', Icons.offline_pin_outlined),
   ];
 

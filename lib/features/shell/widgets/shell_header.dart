@@ -114,7 +114,7 @@ class ShellHeader extends ConsumerWidget {
     if (location == '/playlists/import') return '导入歌单';
     if (location.startsWith('/playlists/')) return '歌单详情';
     if (location == '/songs/search') return '搜索本地歌曲';
-    if (location == '/nas') return 'NAS 音乐库';
+    if (location == '/nas') return '服务器库';
     if (location == '/offline') return '离线音乐';
     if (location == '/nas/collections') return '集合';
     if (location.startsWith('/nas/collections/')) return '集合曲目';

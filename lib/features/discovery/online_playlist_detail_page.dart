@@ -178,7 +178,7 @@ class _OnlinePlaylistDetailPageState
     if (alreadyInNas == musics.length) {
       showAppToast(
         context,
-        '这 ${musics.length} 首都已经在 NAS 音乐库里了',
+        '这 ${musics.length} 首都已经在服务器库里了',
         type: AppToastType.info,
       );
       return;
@@ -186,11 +186,11 @@ class _OnlinePlaylistDetailPageState
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('全部存到 NAS'),
+        title: const Text('全部存到服务器库'),
         content: Text(
           '把 ${musics.length} 首加入存歌队列？由网关在后台下载，'
           '可在「存歌队列」查看进度。'
-          '${alreadyInNas > 0 ? '\n\n其中 $alreadyInNas 首已经在 NAS 音乐库里，会自动跳过。' : ''}',
+          '${alreadyInNas > 0 ? '\n\n其中 $alreadyInNas 首已经在服务器库里，会自动跳过。' : ''}',
         ),
         actions: [
           TextButton(
@@ -232,7 +232,7 @@ class _OnlinePlaylistDetailPageState
       if (mounted) {
         showAppToast(
           context,
-          '这 ${alreadyInNas.length} 首都已经在 NAS 音乐库里了',
+          '这 ${alreadyInNas.length} 首都已经在服务器库里了',
           type: AppToastType.info,
         );
       }
@@ -274,7 +274,7 @@ class _OnlinePlaylistDetailPageState
         accepted > 0
             ? '已加入队列 $accepted 首'
                   '${skippedTotal > 0 ? '，跳过 $skippedTotal 首' : ''}'
-            : '这些歌都已在 NAS 音乐库或存歌队列里',
+            : '这些歌都已在服务器库或存歌队列里',
         type: accepted > 0 ? AppToastType.success : AppToastType.info,
       );
       return true;
@@ -746,7 +746,7 @@ class _OnlinePlaylistDetailPageState
                   Expanded(
                     child: Text(
                       alreadyInNas > 0
-                          ? '已选 $count 首 · $alreadyInNas 首已在 NAS'
+                          ? '已选 $count 首 · $alreadyInNas 首已在服务器库'
                           : '已选 $count 首',
                       textAlign: TextAlign.center,
                       maxLines: 1,
@@ -778,7 +778,7 @@ class _OnlinePlaylistDetailPageState
                           Icons.download_for_offline_outlined,
                           size: 19,
                         ),
-                        label: const Text('存到 NAS'),
+                        label: const Text('存到服务器库'),
                       ),
                     ),
                     const SizedBox(width: 10),

@@ -53,8 +53,22 @@ void main() {
     expect(find.text('最近搜索'), findsNothing);
   });
 
-  testWidgets('上游解析失败（424）时提示更新网关，而不是笼统的搜索失败', (tester) async {
-    final client = _FakeGatewayClient(upstreamParseFailed: true);
+  testWidgets('分类入口固定在筛选行右侧，首屏就看得见', (tester) async {
+    await _pumpPage(tester, _FakeGatewayClient());
+
+    final entry = find.byKey(const ValueKey('gateway-categories-entry'));
+    expect(entry, findsOneWidget);
+
+    // 它以前接在平台 chip 的横滑列表末尾，五个平台一挤就被推到屏幕外——
+    // 用户既看不见也想不到要滑。这里连位置一起守住：必须整个落在屏内。
+    final rect = tester.getRect(entry);
+    final screenWidth =
+        tester.view.physicalSize.width / tester.view.devicePixelRatio;
+    expect(rect.left, greaterThan(0));
+    expect(rect.right, lessThanOrEqualTo(screenWidth));
+  });
+
+  testWidgets('上游解析失败（424）时提示更新网关，而不是笼统的搜索失败', (tester) async {    final client = _FakeGatewayClient(upstreamParseFailed: true);
     await _pumpPage(tester, client);
 
     await tester.enterText(find.byType(TextField), '测试歌曲');

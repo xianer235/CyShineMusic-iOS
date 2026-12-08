@@ -663,7 +663,7 @@ class GatewayClient {
     if (status == 404) {
       throw const GatewayException(
         GatewayErrorKind.notFound,
-        'NAS 上找不到这首歌，可能已经被删掉了',
+        '服务器上找不到这首歌，可能已经被删掉了',
         statusCode: 404,
       );
     }
@@ -811,7 +811,7 @@ class GatewayClient {
       case DioExceptionType.receiveTimeout:
         return const GatewayException(
           GatewayErrorKind.network,
-          '连接网关超时，检查网络或 NAS 是否在线',
+          '连接网关超时，检查网络或服务器是否在线',
         );
       case DioExceptionType.connectionError:
         return const GatewayException(

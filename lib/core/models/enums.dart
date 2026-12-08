@@ -11,7 +11,7 @@ enum MusicSource {
   /// 它不是第三方平台：不走 JS 音源脚本，也没有榜单/歌单首页，
   /// 播放地址由网关直接签发。放在这里是为了复用播放器的
   /// 「来源徽标 / 换源 / 预检」等既有能力。
-  nas('nas', 'NAS');
+  nas('nas', '服务器库');
 
   const MusicSource(this.code, this.label);
   final String code;

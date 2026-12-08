@@ -85,7 +85,7 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
         title: const Text('删除全部离线文件'),
         content: Text(
           '从手机删除 ${entries.length} 首（约 ${formatBytes(totalBytes)}）？'
-          'NAS 上的原文件不受影响，之后可以重新下载。',
+          '服务器上的原文件不受影响，之后可以重新下载。',
         ),
         actions: [
           TextButton(
@@ -221,9 +221,9 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
                   icon: Icons.download_done_rounded,
                   title: '还没有离线音乐',
                   message:
-                      '在「NAS 库」里点歌曲右侧的下载按钮，就会存到手机；'
+                      '在「服务器库」里点歌曲右侧的下载按钮，就会存到手机；'
                       '存好后这里能看到占用空间，断网也能直接播放。',
-                  actionLabel: '去 NAS 库',
+                  actionLabel: '去服务器库',
                   onAction: () => context.go('/nas'),
                   bottomInset: ShellBottomArea.contentPadding(context, 108),
                 )
@@ -292,7 +292,7 @@ class _OfflineRow extends ConsumerWidget {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('删除离线文件'),
-        content: Text('从手机删除《${entry.title}》？NAS 上的原文件不受影响。'),
+        content: Text('从手机删除《${entry.title}》？服务器上的原文件不受影响。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),

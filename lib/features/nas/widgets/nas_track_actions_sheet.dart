@@ -79,7 +79,7 @@ class _NasTrackActionsSheet extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(
-              subtitle.isEmpty ? 'NAS 曲库' : '$subtitle · NAS 曲库',
+              subtitle.isEmpty ? '服务器库' : '$subtitle · 服务器库',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(
@@ -119,7 +119,7 @@ class _NasTrackActionsSheet extends StatelessWidget {
               contentPadding: const EdgeInsets.symmetric(horizontal: 4),
               leading: Icon(Icons.delete_forever_rounded, color: scheme.error),
               title: Text(
-                '从 NAS 删除',
+                '从服务器库删除',
                 style: TextStyle(
                   color: scheme.error,
                   fontWeight: FontWeight.w600,

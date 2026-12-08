@@ -83,7 +83,7 @@ Future<void> _saveToNas(
     if (!context.mounted) return;
     showAppToast(
       context,
-      result.accepted > 0 ? '已加入 NAS 存歌队列' : '这首歌已经在 NAS 音乐库里了',
+      result.accepted > 0 ? '已加入服务器库的存歌队列' : '这首歌已经在服务器库里了',
       type: result.accepted > 0 ? AppToastType.success : AppToastType.info,
     );
   } on GatewayException catch (error) {
@@ -145,10 +145,10 @@ class _DownloadTargetSheet extends StatelessWidget {
             icon: inNasLibrary
                 ? Icons.cloud_done_outlined
                 : Icons.cloud_download_outlined,
-            title: inNasLibrary ? '已在 NAS 音乐库' : '存到 NAS',
+            title: inNasLibrary ? '已在服务器库' : '存到服务器库',
             subtitle: inNasLibrary
                 ? '库里已经有这首歌，不用再存一次；可以改存到手机离线听'
-                : '在 NAS 后台排队下载，文件留在 NAS，不占手机空间',
+                : '在服务器后台排队下载，文件留在服务器，不占手机空间',
             // 已存在时禁用，避免把同一首歌再提交一遍队列。
             enabled: !inNasLibrary,
             onTap: () => Navigator.of(context).pop(_DownloadTarget.nas),

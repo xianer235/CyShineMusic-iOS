@@ -105,7 +105,7 @@ class PlaylistDetailActions extends StatelessWidget {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.cloud_upload_outlined),
-                  label: const Text('全部存 NAS'),
+                  label: const Text('全部存入服务器库'),
                 ),
               );
               // 极窄（宽屏分栏 ~308px 的左列）：每个按钮占整行。

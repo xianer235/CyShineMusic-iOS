@@ -36,7 +36,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('七里香'), findsOneWidget);
-    expect(find.text('从 NAS 删除'), findsOneWidget);
+    expect(find.text('从服务器库删除'), findsOneWidget);
     // 危险操作必须写明后果，避免和「从列表移除」混淆。
     expect(find.text('删除磁盘上的文件，不可恢复'), findsOneWidget);
 

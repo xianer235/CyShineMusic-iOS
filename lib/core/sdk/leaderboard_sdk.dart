@@ -115,7 +115,7 @@ class LeaderboardSdk {
         load: jsonLoader ?? SdkHttp.getJson,
       ),
       MusicSource.all => throw Exception('排行榜不支持“全部”音源'),
-      MusicSource.nas => throw Exception('排行榜不支持 NAS 音乐库'),
+      MusicSource.nas => throw Exception('排行榜不支持服务器库'),
     };
   }
 

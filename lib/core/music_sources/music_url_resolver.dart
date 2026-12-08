@@ -28,7 +28,7 @@ const String kGatewaySourceRecordId = 'musicdl-gateway';
 /// 来源徽标、音质选择等既有能力都不需要为 NAS 写特例。
 final MusicSourceRecord _nasSourceRecord = MusicSourceRecord(
   id: kNasSourceRecordId,
-  name: 'NAS 音乐库',
+  name: '服务器库',
   description: '经网关直连 music-dl 的本地文件',
   author: 'musicdl-gateway',
   homepage: '',
@@ -44,7 +44,7 @@ final MusicSourceRecord _nasSourceRecord = MusicSourceRecord(
 /// 配了网关之后，五个在线平台也走网关取播放地址（网关负责预检与换源）。
 ///
 /// 单独起一条记录是为了让失败提示说人话：在线曲目失败了不该显示
-/// "NAS 音乐库"，那会让人以为播的是本地文件。
+/// "服务器库"，那会让人以为播的是本地文件。
 final MusicSourceRecord _gatewaySourceRecord = MusicSourceRecord(
   id: kGatewaySourceRecordId,
   name: 'music-dl 网关',

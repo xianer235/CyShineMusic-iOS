@@ -136,7 +136,7 @@ class SettingsPage extends ConsumerWidget {
                                   .watch(gatewayConfigProvider)
                                   .when(
                                     data: (config) => config.isConfigured
-                                        ? 'NAS 网关 · 搜索与播放都经 NAS 上的 music-dl'
+                                        ? '音乐网关 · 搜索与播放都经由服务器上的 music-dl'
                                         : '手机直连 · 五个平台各自请求，播放地址由音源脚本解析',
                                     loading: () => '正在读取配置',
                                     error: (_, _) => '配置读取失败',
@@ -153,7 +153,7 @@ class SettingsPage extends ConsumerWidget {
                                   .when(
                                     data: (config) => config.isConfigured
                                         ? config.baseUrl
-                                        : '未配置，NAS 音乐库不可用',
+                                        : '未配置，服务器库不可用',
                                     loading: () => '正在读取配置',
                                     error: (_, _) => '配置读取失败',
                                   ),
@@ -327,9 +327,9 @@ class SettingsPage extends ConsumerWidget {
                             SettingsSwitchAction(
                               key: const ValueKey('auto-save-on-play-setting'),
                               icon: Icons.cloud_download_outlined,
-                              title: '边听边存到 NAS',
+                              title: '边听边存到服务器库',
                               subtitle: settings.autoSaveOnPlay
-                                  ? '播放成功同时加入 NAS 下载队列（同一首 10 分钟内只提交一次）'
+                                  ? '播放成功同时加入服务器库的下载队列（同一首 10 分钟内只提交一次）'
                                   : '只播放，不自动存。需要时用曲目菜单手动存',
                               value: settings.autoSaveOnPlay,
                               onChanged: (value) => ref
@@ -477,7 +477,7 @@ class SettingsPage extends ConsumerWidget {
                               icon: Icons.notifications_active_outlined,
                               title: '下载完成通知',
                               subtitle: downloadNotificationEnabled
-                                  ? '歌曲存入下载目录（NAS）后发送系统通知'
+                                  ? '歌曲存入下载目录（服务器库）后发送系统通知'
                                   : '关闭后下载完成不再提醒',
                               value: downloadNotificationEnabled,
                               onChanged: (value) =>

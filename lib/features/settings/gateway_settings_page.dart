@@ -175,7 +175,7 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
         _probeError = error.displayMessage;
         _probeHint = switch (error.kind) {
           GatewayErrorKind.unauthorized =>
-            '令牌不对。到 NAS 的 compose 里核对 GATEWAY_TOKEN，注意别带空格。',
+            '令牌不对。到服务器的 compose 里核对 GATEWAY_TOKEN，注意别带空格。',
           GatewayErrorKind.notFound =>
             '网址指到了别的服务，或者网关镜像太旧。先确认地址填的是网关（不是 music-dl）。',
           GatewayErrorKind.network => '连不上。检查域名是否解析、隧道是否在线，以及手机当前网络。',
@@ -277,7 +277,7 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [
         Text(
-          'NAS 音乐库和播放都经由这个网关。地址填网关本身，不是 music-dl；令牌就是 compose 里的 GATEWAY_TOKEN。',
+          '服务器库和播放都经由这个网关。地址填网关本身，不是 music-dl；令牌就是 compose 里的 GATEWAY_TOKEN。',
           style: theme.textTheme.bodyMedium?.copyWith(
             color: scheme.onSurfaceVariant,
             height: 1.55,
@@ -513,7 +513,7 @@ class _SelfCheckCard extends StatelessWidget {
               Text(
                 check.hasStructureFailure
                     ? '上游页面结构可能变了，需要更新网关镜像。'
-                    : '网关连不上 music-dl，先确认 NAS 上 music-dl 正在运行、登录态有效。',
+                    : '网关连不上 music-dl，先确认服务器上 music-dl 正在运行、登录态有效。',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.error,
                   height: 1.45,
