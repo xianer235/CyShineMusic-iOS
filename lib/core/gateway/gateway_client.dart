@@ -570,6 +570,59 @@ class GatewayClient {
     return out;
   }
 
+  // ---- 歌单镜像到 music-dl ----
+  //
+  // 只写「手工歌单」：建单、改名、批量加歌、批量删歌。导入的外部歌单上游
+  // 不允许编辑，网关也不会给它们发这些请求。
+
+  Future<String> createLibraryCollection({
+    required String name,
+    String description = '',
+  }) async {
+    final json = await _postJson(
+      '/api/library/collections',
+      body: <String, dynamic>{'name': name, 'description': description},
+    );
+    final id = json['id']?.toString() ?? '';
+    if (id.isEmpty) {
+      throw const GatewayException(
+        GatewayErrorKind.invalidResponse,
+        '网关建歌单时没返回 id',
+      );
+    }
+    return id;
+  }
+
+  Future<void> renameLibraryCollection(String id, {required String name}) async {
+    await _putJson(
+      '/api/library/collections/${Uri.encodeComponent(id)}',
+      body: <String, dynamic>{'name': name},
+    );
+  }
+
+  /// 批量加歌。`songs` 里每首至少要有 id 和 source。
+  /// 返回 added / duplicate / failed，方便界面说清「加了几首、跳过几首」。
+  Future<Map<String, dynamic>> addLibraryCollectionSongs(
+    String id,
+    List<Map<String, dynamic>> songs,
+  ) async {
+    return _postJson(
+      '/api/library/collections/${Uri.encodeComponent(id)}/songs',
+      body: <String, dynamic>{'songs': songs},
+    );
+  }
+
+  Future<void> removeLibraryCollectionSongs(
+    String id,
+    List<Map<String, dynamic>> songs,
+  ) async {
+    await _deleteJson(
+      '/api/library/collections/${Uri.encodeComponent(id)}/songs',
+      body: <String, dynamic>{'songs': songs},
+      notFoundMessage: '服务器上的歌单不存在，可能已经被删掉了',
+    );
+  }
+
   /// 解析自检：网关会用当前解析规则跑一遍上游，失败即代表上游改版。
   ///
   /// 三个用例串行跑，最坏要一分钟（20s + 30s + 15s），所以单独放宽
@@ -691,6 +744,48 @@ class GatewayClient {
   String _jsonEncode(Map<String, dynamic> value) =>
       const JsonEncoder().convert(value);
 
+  /// PUT 与 POST 的错误处理一致；404 同样是「网关镜像太旧」。
+  Future<Map<String, dynamic>> _putJson(
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    final Response<dynamic> response;
+    try {
+      response = await _dio.put<dynamic>(
+        path,
+        data: body,
+        options: Options(
+          headers: {'Authorization': 'Bearer ${config.token}'},
+          validateStatus: (_) => true,
+        ),
+      );
+    } on DioException catch (error) {
+      throw _mapDioError(error);
+    }
+    final status = response.statusCode ?? 0;
+    final data = response.data;
+    if (status == 401) {
+      throw const GatewayException(
+        GatewayErrorKind.unauthorized,
+        '令牌不正确',
+        statusCode: 401,
+      );
+    }
+    if (status == 404) {
+      throw const GatewayException(
+        GatewayErrorKind.notFound,
+        '网关镜像版本过旧，请升级到支持歌单同步的版本',
+        statusCode: 404,
+      );
+    }
+    if (status < 200 || status >= 300) {
+      throw _mapErrorBody(status, data);
+    }
+    if (data is Map<String, dynamic>) return data;
+    if (data is Map) return Map<String, dynamic>.from(data);
+    return <String, dynamic>{};
+  }
+
   Future<Map<String, dynamic>> _postJson(
     String path, {
     Map<String, dynamic>? body,
@@ -735,11 +830,16 @@ class GatewayClient {
   /// DELETE 的返回体是 `{deleted: true}`，没有业务数据；
   /// 单独写一份是为了把 404 解释成「这首歌没了」，而不是 [_postJson] 里那句
   /// 「镜像版本过旧」——删歌撞 404 时后者会把人带偏。
-  Future<void> _deleteJson(String path) async {
+  Future<void> _deleteJson(
+    String path, {
+    Map<String, dynamic>? body,
+    String notFoundMessage = '服务器上找不到这首歌，可能已经被删掉了',
+  }) async {
     final Response<dynamic> response;
     try {
       response = await _dio.delete<dynamic>(
         path,
+        data: body,
         options: Options(
           headers: {'Authorization': 'Bearer ${config.token}'},
           validateStatus: (_) => true,
@@ -757,9 +857,9 @@ class GatewayClient {
       );
     }
     if (status == 404) {
-      throw const GatewayException(
+      throw GatewayException(
         GatewayErrorKind.notFound,
-        '服务器上找不到这首歌，可能已经被删掉了',
+        notFoundMessage,
         statusCode: 404,
       );
     }

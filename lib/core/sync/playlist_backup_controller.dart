@@ -10,6 +10,7 @@ import '../gateway/gateway_client.dart';
 import '../gateway/gateway_models.dart';
 import '../storage/settings_store.dart';
 import 'playlist_backup_merge.dart';
+import 'playlist_mirror_controller.dart';
 
 /// 歌单在服务器上的一份备份。
 ///
@@ -224,6 +225,9 @@ class PlaylistBackupController extends AsyncNotifier<PlaylistBackupState> {
           clearError: true,
         ),
       );
+      // 备份成功后顺手做镜像：备份把歌单合并好了，这时拿到的才是最新那份。
+      // 镜像失败不影响备份状态，它有自己独立的提示。
+      unawaited(ref.read(playlistMirrorControllerProvider.notifier).syncNow());
     } catch (error) {
       state = AsyncData(
         (state.valueOrNull ?? current).copyWith(

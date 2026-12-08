@@ -11,6 +11,7 @@ import 'widgets/immersive_background.dart';
 import 'widgets/lyrics_panel.dart';
 import 'widgets/player_layout.dart';
 import 'widgets/top_chrome_row.dart';
+import 'widgets/track_info_page.dart';
 import 'widgets/transport_bar.dart';
 
 class PlayerPage extends ConsumerStatefulWidget {
@@ -132,7 +133,9 @@ class _NowPlayingBodyState extends ConsumerState<_NowPlayingBody> {
   @override
   void initState() {
     super.initState();
-    _pageController = PageController();
+    // 三屏顺序：信息 → 播放主页 → 歌词。默认停在主页，
+    // 信息屏在左边（往右滑才看到），不打破「打开播放页先看封面」的习惯。
+    _pageController = PageController(initialPage: 1);
   }
 
   @override
@@ -144,11 +147,11 @@ class _NowPlayingBodyState extends ConsumerState<_NowPlayingBody> {
   void _openLyricsPage() {
     if (!_pageController.hasClients) return;
     if (MediaQuery.disableAnimationsOf(context)) {
-      _pageController.jumpToPage(1);
+      _pageController.jumpToPage(2);
       return;
     }
     _pageController.animateToPage(
-      1,
+      2,
       duration: AppMotion.long,
       curve: AppMotion.emphasized,
     );
@@ -295,6 +298,12 @@ class _NowPlayingBodyState extends ConsumerState<_NowPlayingBody> {
                     controller: _pageController,
                     clipBehavior: Clip.hardEdge,
                     children: [
+                      // 第 1 屏（主页左边）：歌曲与文件信息。自己带内边距，外层不再缩。
+                      const ClipRect(
+                        key: ValueKey('player-compact-track-info-clip'),
+                        clipBehavior: Clip.hardEdge,
+                        child: TrackInfoPage(),
+                      ),
                       ClipRect(
                         key: const ValueKey('player-compact-album-clip'),
                         clipBehavior: Clip.hardEdge,

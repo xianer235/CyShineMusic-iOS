@@ -4,6 +4,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/gateway/gateway_client.dart';
 import '../../core/sync/playlist_backup_controller.dart';
+import '../../core/sync/playlist_mirror_controller.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/car_display_layout.dart';
 import '../shell/shell_bottom_area.dart';
@@ -22,6 +23,27 @@ class PlaylistBackupPage extends ConsumerStatefulWidget {
 
 class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
   bool _manualBusy = false;
+  bool _mirrorBusy = false;
+
+  Future<void> _mirrorNow() async {
+    if (_mirrorBusy) return;
+    setState(() => _mirrorBusy = true);
+    try {
+      await ref
+          .read(playlistMirrorControllerProvider.notifier)
+          .syncNow(silent: false);
+      if (!mounted) return;
+      showAppToast(context, '在线曲目已同步到 music-dl', type: AppToastType.success);
+    } on GatewayException catch (error) {
+      if (!mounted) return;
+      showAppToast(context, error.displayMessage, type: AppToastType.error);
+    } catch (error) {
+      if (!mounted) return;
+      showAppToast(context, '$error', type: AppToastType.error);
+    } finally {
+      if (mounted) setState(() => _mirrorBusy = false);
+    }
+  }
 
   Future<void> _syncNow() async {
     if (_manualBusy) return;
@@ -47,6 +69,7 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
     final value = ref.watch(playlistBackupControllerProvider);
     final backup = value.valueOrNull;
     final errorMessage = backup?.errorMessage;
+    final mirror = ref.watch(playlistMirrorControllerProvider).valueOrNull;
     final gatewayReady = ref.watch(gatewayClientProvider) != null;
     final busy = _manualBusy || (backup?.busy ?? false);
 
@@ -105,6 +128,74 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
                       ),
                       const SizedBox(height: 16),
                       SettingsCard(
+                        title: '同步到 music-dl',
+                        children: [
+                          SettingsSwitchAction(
+                            key: const ValueKey('playlist-mirror-toggle'),
+                            icon: Icons.cloud_sync_outlined,
+                            title: '在线曲目同步到电脑端',
+                            subtitle: !gatewayReady
+                                ? '先在「音乐网关」里填好地址和令牌'
+                                : mirror?.needsGatewayUpgrade == true
+                                ? '网关镜像过旧，请升级到支持歌单写入的版本'
+                                : _mirrorSubtitle(mirror),
+                            value: mirror?.enabled ?? false,
+                            onChanged: (next) {
+                              if (next && !gatewayReady) {
+                                showAppToast(
+                                  context,
+                                  '先在「音乐网关」里填好地址和令牌',
+                                  type: AppToastType.error,
+                                );
+                                return;
+                              }
+                              ref
+                                  .read(
+                                    playlistMirrorControllerProvider.notifier,
+                                  )
+                                  .setEnabled(next);
+                            },
+                          ),
+                          SettingsAction(
+                            key: const ValueKey('playlist-mirror-sync-now'),
+                            icon: Icons.sync_rounded,
+                            title: _mirrorBusy || (mirror?.busy ?? false)
+                                ? '正在同步…'
+                                : '立即同步一次',
+                            subtitle: '只同步有在线音源的歌；本地导入和离线副本仍在手机',
+                            trailing: Symbols.sync,
+                            onTap: () {
+                              if (_mirrorBusy || mirror?.busy == true) return;
+                              if (!gatewayReady || mirror?.enabled != true) {
+                                showAppToast(
+                                  context,
+                                  !gatewayReady
+                                      ? '先在「音乐网关」里填好地址和令牌'
+                                      : '先打开「在线曲目同步到电脑端」',
+                                  type: AppToastType.error,
+                                );
+                                return;
+                              }
+                              _mirrorNow();
+                            },
+                          ),
+                          if (mirror?.errorMessage != null)
+                            SettingsAction(
+                              key: const ValueKey('playlist-mirror-error'),
+                              icon: Icons.error_outline_rounded,
+                              title: '上次同步没成功',
+                              subtitle: mirror?.errorMessage ?? '',
+                              trailing: Icons.info_outline_rounded,
+                              onTap: () => showAppToast(
+                                context,
+                                mirror?.errorMessage ?? '',
+                                type: AppToastType.error,
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      SettingsCard(
                         title: '现在',
                         children: [
                           SettingsAction(
@@ -148,7 +239,10 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
                         '歌单里存的是「哪首歌、来自哪个源」，不含音频文件，'
                         '整份备份通常只有几十 KB。手机丢了、换新机、重装 App，'
                         '在新手机上打开这个开关，歌单会自己回来；'
-                        '手机上自己导入的本地音乐不会跟着走，那部分本来就不在服务器上。',
+                        '手机上自己导入的本地音乐不会跟着走，那部分本来就不在服务器上。\n\n'
+                        '「同步到 music-dl」是另一回事：它把歌单里有在线来源的歌'
+                        '写进 music-dl，电脑网页端按「集合」就能看到；'
+                        '本地导入和离线副本没有在线来源，只留在手机。',
                         style: TextStyle(
                           color: scheme.onSurfaceVariant,
                           fontSize: 12,
@@ -164,6 +258,16 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
         ],
       ),
     );
+  }
+
+  String _mirrorSubtitle(PlaylistMirrorState? mirror) {
+    if (mirror == null) return '准备中…';
+    if (!mirror.enabled) return '关闭后只在手机上用这些歌单';
+    if (mirror.lastSyncedAt == null) return '已开启，还没有同步过';
+    final last = mirror.lastSyncedAt!.toLocal();
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '已开启 · 上次同步 ${last.month}-${two(last.day)} '
+        '${two(last.hour)}:${two(last.minute)} · ${mirror.mirroredCount} 张在线歌单';
   }
 
   String? _autoSubtitle(PlaylistBackupState? backup) {

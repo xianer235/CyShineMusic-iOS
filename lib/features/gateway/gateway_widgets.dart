@@ -310,6 +310,9 @@ class GatewayCollectionCard extends StatelessWidget {
     required this.coverHeaders,
     required this.subtitle,
     required this.onTap,
+    this.onDownload,
+    this.downloading = false,
+    this.downloaded = false,
   });
 
   final String name;
@@ -317,6 +320,14 @@ class GatewayCollectionCard extends StatelessWidget {
   final Map<String, String>? coverHeaders;
   final String subtitle;
   final VoidCallback onTap;
+
+  /// 非空时在封面右上角显示「整张存到服务器库」按钮。
+  ///
+  /// 卡片本身也要能点（打开详情页），所以这个按钮必须自己吃掉点击，
+  /// 不能让它冒泡到外层的 InkWell。
+  final VoidCallback? onDownload;
+  final bool downloading;
+  final bool downloaded;
 
   @override
   Widget build(BuildContext context) {
@@ -329,13 +340,30 @@ class GatewayCollectionCard extends StatelessWidget {
         children: [
           AspectRatio(
             aspectRatio: 1,
-            child: LayoutBuilder(
-              builder: (context, constraints) => GatewayCover(
-                url: coverUrl,
-                headers: coverHeaders,
-                size: constraints.maxWidth,
-                radius: 12,
-              ),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => GatewayCover(
+                      url: coverUrl,
+                      headers: coverHeaders,
+                      size: constraints.maxWidth,
+                      radius: 12,
+                    ),
+                  ),
+                ),
+                if (onDownload != null)
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: _CardDownloadButton(
+                      scheme: scheme,
+                      downloading: downloading,
+                      downloaded: downloaded,
+                      onPressed: onDownload!,
+                    ),
+                  ),
+              ],
             ),
           ),
           const SizedBox(height: 6),
@@ -361,6 +389,59 @@ class GatewayCollectionCard extends StatelessWidget {
     );
   }
 }
+
+class _CardDownloadButton extends StatelessWidget {
+  const _CardDownloadButton({
+    required this.scheme,
+    required this.downloading,
+    required this.downloaded,
+    required this.onPressed,
+  });
+
+  final ColorScheme scheme;
+  final bool downloading;
+  final bool downloaded;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final settled = downloaded && !downloading;
+    return Tooltip(
+      message: settled ? '已加入服务器库队列' : '整张存到服务器库',
+      child: Material(
+        color: settled
+            ? scheme.primary
+            : Colors.black.withValues(alpha: 0.42),
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: downloading || settled ? null : onPressed,
+          child: SizedBox.square(
+            dimension: 30,
+            child: Center(
+              child: downloading
+                  ? const SizedBox.square(
+                      dimension: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.8,
+                        color: Colors.white,
+                      ),
+                    )
+                  : Icon(
+                      settled
+                          ? Icons.check_rounded
+                          : Icons.download_rounded,
+                      size: 17,
+                      color: Colors.white,
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 
 /// 居中提示卡（未配置网关 / 空结果 / 出错），与 NAS 音乐库的空态样式一致。
 class GatewayNoticeCard extends StatelessWidget {

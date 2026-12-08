@@ -365,6 +365,12 @@ class _AppShellState extends ConsumerState<AppShell>
       await navigator.maybePop();
       return true;
     }
+    // 键盘弹着时按返回只收键盘。否则这一下会既收键盘又弹出
+    // 「再次点击返回键切换到桌面」，看着像按了没反应。
+    if (MediaQuery.viewInsetsOf(context).bottom > 0) {
+      _releaseRouteFocus();
+      return true;
+    }
     if (widget.location == '/player') {
       _pullActive = false;
       unawaited(_dismissPlayer());

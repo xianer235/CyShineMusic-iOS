@@ -70,6 +70,22 @@ class LocalPlaylistNotifier extends Notifier<List<LocalPlaylist>> {
     return true;
   }
 
+  /// 记住歌单在 music-dl 里对应的集合。
+  ///
+  /// 只改这一个字段、不动 updatedAt：这是同步产生的内部映射，不是用户改歌单，
+  /// 否则备份会以为歌单变了，再传一轮。
+  Future<bool> setMirrorCollectionId(String playlistId, String collectionId) async {
+    final index = state.indexWhere((playlist) => playlist.id == playlistId);
+    if (index < 0) return false;
+    final current = state[index];
+    if (current.mirrorCollectionId == collectionId) return false;
+    final next = [...state];
+    next[index] = current.copyWith(mirrorCollectionId: collectionId);
+    state = List<LocalPlaylist>.unmodifiable(next);
+    await _persist();
+    return true;
+  }
+
   Future<bool> delete(String id) async {
     final next = state.where((playlist) => playlist.id != id).toList();
     if (next.length == state.length) return false;
@@ -156,6 +172,7 @@ class LocalPlaylistNotifier extends Notifier<List<LocalPlaylist>> {
         coverUrl: _nonEmpty(online.coverUrl) ?? current.coverUrl,
         creator: _nonEmpty(online.creator) ?? current.creator,
         description: _nonEmpty(online.description) ?? current.description,
+        mirrorCollectionId: current.mirrorCollectionId,
       );
       final next = [...state]..[existingIndex] = updated;
       state = List<LocalPlaylist>.unmodifiable(next);
@@ -263,6 +280,7 @@ class LocalPlaylistNotifier extends Notifier<List<LocalPlaylist>> {
           coverUrl: remote.coverUrl,
           creator: remote.creator,
           description: remote.description,
+          mirrorCollectionId: remote.mirrorCollectionId,
         ),
       );
     }

@@ -47,39 +47,77 @@ class SearchPage extends ConsumerStatefulWidget {
 
 class _SearchPageState extends ConsumerState<SearchPage> {
   late final material.SearchController _controller;
+  late final FocusNode _searchFocus;
   late final ScrollController _resultsScrollController;
   Object? _tipRequest;
-  Iterable<Widget> _lastSuggestionWidgets = const <Widget>[];
+  Timer? _suggestionDebounce;
+  List<String> _suggestions = const <String>[];
+  String _suggestionQuery = '';
+  bool _searchFocused = false;
   AppToastHandle? _searchErrorToast;
 
   @override
   void initState() {
     super.initState();
     _controller = material.SearchController();
+    _searchFocus = FocusNode(debugLabel: 'discovery-search');
     _resultsScrollController = ScrollController();
     _controller.text = ref.read(searchControllerProvider).keyword;
+    _searchFocus.addListener(_handleSearchFocusChanged);
+    _controller.addListener(_handleQueryChanged);
   }
 
   @override
   void dispose() {
     _tipRequest = null;
+    _suggestionDebounce?.cancel();
+    _searchFocus.removeListener(_handleSearchFocusChanged);
+    _searchFocus.dispose();
+    _controller.removeListener(_handleQueryChanged);
     _dismissSearchErrorToast();
     _controller.dispose();
     _resultsScrollController.dispose();
     super.dispose();
   }
 
-  Future<Iterable<Widget>> _buildSuggestionTiles(
-    BuildContext context,
-    material.SearchController controller,
-  ) async {
-    final query = controller.text.trim();
-    if (query.isEmpty) {
-      _tipRequest = null;
-      _lastSuggestionWidgets = const <Widget>[];
-      return _lastSuggestionWidgets;
-    }
+  /// 聚焦后不再弹模态搜索层：发现页留在原地，键盘只是把内容顶上去。
+  void _handleSearchFocusChanged() {
+    if (!mounted) return;
+    final focused = _searchFocus.hasFocus;
+    if (focused == _searchFocused) return;
+    setState(() => _searchFocused = focused);
+    if (!focused) return;
+    final query = _controller.text.trim();
+    if (query.isEmpty) return;
+    _suggestionQuery = query;
+    _suggestionDebounce?.cancel();
+    unawaited(_fetchSuggestions(query));
+  }
 
+  void _handleQueryChanged() {
+    if (!mounted) return;
+    final query = _controller.text.trim();
+    if (query == _suggestionQuery) return;
+    _suggestionQuery = query;
+    _suggestionDebounce?.cancel();
+    _tipRequest = null;
+    if (query.isEmpty) {
+      if (_suggestions.isNotEmpty) {
+        setState(() => _suggestions = const <String>[]);
+      }
+      return;
+    }
+    if (!_searchFocused) return;
+    // 建议面板和清除按钮都跟着文本变，文本一改就要重建一次。
+    setState(() {});
+    _suggestionDebounce = Timer(
+      const Duration(milliseconds: 220),
+      () => unawaited(_fetchSuggestions(query)),
+    );
+  }
+
+  /// 联想词只是锦上添花：拉不到就保持现有列表，不弹任何错误。
+  Future<void> _fetchSuggestions(String query) async {
     // Identity-only marker — the SDK fan-out can't really cancel, so we just
     // ignore the result if a newer keystroke has started another tip lookup.
     final request = Object();
@@ -90,34 +128,20 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         keyword: query,
         source: _sourceForSearchRequest(ref.read(searchControllerProvider)),
       );
-      if (!identical(request, _tipRequest) || query != controller.text.trim()) {
-        return _lastSuggestionWidgets;
+      if (!mounted ||
+          !identical(request, _tipRequest) ||
+          query != _controller.text.trim()) {
+        return;
       }
       final seen = <String>{};
       final items = tips
           .map((tip) => tip.trim())
           .where((tip) => tip.isNotEmpty && seen.add(tip))
           .take(8)
-          .map(
-            (tip) => _SuggestionTile(
-              text: tip,
-              onTap: () {
-                controller.closeView(tip);
-                _runSearch(keyword: tip);
-              },
-              onComplete: () {
-                controller.text = tip;
-                controller.selection = TextSelection.collapsed(
-                  offset: controller.text.length,
-                );
-              },
-            ),
-          )
           .toList(growable: false);
-      _lastSuggestionWidgets = items;
-      return items;
+      setState(() => _suggestions = items);
     } on DioException {
-      return _lastSuggestionWidgets;
+      // 网络抖动时保留上一批联想词，比闪成空白更好。
     }
   }
 
@@ -134,9 +158,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
     _controller.text = query;
     _controller.selection = TextSelection.collapsed(offset: query.length);
-    if (_controller.isAttached && _controller.isOpen) {
-      _controller.closeView(query);
-    }
     _dismissTransientRoutes();
     _releaseSearchFocus();
 
@@ -175,7 +196,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       settingsProvider.select((settings) => settings.enabledSearchSources),
       (previous, next) {
         _tipRequest = null;
-        _lastSuggestionWidgets = const <Widget>[];
+        _suggestions = const <String>[];
       },
     );
 
@@ -184,9 +205,16 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _handleSearchStateChanged,
     );
 
-    _syncToolbarState(state);
+    final keyword = _controller.text.trim();
+    // 输入态优先于结果态：正在改关键词时先给联想词，收起键盘再看结果。
+    // 这里刻意不用模态搜索层——那样会盖住底部导航，看起来像卡死。
+    final showingSuggestions = _searchFocused && keyword.isNotEmpty;
+
+    _syncToolbarState(state, suggestionsVisible: showingSuggestions);
 
     return Scaffold(
+      // 外层 AppShell 的 Scaffold 已经为键盘让过位，这里再缩一次会空出一大块。
+      resizeToAvoidBottomInset: false,
       body: RepaintBoundary(
         child: Column(
           children: [
@@ -197,13 +225,24 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               padding: const EdgeInsets.fromLTRB(12, 2, 12, 4),
               child: _NativeSearchField(
                 controller: _controller,
+                focusNode: _searchFocus,
+                focused: _searchFocused,
                 onSubmitted: (v) => _runSearch(keyword: v),
                 loading: state.loading,
-                suggestionsBuilder: _buildSuggestionTiles,
                 onClear: _returnToDiscovery,
+                onCancel: _returnToDiscovery,
               ),
             ),
-            if (state.isSearchActive) ...[
+            if (showingSuggestions)
+              Expanded(
+                child: _SearchSuggestionsPanel(
+                  keyword: keyword,
+                  suggestions: _suggestions,
+                  onSubmit: (value) => _runSearch(keyword: value),
+                  onComplete: _fillKeyword,
+                ),
+              )
+            else if (state.isSearchActive) ...[
               const SearchCategoryTabs(),
               const SizedBox(height: 6),
               const SourceFilterChips(),
@@ -218,11 +257,26 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 ),
               ),
             ] else
-              const Expanded(child: DiscoveryContent()),
+              Expanded(
+                // 输入态下点内容区空白就收起键盘：不再有挡在页面上的
+                // 半透明层，用户随时能回到发现页继续浏览。
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: _searchFocus.unfocus,
+                  child: const DiscoveryContent(),
+                ),
+              ),
           ],
         ),
       ),
     );
+  }
+
+  /// 把联想词填进输入框，让用户还能接着改，而不是直接替人搜。
+  void _fillKeyword(String value) {
+    _controller.text = value;
+    _controller.selection = TextSelection.collapsed(offset: value.length);
+    _searchFocus.requestFocus();
   }
 
   Future<void> _openPicker(MusicInfo music) async {
@@ -289,17 +343,19 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   void _returnToDiscovery() {
     _controller.clear();
-    if (_controller.isAttached && _controller.isOpen) {
-      _controller.closeView('');
-    }
     _tipRequest = null;
-    _lastSuggestionWidgets = const <Widget>[];
+    _suggestionDebounce?.cancel();
+    _suggestions = const <String>[];
+    _suggestionQuery = '';
     _dismissSearchErrorToast();
     ref.read(searchControllerProvider.notifier).resetToDiscovery();
     _releaseSearchFocus();
   }
 
-  void _syncToolbarState(SearchState state) {
+  void _syncToolbarState(
+    SearchState state, {
+    required bool suggestionsVisible,
+  }) {
     if (!TickerMode.valuesOf(context).enabled ||
         ModalRoute.of(context)?.isCurrent == false) {
       return;
@@ -322,7 +378,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         return;
       }
       final next = SearchToolbarState(
-        visible: hasResults,
+        // 输入态显示的是联想词，分页按钮挨着它只会误触，先收起来。
+        visible: hasResults && !suggestionsVisible,
         page: state.page,
         loading: state.loading,
         canPrev: hasResults && state.page > 1,
@@ -348,10 +405,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   void _releaseSearchFocus() {
-    FocusManager.instance.primaryFocus?.unfocus();
+    _searchFocus.unfocus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      FocusManager.instance.primaryFocus?.unfocus();
+      _searchFocus.unfocus();
     });
   }
 
@@ -389,103 +446,119 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 class _NativeSearchField extends StatelessWidget {
   const _NativeSearchField({
     required this.controller,
+    required this.focusNode,
+    required this.focused,
     required this.onSubmitted,
     required this.onClear,
+    required this.onCancel,
     required this.loading,
-    required this.suggestionsBuilder,
   });
 
   final material.SearchController controller;
+  final FocusNode focusNode;
+  final bool focused;
   final ValueChanged<String> onSubmitted;
   final VoidCallback onClear;
+  final VoidCallback onCancel;
   final bool loading;
-  final Future<Iterable<Widget>> Function(
-    BuildContext context,
-    material.SearchController controller,
-  )
-  suggestionsBuilder;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final textStyle = WidgetStatePropertyAll(
-      TextStyle(
-        color: scheme.onSurface,
-        fontSize: 14,
-        fontWeight: FontWeight.w500,
-        height: 1.1,
-        letterSpacing: 0,
-      ),
+    final radius = BorderRadius.circular(16);
+    final idleBorder = BorderSide(
+      color: scheme.outlineVariant.withValues(alpha: 0.28),
     );
-    final hintStyle = WidgetStatePropertyAll(
-      TextStyle(
-        color: scheme.onSurfaceVariant.withValues(alpha: 0.76),
-        fontSize: 13,
-        fontWeight: FontWeight.w500,
-        height: 1.1,
-      ),
+    final focusedBorder = BorderSide(
+      color: scheme.primary.withValues(alpha: 0.55),
     );
-    final shape = WidgetStatePropertyAll(
-      RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-    );
-    return SearchAnchor.bar(
-      searchController: controller,
-      isFullScreen: false,
-      barHintText: '搜索歌曲、歌手、专辑',
-      barLeading: Icon(
-        Icons.search_rounded,
-        color: scheme.onSurfaceVariant,
-        size: 20,
-      ),
-      barTrailing: [
-        _SearchTrailing(
-          controller: controller,
-          loading: loading,
-          onClear: onClear,
+    OutlineInputBorder border(BorderSide side) =>
+        OutlineInputBorder(borderRadius: radius, borderSide: side);
+    return Row(
+      children: [
+        Expanded(
+          child: SizedBox(
+            height: 48,
+            child: TextField(
+              key: const ValueKey('discovery-search-field'),
+              controller: controller,
+              focusNode: focusNode,
+              textInputAction: TextInputAction.search,
+              keyboardType: TextInputType.text,
+              textCapitalization: TextCapitalization.none,
+              textAlignVertical: TextAlignVertical.center,
+              cursorColor: scheme.primary,
+              style: TextStyle(
+                color: scheme.onSurface,
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                height: 1.1,
+                letterSpacing: 0,
+              ),
+              decoration: InputDecoration(
+                isDense: true,
+                filled: true,
+                fillColor: scheme.surfaceContainerHigh,
+                hintText: '搜索歌曲、歌手、专辑',
+                hintStyle: TextStyle(
+                  color: scheme.onSurfaceVariant.withValues(alpha: 0.76),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  height: 1.1,
+                ),
+                prefixIcon: Icon(
+                  Icons.search_rounded,
+                  color: scheme.onSurfaceVariant,
+                  size: 20,
+                ),
+                prefixIconConstraints: const BoxConstraints(
+                  minWidth: 40,
+                  minHeight: 48,
+                ),
+                suffixIcon: _SearchTrailing(
+                  controller: controller,
+                  loading: loading,
+                  onClear: onClear,
+                ),
+                suffixIconConstraints: const BoxConstraints(
+                  minWidth: 36,
+                  minHeight: 48,
+                ),
+                contentPadding: const EdgeInsetsDirectional.fromSTEB(
+                  0,
+                  14,
+                  0,
+                  14,
+                ),
+                border: border(idleBorder),
+                enabledBorder: border(idleBorder),
+                focusedBorder: border(focusedBorder),
+              ),
+              onSubmitted: onSubmitted,
+            ),
+          ),
         ),
+        // 输入态给一个明确的「取消」：以前只能靠左上角那个箭头退出，
+        // 没注意到就像卡在搜索里出不来。
+        if (focused)
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 2),
+            child: TextButton(
+              onPressed: onCancel,
+              style: TextButton.styleFrom(
+                foregroundColor: scheme.primary,
+                minimumSize: const Size(44, 44),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                visualDensity: VisualDensity.compact,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text(
+                '取消',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
       ],
-      barElevation: const WidgetStatePropertyAll(0),
-      barBackgroundColor: WidgetStatePropertyAll(scheme.surfaceContainerHigh),
-      barOverlayColor: WidgetStateProperty.resolveWith((states) {
-        if (states.contains(WidgetState.pressed)) {
-          return scheme.primary.withValues(alpha: 0.08);
-        }
-        if (states.contains(WidgetState.hovered) ||
-            states.contains(WidgetState.focused)) {
-          return scheme.primary.withValues(alpha: 0.05);
-        }
-        return Colors.transparent;
-      }),
-      barSide: WidgetStatePropertyAll(
-        BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.28)),
-      ),
-      barShape: shape,
-      barPadding: const WidgetStatePropertyAll(
-        EdgeInsetsDirectional.fromSTEB(12, 0, 6, 0),
-      ),
-      barTextStyle: textStyle,
-      barHintStyle: hintStyle,
-      constraints: const BoxConstraints(minHeight: 48, maxHeight: 48),
-      viewConstraints: BoxConstraints(
-        maxHeight: math.min(MediaQuery.sizeOf(context).height * 0.52, 520),
-      ),
-      viewShape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-      ),
-      viewSide: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.8)),
-      viewBackgroundColor: scheme.surfaceContainerHigh,
-      viewElevation: 0,
-      dividerColor: scheme.outlineVariant.withValues(alpha: 0.72),
-      viewBarPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      viewHeaderHeight: 48,
-      viewHeaderTextStyle: textStyle.value,
-      viewHeaderHintStyle: hintStyle.value,
-      shrinkWrap: true,
-      textCapitalization: TextCapitalization.none,
-      textInputAction: TextInputAction.search,
-      keyboardType: TextInputType.text,
-      suggestionsBuilder: suggestionsBuilder,
-      onSubmitted: onSubmitted,
     );
   }
 }
@@ -543,6 +616,70 @@ class _SearchTrailing extends StatelessWidget {
           },
         ),
       ),
+    );
+  }
+}
+
+class _SearchSuggestionsPanel extends StatelessWidget {
+  const _SearchSuggestionsPanel({
+    required this.keyword,
+    required this.suggestions,
+    required this.onSubmit,
+    required this.onComplete,
+  });
+
+  final String keyword;
+  final List<String> suggestions;
+  final ValueChanged<String> onSubmit;
+  final ValueChanged<String> onComplete;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListView(
+      key: const PageStorageKey('search-suggestions-scroll'),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: EdgeInsets.fromLTRB(
+        12,
+        2,
+        12,
+        ShellBottomArea.contentPadding(context, 156),
+      ),
+      children: [
+        // 联想词可能还没回来；先把「直接搜当前输入」摆在最前，保证有入口。
+        ListTile(
+          minTileHeight: 54,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 18),
+          minLeadingWidth: 34,
+          leading: Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: scheme.primary.withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(Icons.search_rounded, color: scheme.primary, size: 18),
+          ),
+          title: Text(
+            '搜索「$keyword」',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: scheme.onSurface,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.05,
+            ),
+          ),
+          onTap: () => onSubmit(keyword),
+        ),
+        for (final tip in suggestions)
+          _SuggestionTile(
+            text: tip,
+            onTap: () => onSubmit(tip),
+            onComplete: () => onComplete(tip),
+          ),
+      ],
     );
   }
 }
@@ -897,7 +1034,9 @@ class _ResultsArea extends StatelessWidget {
 /// 专辑 / 歌单结果：卡片网格。
 ///
 /// 与单曲列表分开渲染，因为卡片本身要拿去开详情页，不能点一下就开始播。
-class _CollectionResultsArea extends ConsumerWidget {
+/// 卡片右上角的下载键是「整张存到服务器库」——走网关的 container 接口，
+/// 一次提交，不必进详情页（详情要上游逐条解析，慢得多）。
+class _CollectionResultsArea extends ConsumerStatefulWidget {
   const _CollectionResultsArea({
     required this.state,
     required this.scrollController,
@@ -907,17 +1046,29 @@ class _CollectionResultsArea extends ConsumerWidget {
   final ScrollController scrollController;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final isAlbum = state.category == SearchCategory.album;
-    if (state.loading && state.collections == null) {
+  ConsumerState<_CollectionResultsArea> createState() =>
+      _CollectionResultsAreaState();
+}
+
+class _CollectionResultsAreaState
+    extends ConsumerState<_CollectionResultsArea> {
+  final Set<String> _downloading = <String>{};
+  final Set<String> _downloaded = <String>{};
+
+  SearchState get _state => widget.state;
+
+  @override
+  Widget build(BuildContext context) {
+    final isAlbum = _state.category == SearchCategory.album;
+    if (_state.loading && _state.collections == null) {
       return _SearchLoadingStatus(
         title: isAlbum ? '正在搜索专辑' : '正在搜索歌单',
-        // 上游这两类页面比单曲重，先说明白，免得用户以为卡住了。
-        subtitle: '上游整理专辑与歌单较慢，通常要几秒',
+        // 搜索本身其实几秒就回；慢的是详情解析，别让这句吓到人。
+        subtitle: '通常几秒内返回，来源多时略久',
       );
     }
 
-    final page = state.collections;
+    final page = _state.collections;
     if (page == null) {
       return _CenterStatus(
         icon: isAlbum ? Icons.album_outlined : Icons.queue_music_rounded,
@@ -937,8 +1088,8 @@ class _CollectionResultsArea extends ConsumerWidget {
 
     final client = ref.watch(gatewayClientProvider);
     return CustomScrollView(
-      key: PageStorageKey<String>('search-${state.category.code}-scroll'),
-      controller: scrollController,
+      key: PageStorageKey<String>('search-${_state.category.code}-scroll'),
+      controller: widget.scrollController,
       slivers: [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
@@ -946,10 +1097,11 @@ class _CollectionResultsArea extends ConsumerWidget {
             child: _ResultsSummary(
               visibleCount: page.items.length,
               reportedTotal: page.total,
-              page: state.page,
+              page: _state.page,
               allPage: page.totalPages,
-              loading: state.loading,
-              unit: '个',
+              loading: _state.loading,
+              unit: isAlbum ? '张' : '个',
+              title: isAlbum ? '找到专辑' : '找到歌单',
             ),
           ),
         ),
@@ -969,15 +1121,19 @@ class _CollectionResultsArea extends ConsumerWidget {
             ),
             delegate: SliverChildBuilderDelegate((context, index) {
               final item = page.items[index];
+              final itemKey = '${item.source}:${item.id}';
               return GatewayCollectionCard(
                 key: ValueKey(
-                  'search-${state.category.code}-${item.source}-${item.id}',
+                  'search-${_state.category.code}-${item.source}-${item.id}',
                 ),
                 name: item.name,
                 coverUrl: signedCoverUrl(client, item.coverPath),
                 coverHeaders: client?.imageHeaders,
                 subtitle: _collectionSubtitle(item),
                 onTap: () => _openCollection(context, item),
+                onDownload: () => _downloadCollection(item),
+                downloading: _downloading.contains(itemKey),
+                downloaded: _downloaded.contains(itemKey),
               );
             }, childCount: page.items.length),
           ),
@@ -986,9 +1142,48 @@ class _CollectionResultsArea extends ConsumerWidget {
     );
   }
 
+  /// 整张入队。网关成功只是「已进服务器队列」，不用等下载完。
+  Future<void> _downloadCollection(GatewayCollection item) async {
+    final client = ref.read(gatewayClientProvider);
+    if (client == null) {
+      showAppToast(context, '还没配置音乐网关', type: AppToastType.warning);
+      return;
+    }
+    final itemKey = '${item.source}:${item.id}';
+    if (_downloading.contains(itemKey) || _downloaded.contains(itemKey)) return;
+    setState(() => _downloading.add(itemKey));
+    try {
+      final result = await client.saveContainer(
+        // 分类 code 就是网关 kind 的取值：album / playlist。
+        kind: _state.category.code,
+        source: item.source,
+        id: item.id,
+      );
+      if (!mounted) return;
+      setState(() => _downloaded.add(itemKey));
+      final noun = _state.category == SearchCategory.album ? '专辑' : '歌单';
+      final buffer = StringBuffer();
+      if (result.accepted <= 0) {
+        buffer.write('$noun里的歌都已在服务器库');
+      } else {
+        buffer.write('已加入服务器库队列 ${result.accepted} 首');
+        if (result.skipped > 0) buffer.write('，跳过 ${result.skipped} 首');
+      }
+      showAppToast(context, buffer.toString(), type: AppToastType.success);
+    } on GatewayException catch (error) {
+      if (!mounted) return;
+      showAppToast(context, error.displayMessage, type: AppToastType.error);
+    } catch (error) {
+      if (!mounted) return;
+      showAppToast(context, '整张入队失败：$error', type: AppToastType.error);
+    } finally {
+      if (mounted) setState(() => _downloading.remove(itemKey));
+    }
+  }
+
   void _openCollection(BuildContext context, GatewayCollection item) {
     final uri = Uri(
-      path: '/gateway/${state.category.code}',
+      path: '/gateway/${_state.category.code}',
       queryParameters: {
         'source': item.source,
         'id': item.id,
@@ -1002,7 +1197,7 @@ class _CollectionResultsArea extends ConsumerWidget {
     final parts = <String>[
       gatewaySourceLabel(item.source),
       if (item.creator.isNotEmpty) item.creator,
-      if (item.trackCount > 0) '${item.trackCount} 首',
+      if (item.trackCount > 0) '共 ${item.trackCount} 首',
     ];
     return parts.join(' · ');
   }
@@ -1032,6 +1227,7 @@ class _ResultsSummary extends StatelessWidget {
     required this.allPage,
     required this.loading,
     this.unit = '首',
+    this.title = '搜索结果',
   });
 
   final int visibleCount;
@@ -1042,6 +1238,9 @@ class _ResultsSummary extends StatelessWidget {
 
   /// 计数单位：单曲是「首」，专辑/歌单是「个」。
   final String unit;
+
+  /// 左侧标题，专辑/歌单结果会换成「找到专辑」这类说法。
+  final String title;
 
   @override
   Widget build(BuildContext context) {
@@ -1066,7 +1265,7 @@ class _ResultsSummary extends StatelessWidget {
               TextSpan(
                 children: [
                   TextSpan(
-                    text: '搜索结果',
+                    text: title,
                     style: TextStyle(
                       color: scheme.onSurface,
                       fontSize: 13,

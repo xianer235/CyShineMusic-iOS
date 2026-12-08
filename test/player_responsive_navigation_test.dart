@@ -385,9 +385,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('player-mini-lyrics')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-    expect(pageView.controller!.page, inExclusiveRange(0, 1));
+    // 三屏顺序改成 信息 → 主页 → 歌词，歌词现在是第 3 页。
+    expect(pageView.controller!.page, inExclusiveRange(1, 2));
     await tester.pumpAndSettle();
-    expect(pageView.controller!.page, 1);
+    expect(pageView.controller!.page, 2);
     expect(find.byType(KaraokeLyricsView), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

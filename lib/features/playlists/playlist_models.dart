@@ -241,6 +241,7 @@ class LocalPlaylist {
     this.coverUrl,
     this.creator,
     this.description,
+    this.mirrorCollectionId,
   });
 
   final String id;
@@ -254,6 +255,10 @@ class LocalPlaylist {
   final String? coverUrl;
   final String? creator;
   final String? description;
+
+  /// 镜像到 music-dl 后的集合 id。只给「在线曲目」用；
+  /// 本地文件与离线副本留在手机上，不进这个集合。
+  final String? mirrorCollectionId;
 
   String? get onlinePlaylistId {
     final value = originPlaylistId?.trim();
@@ -274,6 +279,7 @@ class LocalPlaylist {
     List<PlaylistTrack>? tracks,
     DateTime? updatedAt,
     List<String>? onlineTrackIds,
+    String? mirrorCollectionId,
   }) {
     return LocalPlaylist(
       id: id,
@@ -287,6 +293,7 @@ class LocalPlaylist {
       coverUrl: coverUrl,
       creator: creator,
       description: description,
+      mirrorCollectionId: mirrorCollectionId ?? this.mirrorCollectionId,
     );
   }
 
@@ -303,6 +310,7 @@ class LocalPlaylist {
     if (coverUrl != null) 'coverUrl': coverUrl,
     if (creator != null) 'creator': creator,
     if (description != null) 'description': description,
+    if (mirrorCollectionId != null) 'mirrorCollectionId': mirrorCollectionId,
   };
 
   static LocalPlaylist? tryFromJson(Object? value) {
@@ -340,6 +348,9 @@ class LocalPlaylist {
       coverUrl: _nonEmpty(_stringOrNull(json['coverUrl'])),
       creator: _nonEmpty(_stringOrNull(json['creator'])),
       description: _nonEmpty(_stringOrNull(json['description'])),
+      mirrorCollectionId: _nonEmpty(
+        _stringOrNull(json['mirrorCollectionId']),
+      ),
     );
   }
 }

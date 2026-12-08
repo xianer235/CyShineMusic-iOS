@@ -686,7 +686,7 @@ void main() {
     expect(container.read(searchControllerProvider).source, MusicSource.tx);
     expect(find.byKey(const ValueKey('discovery-card-tx:1')), findsOneWidget);
 
-    await tester.tap(find.byType(SearchBar));
+    await tester.tap(find.byKey(const ValueKey('discovery-search-field')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(EditableText).last, '周杰伦');
     await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -833,7 +833,7 @@ void main() {
 
       await tester.pumpWidget(_appWithContainer(container, const SearchPage()));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(SearchBar));
+      await tester.tap(find.byKey(const ValueKey('discovery-search-field')));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(EditableText).last, '慢搜索');
       await tester.testTextInput.receiveAction(TextInputAction.search);
