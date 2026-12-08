@@ -1,0 +1,140 @@
+name: Android Build (APK)
+
+# 在 ubuntu runner 上编译安卓包。产物是**已签名**的 release APK，可以直接装手机。
+#
+# 触发方式：
+#   1) 手动 Run workflow（可选择分支）
+#   2) 推 `android-v2.0.17` 这类 tag → 构建成功自动发 GitHub Release（附 APK）
+#
+# 签名：从仓库 Secrets 恢复 android/signing 下的两个文件（见 android/signing/README.md）：
+#   MAIN_KEYSTORE_BASE64 / MAIN_STORE_PASSWORD / MAIN_KEY_ALIAS / MAIN_KEY_PASSWORD
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: '要构建的分支或 tag'
+        required: false
+        default: ''
+  push:
+    tags: [ 'android-v*' ]
+
+env:
+  # 必须与本地一致：Gradle 9.3.1+ 的最低要求是 Flutter 3.50，用老版本会直接构建失败。
+  FLUTTER_VERSION: '3.50.1'
+
+jobs:
+  build-android:
+    name: Build APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.name }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.ref }}
+
+      - name: Verify tag matches android_version.txt
+        if: startsWith(github.ref, 'refs/tags/android-v')
+        run: |
+          set -e
+          TAG_VERSION="${GITHUB_REF#refs/tags/android-v}"
+          FILE_VERSION="$(tr -d '[:space:]' < tool/android_version.txt)"
+          echo "tag: android-v$TAG_VERSION / tool/android_version.txt: $FILE_VERSION"
+          if [ "$TAG_VERSION" != "$FILE_VERSION" ]; then
+            echo "::error::tag 与 tool/android_version.txt 不一致，改好再推。"
+            exit 1
+          fi
+
+      - name: Read version
+        id: version
+        run: echo "name=$(tr -d '[:space:]' < tool/android_version.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      # 两个修补必须跑：pub 缓存里的插件 compileSdk 与 jar 版本都要改，见脚本头部注释。
+      - name: Patch plugins for AGP 9
+        run: |
+          python3 tool/patch_android_compile_sdk.py
+          python3 tool/patch_audio_tagger_jar.py
+
+      - name: Restore signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MAIN_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.MAIN_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MAIN_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MAIN_KEY_PASSWORD }}
+        run: |
+          set -e
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::缺少签名 Secrets（MAIN_KEYSTORE_BASE64 等），release 包无法生成。"
+            exit 1
+          fi
+          mkdir -p android/signing
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/signing/main-release.jks
+          {
+            echo "storeFile=main-release.jks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > android/signing/main.properties
+
+      - name: Build release APK
+        run: |
+          flutter build apk --release \
+            --target-platform android-arm64 \
+            --build-name="${{ steps.version.outputs.name }}" \
+            --build-number="$(( $(date +%s) / 60 ))"
+
+      - name: Rename artifact
+        run: |
+          mkdir -p dist
+          # 本仓的 Gradle buildDir 被重定向到仓库根的 build/，产物落在 build/app/outputs/ 下，
+          # 不是 Flutter 默认的 build/outputs/。两处都试一遍，避免路径变动后构建白跑。
+          SRC=""
+          for p in build/app/outputs/flutter-apk/app-release.apk \
+                   build/outputs/flutter-apk/app-release.apk; do
+            if [ -f "$p" ]; then SRC="$p"; break; fi
+          done
+          if [ -z "$SRC" ]; then
+            echo "::error::找不到 app-release.apk"
+            find build -name 'app-release.apk' -maxdepth 5 || true
+            exit 1
+          fi
+          cp "$SRC" "dist/CyShineMusic-${{ steps.version.outputs.name }}.apk"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk-${{ steps.version.outputs.name }}
+          path: dist/*.apk
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/android-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.apk
+          name: 栖弦 Android ${{ steps.version.outputs.name }}
+          body: |
+            安卓安装包（arm64-v8a，已签名）。
+
+            直接下载 APK 传到手机安装即可。覆盖升级要求与上一版同一签名。
+          draft: false
+          prerelease: false

@@ -3,7 +3,8 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("kotlin-android")
+    // AGP 9 内置 Kotlin 编译，不再单独应用 kotlin-android 插件
+    // （Flutter 3.50 的官方模板也是这个写法）。
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
@@ -65,16 +66,17 @@ val releaseSigningReady = signingStoreFile?.isFile == true &&
 
 android {
     namespace = "com.cyshine.music"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_local_notifications 23 的 android 库自己用 compileSdk 37，
+    // AGP 不允许依赖方的 compileSdk 高于本模块，所以这里跟到 37。
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
+        // flutter_local_notifications 10+ 用 java.time 实现定时通知，
+        // 老系统要靠 desugaring 补齐这些 API；不开启会在编译期直接失败。
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
     }
 
     signingConfigs {
@@ -95,18 +97,21 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         manifestPlaceholders["appLabel"] = appLabel
+
+        // 只把目标 ABI 打进去。放在 defaultConfig 才管用：写在 buildTypes 里
+        // 只影响该 buildType 的 NDK 处理，AAR（basslib）里预置的 jniLibs 仍会
+        // 把 armeabi-v7a / x86_64 一起带进包，白白多出三分之二体积。
+        // split-per-abi 时由 Flutter 自己按 ABI 拆包，这里不再设。
+        if (!splitPerAbi) {
+            ndk {
+                abiFilters.clear()
+                abiFilters += requestedAbis
+            }
+        }
     }
 
     buildTypes {
         release {
-            // ABI splits already select the packaged architectures. AGP rejects
-            // combining them with an NDK abiFilters selection, even for debug.
-            if (!splitPerAbi) {
-                ndk {
-                    abiFilters.clear()
-                    abiFilters += requestedAbis
-                }
-            }
             if (releaseSigningReady) {
                 signingConfig = signingConfigs.getByName("channelRelease")
             }
@@ -140,11 +145,19 @@ gradle.taskGraph.whenReady {
     }
 }
 
+// AGP 9 移除了 android {} 里的 kotlinOptions，Kotlin 编译参数改在这里设。
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
 flutter {
     source = "../.."
 }
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     // Compile against jaudiotagger without bundling another copy. The
     // flutter_audio_tagger plugin already packages jaudiotagger-android.jar;
     // our app channel uses the same runtime classes but avoids returning the

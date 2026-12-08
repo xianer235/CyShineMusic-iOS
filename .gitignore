@@ -69,5 +69,15 @@ CLAUDE.md
 packages/bass_player/ios/Frameworks/
 packages/bass_player/ios/Classes/CHeaders/bass*.h
 
+# Android 签名：keystore 与密码只留在本机，绝不入库。
+# 参考 android/signing/README.md；丢了 keystore 就无法覆盖安装新版本。
+android/signing/*.jks
+android/signing/*.properties
+android/local.properties
+
+# Gradle 的构建输出与报告（android/ 下的 build 不是 Flutter 的 build/，单独忽略）
+android/build/
+android/.gradle/
+
 # 会话工作记录（含本机路径等本地信息，不入库）
 .workbuddy/

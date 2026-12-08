@@ -1,6 +1,6 @@
 plugins {
     id 'com.android.library'
-    id 'kotlin-android'
+    // 用 AGP 9 内置 Kotlin 编译，不再应用 kotlin-android 插件。
 }
 
 group = 'com.cyshine.bass_player'
@@ -8,19 +8,22 @@ version = '0.1.0'
 
 android {
     namespace = 'com.cyshine.bass_player'
-    compileSdk = 35
+    compileSdk = 36
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
-    }
-
     defaultConfig {
         minSdk = 24
+    }
+}
+
+// AGP 9 移除了 android {} 里的 kotlinOptions，Kotlin 参数改在 kotlin {} 里设。
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
 
