@@ -138,6 +138,27 @@ class GatewayClient {
     return GatewayTrackPage.fromJson(json);
   }
 
+  /// 搜索专辑 / 歌单。`type` 只能传 `album` 或 `playlist`。
+  ///
+  /// 上游这两类页面比单曲重，网关给的是 60 秒超时；界面切到这两个分类
+  /// 才发请求，不要和单曲搜索一起并发——实测会把单曲结果也拖慢。
+  Future<GatewayCollectionPage> searchCollections({
+    required String query,
+    required String type,
+    List<String> sources = const [],
+    int page = 1,
+    int? pageSize,
+  }) async {
+    final json = await _searchJson(
+      query: query,
+      type: type,
+      sources: sources,
+      page: page,
+      pageSize: pageSize,
+    );
+    return GatewayCollectionPage.fromJson(json);
+  }
+
   Future<Map<String, dynamic>> _searchJson({
     required String query,
     required String type,

@@ -5,7 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/dio_factory.dart';
 import '../../core/api/music_api.dart';
+import '../../core/gateway/gateway_models.dart';
 import '../../core/models/enums.dart';
+import '../../core/models/search_category.dart';
 import '../../core/models/search_response.dart';
 import '../../core/services/app_logger.dart';
 import '../../core/storage/settings_store.dart';
@@ -16,28 +18,36 @@ class SearchQuery {
     required this.keyword,
     required this.source,
     required this.page,
+    this.category = SearchCategory.song,
   });
 
   final String keyword;
   final MusicSource source;
   final int page;
+  final SearchCategory category;
 
-  SearchQuery copyWith({String? keyword, MusicSource? source, int? page}) =>
-      SearchQuery(
-        keyword: keyword ?? this.keyword,
-        source: source ?? this.source,
-        page: page ?? this.page,
-      );
+  SearchQuery copyWith({
+    String? keyword,
+    MusicSource? source,
+    int? page,
+    SearchCategory? category,
+  }) => SearchQuery(
+    keyword: keyword ?? this.keyword,
+    source: source ?? this.source,
+    page: page ?? this.page,
+    category: category ?? this.category,
+  );
 
   @override
   bool operator ==(Object other) =>
       other is SearchQuery &&
       other.keyword == keyword &&
       other.source == source &&
-      other.page == page;
+      other.page == page &&
+      other.category == category;
 
   @override
-  int get hashCode => Object.hash(keyword, source, page);
+  int get hashCode => Object.hash(keyword, source, page, category);
 }
 
 class SearchState {
@@ -48,6 +58,8 @@ class SearchState {
     this.loading = false,
     this.error,
     this.response,
+    this.collections,
+    this.category = SearchCategory.song,
     this.searchActive = false,
   });
 
@@ -57,6 +69,11 @@ class SearchState {
   final bool loading;
   final String? error;
   final SearchResponse? response;
+
+  /// 专辑 / 歌单分类的结果；单曲分类下为 null。
+  final GatewayCollectionPage? collections;
+
+  final SearchCategory category;
   final bool searchActive;
 
   bool get isSearchActive =>
@@ -69,6 +86,8 @@ class SearchState {
     bool? loading,
     Object? error = _sentinel,
     Object? response = _sentinel,
+    Object? collections = _sentinel,
+    SearchCategory? category,
     bool? searchActive,
   }) => SearchState(
     keyword: keyword ?? this.keyword,
@@ -79,6 +98,10 @@ class SearchState {
     response: identical(response, _sentinel)
         ? this.response
         : response as SearchResponse?,
+    collections: identical(collections, _sentinel)
+        ? this.collections
+        : collections as GatewayCollectionPage?,
+    category: category ?? this.category,
     searchActive: searchActive ?? this.searchActive,
   );
 
@@ -92,18 +115,31 @@ class SearchController extends Notifier<SearchState> {
   final Map<SearchQuery, Future<SearchResponse>> _inFlight =
       <SearchQuery, Future<SearchResponse>>{};
 
+  /// 专辑 / 歌单的结果单独缓存：从「单曲」切过去再切回来不该重发请求。
+  final Map<SearchQuery, GatewayCollectionPage> _collectionCache =
+      <SearchQuery, GatewayCollectionPage>{};
+  final Map<SearchQuery, Future<GatewayCollectionPage>> _collectionInFlight =
+      <SearchQuery, Future<GatewayCollectionPage>>{};
+
   @override
   SearchState build() {
     ref.onDispose(() {
       _activeRequest = null;
       _responseCache.clear();
       _inFlight.clear();
+      _collectionCache.clear();
+      _collectionInFlight.clear();
     });
     ref.listen<Set<MusicSource>>(
       settingsProvider.select((settings) => settings.enabledSearchSources),
       (previous, next) {
         _activeRequest = Object();
         _responseCache.removeWhere(
+          (query, _) =>
+              query.source == MusicSource.all ||
+              (query.source != MusicSource.all && !next.contains(query.source)),
+        );
+        _collectionCache.removeWhere(
           (query, _) =>
               query.source == MusicSource.all ||
               (query.source != MusicSource.all && !next.contains(query.source)),
@@ -120,6 +156,7 @@ class SearchController extends Notifier<SearchState> {
           loading: false,
           error: null,
           response: null,
+          collections: null,
         );
         if (keyword.trim().isNotEmpty) {
           unawaited(search(keyword: keyword, source: activeSource));
@@ -137,6 +174,9 @@ class SearchController extends Notifier<SearchState> {
       (previous, next) {
         _activeRequest = Object();
         _responseCache.removeWhere(
+          (query, _) => query.source == MusicSource.all,
+        );
+        _collectionCache.removeWhere(
           (query, _) => query.source == MusicSource.all,
         );
         if (state.isSearchActive &&
@@ -159,6 +199,17 @@ class SearchController extends Notifier<SearchState> {
     }
   }
 
+  /// 切换搜索分类。
+  ///
+  /// 切过去**才**发请求：单曲快、专辑/歌单慢，三类一起并发会把最慢的
+  /// 那一类拖成整个搜索的等待时间。已搜过的分类直接命中缓存，瞬间显示。
+  void setCategory(SearchCategory category) {
+    if (category == state.category) return;
+    state = state.copyWith(category: category, page: 1, error: null);
+    if (state.keyword.trim().isEmpty) return;
+    unawaited(search(keyword: state.keyword, source: state.source, page: 1));
+  }
+
   Future<void> search({
     required String keyword,
     MusicSource? source,
@@ -175,6 +226,7 @@ class SearchController extends Notifier<SearchState> {
       keyword: cleaned,
       source: activeSource,
       page: page,
+      category: state.category,
     );
 
     // Identity-only marker: the underlying SDK fan-out doesn't accept a
@@ -192,6 +244,20 @@ class SearchController extends Notifier<SearchState> {
       searchActive: true,
     );
 
+    if (query.category.isCollection) {
+      await _searchCollections(query: query, request: request);
+      return;
+    }
+    await _searchSongs(query: query, request: request);
+  }
+
+  Future<void> _searchSongs({
+    required SearchQuery query,
+    required Object request,
+  }) async {
+    final cleaned = query.keyword;
+    final activeSource = query.source;
+    final page = query.page;
     final cached = _responseCache[query];
     if (cached != null) {
       state = state.copyWith(response: cached);
@@ -253,6 +319,71 @@ class SearchController extends Notifier<SearchState> {
     } finally {
       if (existing == null && identical(_inFlight[query], future)) {
         _inFlight.remove(query);
+      }
+    }
+  }
+
+  /// 专辑 / 歌单：只有网关能搜，失败要让用户看见原因（多半是没配网关）。
+  Future<void> _searchCollections({
+    required SearchQuery query,
+    required Object request,
+  }) async {
+    final cached = _collectionCache[query];
+    if (cached != null) {
+      state = state.copyWith(collections: cached, error: null);
+      return;
+    }
+
+    state = state.copyWith(loading: true);
+    final existing = _collectionInFlight[query];
+    final future =
+        existing ??
+        Future<GatewayCollectionPage>.sync(
+          () => ref
+              .read(musicApiProvider)
+              .searchCollections(
+                keyword: query.keyword,
+                source: query.source,
+                category: query.category,
+                page: query.page,
+              ),
+        );
+    if (existing == null) {
+      _collectionInFlight[query] = future;
+    }
+    unawaited(
+      AppLogger.write(
+        'search',
+        '${existing == null ? 'START' : 'JOIN'} type=${query.category.code} '
+            'keyword="${query.keyword}" source=${query.source.code} '
+            'page=${query.page}',
+      ),
+    );
+    try {
+      final result = await future;
+      _collectionCache[query] = result;
+      if (!identical(request, _activeRequest)) return;
+      unawaited(
+        AppLogger.write(
+          'search',
+          'OK type=${query.category.code} keyword="${query.keyword}" '
+              'page=${query.page} count=${result.items.length}',
+        ),
+      );
+      state = state.copyWith(loading: false, collections: result, error: null);
+    } catch (e) {
+      if (!identical(request, _activeRequest)) return;
+      unawaited(
+        AppLogger.write(
+          'search',
+          'FAIL type=${query.category.code} keyword="${query.keyword}" '
+              'page=${query.page} error=$e',
+        ),
+      );
+      state = state.copyWith(loading: false, error: e.toString());
+    } finally {
+      if (existing == null && identical(_collectionInFlight[query], future)) {
+        _collectionInFlight.remove(query);
       }
     }
   }

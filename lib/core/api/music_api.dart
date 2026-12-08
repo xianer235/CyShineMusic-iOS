@@ -2,12 +2,14 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../gateway/gateway_client.dart';
+import '../gateway/gateway_models.dart';
 import '../models/enums.dart';
 import '../models/leaderboard_info.dart';
 import '../models/lyric_info.dart';
 import '../models/music_info.dart';
 import '../models/playlist_info.dart';
 import '../models/playlist_summary.dart';
+import '../models/search_category.dart';
 import '../models/search_response.dart';
 import '../sdk/leaderboard_sdk.dart';
 import '../sdk/music_sdk.dart' as sdk;
@@ -60,6 +62,20 @@ class MusicApi implements MusicBackend {
       total: result.total,
       source: result.source,
     );
+  }
+
+  /// 底座自带的各平台 SDK 没有「搜专辑 / 搜歌单」入口，只做单曲搜索。
+  ///
+  /// 这里明确报错，而不是悄悄返回空列表：界面要的是「为什么没有结果」的
+  /// 答案，静默空列表会让用户以为专辑真的不存在。
+  @override
+  Future<GatewayCollectionPage> searchCollections({
+    required String keyword,
+    required MusicSource source,
+    required SearchCategory category,
+    int page = 1,
+  }) async {
+    throw const MusicBackendException('搜索专辑和歌单需要先在「音乐网关」里填好地址和令牌');
   }
 
   // Local: parallel tip from each platform with round-robin merge.

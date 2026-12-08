@@ -5,8 +5,13 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart' hide SearchController;
 import 'package:flutter/material.dart' as material show SearchController;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/api/music_api.dart';
+import '../../core/gateway/gateway_client.dart';
+import '../../core/gateway/gateway_cover.dart';
+import '../../core/gateway/gateway_models.dart';
+import '../../core/models/search_category.dart';
 import '../shell/shell_bottom_area.dart';
 import '../../core/debug/debug_paint_guard.dart';
 import '../../core/gateway/nas_library_controller.dart';
@@ -17,6 +22,7 @@ import '../../core/ui/app_toast.dart';
 import '../../core/ui/expressive_loading_status.dart';
 import '../downloads/download_progress.dart';
 import '../downloads/track_download_target_sheet.dart';
+import '../gateway/gateway_widgets.dart';
 import '../discovery/discovery_content.dart';
 import '../discovery/discovery_controller.dart';
 import '../music_sources/music_source_action_guard.dart';
@@ -27,6 +33,7 @@ import '../playlists/playlist_store.dart';
 import '../shell/widgets/shell_header.dart';
 import 'search_controller.dart';
 import 'search_toolbar_state.dart';
+import 'widgets/search_category_tabs.dart';
 import 'widgets/search_result_tile.dart';
 import 'widgets/source_filter_chips.dart';
 import '../shell/shell_navigation.dart';
@@ -197,6 +204,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               ),
             ),
             if (state.isSearchActive) ...[
+              const SearchCategoryTabs(),
+              const SizedBox(height: 6),
               const SourceFilterChips(),
               const SizedBox(height: 4),
               Expanded(
@@ -296,8 +305,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       return;
     }
     final response = state.response;
-    final hasResults = response != null && response.list.isNotEmpty;
-    final allPage = response?.allPage ?? state.page;
+    final collections = state.collections;
+    final isCollection = state.category.isCollection;
+    final hasResults = isCollection
+        ? (collections?.items.isNotEmpty ?? false)
+        : response != null && response.list.isNotEmpty;
+    final allPage = isCollection
+        ? (collections?.totalPages ?? state.page)
+        : (response?.allPage ?? state.page);
     final canNext =
         hasResults && state.page < (allPage > 0 ? allPage : state.page + 1);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -714,14 +729,17 @@ class _SearchPreludePainter extends CustomPainter {
 }
 
 class _SearchLoadingStatus extends StatelessWidget {
-  const _SearchLoadingStatus();
+  const _SearchLoadingStatus({
+    this.title = '正在搜索',
+    this.subtitle = '正在聚合多个音乐平台的结果',
+  });
+
+  final String title;
+  final String subtitle;
 
   @override
   Widget build(BuildContext context) {
-    return const ExpressiveLoadingStatus(
-      title: '正在搜索',
-      subtitle: '正在聚合多个音乐平台的结果',
-    );
+    return ExpressiveLoadingStatus(title: title, subtitle: subtitle);
   }
 }
 
@@ -817,6 +835,12 @@ class _ResultsArea extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (state.category.isCollection) {
+      return _CollectionResultsArea(
+        state: state,
+        scrollController: scrollController,
+      );
+    }
     if (state.loading && state.response == null) {
       return const _SearchLoadingStatus();
     }
@@ -870,6 +894,120 @@ class _ResultsArea extends StatelessWidget {
   }
 }
 
+/// 专辑 / 歌单结果：卡片网格。
+///
+/// 与单曲列表分开渲染，因为卡片本身要拿去开详情页，不能点一下就开始播。
+class _CollectionResultsArea extends ConsumerWidget {
+  const _CollectionResultsArea({
+    required this.state,
+    required this.scrollController,
+  });
+
+  final SearchState state;
+  final ScrollController scrollController;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isAlbum = state.category == SearchCategory.album;
+    if (state.loading && state.collections == null) {
+      return _SearchLoadingStatus(
+        title: isAlbum ? '正在搜索专辑' : '正在搜索歌单',
+        // 上游这两类页面比单曲重，先说明白，免得用户以为卡住了。
+        subtitle: '上游整理专辑与歌单较慢，通常要几秒',
+      );
+    }
+
+    final page = state.collections;
+    if (page == null) {
+      return _CenterStatus(
+        icon: isAlbum ? Icons.album_outlined : Icons.queue_music_rounded,
+        title: isAlbum ? '按专辑查找' : '按歌单查找',
+        subtitle: '输入关键词后在这里查看更多版本与合集',
+        compact: true,
+      );
+    }
+    if (page.items.isEmpty) {
+      return _CenterStatus(
+        icon: Icons.manage_search_rounded,
+        title: isAlbum ? '没有找到专辑' : '没有找到歌单',
+        subtitle: '试试更换关键词或音乐来源',
+        compact: true,
+      );
+    }
+
+    final client = ref.watch(gatewayClientProvider);
+    return CustomScrollView(
+      key: PageStorageKey<String>('search-${state.category.code}-scroll'),
+      controller: scrollController,
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
+          sliver: SliverToBoxAdapter(
+            child: _ResultsSummary(
+              visibleCount: page.items.length,
+              reportedTotal: page.total,
+              page: state.page,
+              allPage: page.totalPages,
+              loading: state.loading,
+              unit: '个',
+            ),
+          ),
+        ),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            12,
+            0,
+            12,
+            ShellBottomArea.contentPadding(context, 156),
+          ),
+          sliver: SliverGrid(
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 14,
+              childAspectRatio: 0.62,
+            ),
+            delegate: SliverChildBuilderDelegate((context, index) {
+              final item = page.items[index];
+              return GatewayCollectionCard(
+                key: ValueKey(
+                  'search-${state.category.code}-${item.source}-${item.id}',
+                ),
+                name: item.name,
+                coverUrl: signedCoverUrl(client, item.coverPath),
+                coverHeaders: client?.imageHeaders,
+                subtitle: _collectionSubtitle(item),
+                onTap: () => _openCollection(context, item),
+              );
+            }, childCount: page.items.length),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _openCollection(BuildContext context, GatewayCollection item) {
+    final uri = Uri(
+      path: '/gateway/${state.category.code}',
+      queryParameters: {
+        'source': item.source,
+        'id': item.id,
+        'name': item.name,
+      },
+    );
+    context.go(uri.toString());
+  }
+
+  static String _collectionSubtitle(GatewayCollection item) {
+    final parts = <String>[
+      gatewaySourceLabel(item.source),
+      if (item.creator.isNotEmpty) item.creator,
+      if (item.trackCount > 0) '${item.trackCount} 首',
+    ];
+    return parts.join(' · ');
+  }
+}
+
 class _SearchResultDivider extends StatelessWidget {
   const _SearchResultDivider();
 
@@ -893,6 +1031,7 @@ class _ResultsSummary extends StatelessWidget {
     required this.page,
     required this.allPage,
     required this.loading,
+    this.unit = '首',
   });
 
   final int visibleCount;
@@ -901,12 +1040,15 @@ class _ResultsSummary extends StatelessWidget {
   final int allPage;
   final bool loading;
 
+  /// 计数单位：单曲是「首」，专辑/歌单是「个」。
+  final String unit;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final countLabel = reportedTotal > 0
-        ? '$reportedTotal 首'
-        : '本页 $visibleCount 首';
+        ? '$reportedTotal $unit'
+        : '本页 $visibleCount $unit';
     final normalizedAllPage = allPage < page ? page : allPage;
     final pageLabel = normalizedAllPage > 1
         ? '$page / $normalizedAllPage'

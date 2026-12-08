@@ -1,9 +1,11 @@
+import '../gateway/gateway_models.dart';
 import '../models/enums.dart';
 import '../models/leaderboard_info.dart';
 import '../models/lyric_info.dart';
 import '../models/music_info.dart';
 import '../models/playlist_info.dart';
 import '../models/playlist_summary.dart';
+import '../models/search_category.dart';
 import '../models/search_response.dart';
 
 /// 探索类数据能力的统一入口。
@@ -20,6 +22,17 @@ abstract interface class MusicBackend {
     required MusicSource source,
     int page = 1,
     int limit = 30,
+  });
+
+  /// 搜索专辑 / 歌单。
+  ///
+  /// 只有网关能搜这两类：底座自带的各平台 SDK 只做单曲搜索。
+  /// 没配网关时 [MusicApi] 直接报错，界面据此提示。
+  Future<GatewayCollectionPage> searchCollections({
+    required String keyword,
+    required MusicSource source,
+    required SearchCategory category,
+    int page = 1,
   });
 
   Future<List<String>> searchTip({

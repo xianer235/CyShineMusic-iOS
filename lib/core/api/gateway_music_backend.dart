@@ -8,6 +8,7 @@ import '../models/lyric_info.dart';
 import '../models/music_info.dart';
 import '../models/playlist_info.dart';
 import '../models/playlist_summary.dart';
+import '../models/search_category.dart';
 import '../models/search_response.dart';
 import '../sdk/music_sdk.dart' as sdk;
 import '../sdk/playlist_catalog_sdk.dart';
@@ -74,6 +75,25 @@ class GatewayMusicBackend implements MusicBackend {
     );
   }
 
+  @override
+  Future<GatewayCollectionPage> searchCollections({
+    required String keyword,
+    required MusicSource source,
+    required SearchCategory category,
+    int page = 1,
+  }) async {
+    final targets = _searchTargets(source);
+    if (targets.isEmpty) return GatewayCollectionPage.empty;
+    return _guard(
+      () => _client.searchCollections(
+        query: keyword,
+        type: category.code,
+        sources: targets.map(gatewaySourceCode).toList(growable: false),
+        page: page,
+      ),
+    );
+  }
+
   /// 搜索联想仍然用本地 SDK：网关没有对应接口，而且它只是补全提示，
   /// 不参与播放与入库，不构成"两套音源"。
   @override
@@ -115,9 +135,7 @@ class GatewayMusicBackend implements MusicBackend {
       id: target.id,
       // 老版本网关不返回歌单名；界面多半还有列表页带过来的摘要，
       // 这里只做可读兜底，不让标题空着。
-      name: result.name.isNotEmpty
-          ? result.name
-          : '${target.source.label}歌单',
+      name: result.name.isNotEmpty ? result.name : '${target.source.label}歌单',
       source: target.source,
       tracks: _toMusicInfos(result.songs),
       coverUrl: signedCoverUrl(_client, result.coverPath),

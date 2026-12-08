@@ -700,3 +700,66 @@ class AppStateConflict implements Exception {
   @override
   String toString() => 'AppStateConflict(rev: ${current.rev})';
 }
+
+/// `/api/search?type=album|playlist` 的卡片分页。
+///
+/// 与 [GatewayTrackPage] 的区别只在于列表元素是歌单/专辑卡片；
+/// 分页字段同名，界面可以共用一套翻页逻辑。
+class GatewayCollectionPage {
+  const GatewayCollectionPage({
+    required this.items,
+    required this.total,
+    required this.page,
+    required this.pageSize,
+    required this.totalPages,
+  });
+
+  final List<GatewayCollection> items;
+  final int total;
+  final int page;
+  final int pageSize;
+  final int totalPages;
+
+  bool get hasMore => totalPages > page;
+
+  static const GatewayCollectionPage empty = GatewayCollectionPage(
+    items: <GatewayCollection>[],
+    total: 0,
+    page: 1,
+    pageSize: 0,
+    totalPages: 1,
+  );
+
+  factory GatewayCollectionPage.fromJson(Map<String, dynamic> json) {
+    final items = <GatewayCollection>[];
+    final raw = json['collections'];
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is Map<String, dynamic>) {
+          items.add(GatewayCollection.fromJson(item));
+        } else if (item is Map) {
+          items.add(
+            GatewayCollection.fromJson(Map<String, dynamic>.from(item)),
+          );
+        }
+      }
+    }
+    final total = (json['total'] as num?)?.toInt() ?? items.length;
+    final pageSize = (json['pageSize'] as num?)?.toInt() ?? items.length;
+    final totalPages =
+        (json['totalPages'] as num?)?.toInt() ?? _ceilPages(total, pageSize);
+    return GatewayCollectionPage(
+      items: items,
+      total: total,
+      page: (json['page'] as num?)?.toInt() ?? 1,
+      pageSize: pageSize <= 0 ? items.length : pageSize,
+      totalPages: totalPages <= 0 ? 1 : totalPages,
+    );
+  }
+
+  /// 上游未必给 totalPages，按 total/pageSize 自己算一份。
+  static int _ceilPages(int total, int pageSize) {
+    if (pageSize <= 0) return 1;
+    return (total + pageSize - 1) ~/ pageSize;
+  }
+}
