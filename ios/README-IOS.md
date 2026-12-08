@@ -125,7 +125,8 @@ git commit -m "iOS port"
 git push origin ios        # 或手动触发 workflow_dispatch
 
 # 然后在 GitHub → Actions → iOS Build (unsigned IPA) → 下载 artifact：
-#   CyShineMusic-unsigned-ipa / CyShineMusic-unsigned.ipa
+#   CyShineMusic-2.0.17-unsigned-ipa / CyShineMusic-2.0.17-unsigned.ipa
+#   （artifact 与里面的 ipa 都带版本号，下载时就能看出是哪一版）
 ```
 
 工作流里已包含：装 Flutter（含国内镜像变量）、取 BASS、校验 preload 一致性、生成图标、
@@ -168,7 +169,7 @@ Release 说明里的「本次变更」是自动从上一个 `ios-v*` tag 算出�
 ### 3.4 侧载安装
 
 ```text
-1. 把 CyShineMusic-unsigned.ipa 传到 iPhone（AirDrop / 文件 App / 网盘）
+1. 把 CyShineMusic-<版本号>-unsigned.ipa 传到 iPhone（AirDrop / 文件 App / 网盘）
 2. 用 AltStore 或 SideStore 打开该 IPA 安装
 3. 首次运行需在 设置 → 通用 → VPN与设备管理 里信任证书
 4. **重启一次 iPhone** —— 侧载的 app 扩展要等 PlugInKit 扫描注册，
@@ -185,7 +186,8 @@ Release 说明里的「本次变更」是自动从上一个 `ios-v*` tag 算出�
 **编译链路已在 GitHub Actions（macOS runner）上完整跑通并产出未签名 IPA。**
 仓库：`https://github.com/xianer235/CyShineMusic-iOS`，分支 `ios`。
 （`upstream` 指向上游 `chenweitian423/CyShineMusic-iOS`，只用来同步，构建与发版只认本仓。）
-Actions → `iOS Build (unsigned IPA)` → artifact `CyShineMusic-unsigned-ipa`。
+Actions → `iOS Build (unsigned IPA)` → artifact `CyShineMusic-<版本号>-unsigned-ipa`。
+产物名与 Release 附件一致（都带版本号）。
 产物约 **16 MB**（随版本浮动），已核实内嵌 `bass / bassflac / bassape / bassopus / basswv / bassdsd`
 与三个插件 framework，`music_source_preload.js`、15 个备用图标、Info.plist 各项均正确。
 

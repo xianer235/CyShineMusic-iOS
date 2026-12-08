@@ -266,6 +266,8 @@ jobs:
           exit 0
 
       - name: Package unsigned IPA
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
         run: |
           set -e
           APP_PATH=build/ios/iphoneos/Runner.app
@@ -276,15 +278,15 @@ jobs:
           # SideStore / AltStore 用 CFBundleDisplayName 当 App ID 名称，苹果只收 ASCII，
           # 中文名会报 invalid value ... 'appIdName'。改成 ASCII，中文名走 zh-Hans 本地化。
           python3 tool/ascii_display_name.py build/ipa/Payload/Runner.app Qixian
-          cd build/ipa
-          zip -qry ../CyShineMusic-unsigned.ipa Payload
-          cd ../..
-          ls -lh build/CyShineMusic-unsigned.ipa
+          # 文件名带版本号：下载下来能一眼看出是哪一版，不用解压去看 Info.plist。
+          ASSET="CyShineMusic-${VERSION}-unsigned.ipa"
+          ( cd build/ipa && zip -qry "../$ASSET" Payload )
+          ls -lh "build/$ASSET"
           echo "### 产物" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          echo "未签名 IPA: build/CyShineMusic-unsigned.ipa" >> "$GITHUB_STEP_SUMMARY"
-          echo "版本: ${{ steps.version.outputs.name }} (${{ steps.version.outputs.number }})" >> "$GITHUB_STEP_SUMMARY"
+          echo "未签名 IPA: build/$ASSET" >> "$GITHUB_STEP_SUMMARY"
+          echo "版本: ${VERSION} (${{ steps.version.outputs.number }})" >> "$GITHUB_STEP_SUMMARY"
           echo "App 大小: $(du -sh "$APP_PATH" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
@@ -293,8 +295,8 @@ jobs:
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: CyShineMusic-unsigned-ipa
-          path: build/CyShineMusic-unsigned.ipa
+          name: CyShineMusic-${{ steps.version.outputs.name }}-unsigned-ipa
+          path: build/CyShineMusic-${{ steps.version.outputs.name }}-unsigned.ipa
           retention-days: 14
 
       - name: Upload build logs on failure
@@ -339,17 +341,33 @@ jobs:
       - name: Download built IPA
         uses: actions/download-artifact@v4
         with:
-          name: CyShineMusic-unsigned-ipa
+          # 用 pattern 而不是精确名：artifact 名带版本号，而「重跑失败的 job」会
+          # 复用上一次构建留下的 artifact，可能还是改动前的旧名。
+          # `*` 可以匹配空串，所以新旧两种命名都能命中。
+          pattern: CyShineMusic-*unsigned-ipa
           path: dist
+          merge-multiple: true
 
-      - name: Rename IPA and compute checksum
+      # 文件名在构建任务里已经带上版本号，这里只做校验 + 算校验和。
+      # 校验是有意义的：万一拿到的是别的版本的 artifact，Release 就会挂错包。
+      - name: Verify IPA name and compute checksum
         id: package
         env:
           VERSION: ${{ needs.build-ios.outputs.version }}
         run: |
           set -euo pipefail
           ASSET="dist/CyShineMusic-${VERSION}-unsigned.ipa"
-          mv dist/CyShineMusic-unsigned.ipa "$ASSET"
+          if [ ! -f "$ASSET" ]; then
+            OLD="dist/CyShineMusic-unsigned.ipa"
+            if [ -f "$OLD" ]; then
+              echo "::warning::拿到的是旧命名 artifact，重命名为 $(basename "$ASSET")"
+              mv "$OLD" "$ASSET"
+            else
+              echo "::error::没有找到 $ASSET，dist 里实际内容："
+              ls -la dist
+              exit 1
+            fi
+          fi
           SHA="$(sha256sum "$ASSET" | cut -d' ' -f1)"
           echo "asset=$ASSET" >> "$GITHUB_OUTPUT"
           echo "sha256=$SHA" >> "$GITHUB_OUTPUT"

@@ -6,7 +6,9 @@
 # （原因见那个脚本头部的注释）。所以 `flutter run` 装的调试包**永远没有
 # 灵动岛**，只能用正式包验证。
 #
-# 出包后：把 build/CyShineMusic-unsigned.ipa 拖进 SideStore / AltStore 自签安装。
+# 出包后：把 build/CyShineMusic-<版本号>-unsigned.ipa 拖进 SideStore / AltStore 自签安装。
+# 文件名带版本号，是为了在「文件」App 或 AirDrop 列表里一眼看出这是哪一版。
+# 同时会留一个固定名软链接 build/CyShineMusic-unsigned.ipa 指向最新出的包。
 #
 # 用法：
 #   bash tool/build-ipa.sh              # 版本号取 tool/ios_version.txt，构建号取当前时间
@@ -26,6 +28,10 @@ if [ -z "$NAME" ]; then
 fi
 # iOS 的 CFBundleVersion 必须是递增整数。用 yyyymmddHHMM 既递增又能看出出包时间。
 NUMBER="${IOS_BUILD_NUMBER:-$(date +%Y%m%d%H%M)}"
+
+# 文件名带上版本号，和 GitHub Release 附件同名，下载下来一眼能对上。
+IPA="build/CyShineMusic-${NAME}-unsigned.ipa"
+LEGACY_IPA="build/CyShineMusic-unsigned.ipa"
 
 echo "==> 版本 $NAME ($NUMBER)"
 
@@ -59,9 +65,16 @@ cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/
 echo "==> 显示名转 ASCII（给 SideStore 申请 App ID 用）"
 python3 tool/ascii_display_name.py build/ipa/Payload/Runner.app "${SIDELOAD_DISPLAY_NAME:-Qixian}"
 
-( cd build/ipa && zip -qry ../CyShineMusic-unsigned.ipa Payload )
+( cd build/ipa && zip -qry "../$(basename "$IPA")" Payload )
+
+# 固定名做成软链接，老文档、习惯路径、以及可能残留的脚本引用都不会断。
+# 每次出包重新指向新文件，不会留下上一个版本的副本。
+ln -sf "CyShineMusic-${NAME}-unsigned.ipa" "$LEGACY_IPA"
 
 echo
-ls -lh build/CyShineMusic-unsigned.ipa
+ls -lh "$IPA"
 echo
-echo "[done] 用 SideStore / AltStore 装这个 IPA：build/CyShineMusic-unsigned.ipa"
+echo "[done] 版本 ${NAME}（build ${NUMBER}）"
+echo "[done] 装这个：$IPA"
+echo "[done] 固定名 $LEGACY_IPA 是指向它的软链接"
+echo "[done] 装完在 App 里 设置 → 检查更新 能看到「当前版本」，用来核对装的是不是最新"
