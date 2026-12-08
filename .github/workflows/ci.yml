@@ -26,8 +26,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # 必须与 ios-build.yml 一致，否则会出现「本地过、CI 的 dart 版本不认某个语法」。
-  FLUTTER_VERSION: '3.47.7'
+  # 用 **3.50.1**，与本机开发环境和 ios-build.yml 的安卓 job 一致。
+  # （iOS job 那套钉 3.47.7 是因为 BASS/pod 侧的历史原因，测试不跑那套工具链。）
+  # 测试用的 dart 版本和本地不一致时，会出现「本地过、CI 报语法不认」。
+  FLUTTER_VERSION: '3.50.1'
   # 不要设 FLUTTER_STORAGE_BASE_URL / PUB_HOSTED_URL 走国内镜像：
   # flutter-action 的 setup.sh 会拿它拼版本清单地址，runner 在境外，
   # storage.flutter-io.cn 返回纯文本 404，jq 解析失败后整步崩掉。

@@ -348,6 +348,19 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # Maven Central 会按出口 IP 限流，共享 runner 上偶发 429 Too Many Requests
+      # （2.0.18 的 APK 就是因此失败，重试也立刻再撞）。缓存 ~/.gradle 后
+      # 常用构件不再每次重新下载，撞限流的概率明显下降。
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
