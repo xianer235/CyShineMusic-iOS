@@ -1,0 +1,59 @@
+name: CI (analyze + test)
+
+# 分支 push 的兜底检查：只回答「这版代码还能不能编译、测试还过不过」。
+#
+# 为什么不在这里出包：出包只留 `ios-v*` tag 一个入口（见 ios-build.yml 顶部
+# 注释）。macOS runner 的额度消耗约是 ubuntu 的 10 倍，而分支构建的产物没人
+# 会去 Actions 页面下（装机走 Release + SideStore）。真要未发版的测试包，
+# 去手动跑 iOS Build / Android Build。
+#
+# 为什么用 ubuntu 而不是 macOS：flutter test 走的是 dart VM 上的
+# flutter_tester，无头运行，不需要模拟器也不需要 BASS 原生库。
+
+on:
+  push:
+    branches: [ ios ]
+    # 文档、截图改动不跑。
+    paths-ignore:
+      - '**/*.md'
+      - 'screenshots/**'
+      - 'recon/**'
+  workflow_dispatch:
+
+# 连推几次只留最后一次：前面那次的结果已经被新提交推翻，没必要占 runner。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 必须与 ios-build.yml 一致，否则会出现「本地过、CI 的 dart 版本不认某个语法」。
+  FLUTTER_VERSION: '3.47.7'
+  # 不要设 FLUTTER_STORAGE_BASE_URL / PUB_HOSTED_URL 走国内镜像：
+  # flutter-action 的 setup.sh 会拿它拼版本清单地址，runner 在境外，
+  # storage.flutter-io.cn 返回纯文本 404，jq 解析失败后整步崩掉。
+
+jobs:
+  analyze-and-test:
+    name: Analyze & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: flutter pub get
+        run: flutter pub get
+
+      # info 级提示不拦（大多是排版建议），error / warning 一律失败。
+      - name: flutter analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: flutter test
+        run: flutter test

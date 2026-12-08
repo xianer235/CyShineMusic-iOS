@@ -11,18 +11,19 @@ on:
         description: '要构建的分支或 tag'
         required: false
         default: ''
+  # **只有打 tag 才构建**。打 `ios-v2.0.19` 这类 tag 就是发版：构建成功后由
+  # 文件末尾的 release 任务自动发 GitHub Release（附 IPA + APK），SideStore
+  # 那边就能看到新版本。
+  #
+  # 分支 push **不再**在这里跑：每次提交都烧 20 分钟 macOS、产物还要去 Actions
+  # 页面手动下，纯属浪费。分支的检查交给 `ci.yml`（ubuntu 上 analyze + test，
+  # 约 4 分钟，额度消耗约是 macOS 的 1/10）。
+  # 需要未发版的测试包时，用 workflow_dispatch 手动跑（可填 ref）。
+  #
+  # 顺带的好处：CFBundleVersion 取自 run number，只跑了 tag 之后每次发版
+  # 只 +1，版本号连续；以前分支那次也占号，同一个版本号会出现两个 build。
   push:
-    branches: [ ios ]
-    # 打 `ios-v2.0.10` 这类 tag 就是发版：同样跑一遍构建，成功后由文件末尾的
-    # release 任务自动发 GitHub Release（附 IPA），SideStore 那边就能看到新版本。
-    # 注意：路径过滤对 tag 推送不生效（GitHub 的规定），所以即使只改版本号文件、
-    # 只打 tag，也一定会完整构建一次。
     tags: [ 'ios-v*' ]
-    # 文档改动没必要跑 10 分钟的 macOS 构建。
-    paths-ignore:
-      - '**/*.md'
-      - 'screenshots/**'
-      - 'recon/**'
 
 env:
   # 项目要求 Flutter >= 3.41.0（pubspec: sdk ^3.11.4）。
