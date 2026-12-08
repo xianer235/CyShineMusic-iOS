@@ -8,13 +8,13 @@ void main() {
       // 顶层 tab 不提供收起。
       '/': null,
       '/songs': null,
+      '/playlists': null,
       '/settings': null,
       // 发现区。
       '/discover/playlists/kw/123': '/',
       '/discover/leaderboards/kw': '/',
       '/discover/leaderboards/kw/456': '/discover/leaderboards/kw',
-      // 歌单。
-      '/playlists': '/songs',
+      // 歌单：详情跟随打开它的那一栏（默认参数是歌曲页）。
       '/playlists/night': '/songs',
       '/playlists/import': '/songs',
       // 歌曲分支。

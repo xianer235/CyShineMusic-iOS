@@ -36,10 +36,13 @@ bool isSongsLibraryLocation(String location) {
 /// 宽屏工具栏）和滚动收回状态机都从这里取，避免各写一份路由清单后互相漂移
 /// ——历史上 `/nas`、`/offline`、`/gateway`、`/favorites` 就因为漏加而在
 /// 进页面时把高亮打到了「发现」。
-enum ShellSection { discovery, library, player, settings }
+enum ShellSection { discovery, library, playlists, player, settings }
 
 ShellSection shellSectionFor(String location) {
   if (isDiscoveryLocation(location)) return ShellSection.discovery;
+  // 歌单是独立一栏：「歌曲」回答「按位置找歌」（本机 / 离线 / 服务器库），
+  // 歌单回答「按用途找歌」。详情页也算歌单，因为用户看到的就是一张歌单。
+  if (isPlaylistLocation(location)) return ShellSection.playlists;
   if (isSongsLibraryLocation(location) ||
       // 下载、NAS、探索全网、收藏、离线都是从「歌曲」的库范围点进去的。
       location == '/downloads' ||
@@ -47,8 +50,7 @@ ShellSection shellSectionFor(String location) {
       location.startsWith('/nas/collections') ||
       location.startsWith('/gateway') ||
       location == '/favorites' ||
-      location == '/offline' ||
-      isPlaylistLocation(location)) {
+      location == '/offline') {
     return ShellSection.library;
   }
   if (location.startsWith('/settings') || location == '/debug') {

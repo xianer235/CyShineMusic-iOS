@@ -73,7 +73,8 @@ void main() {
       expect(find.byType(DraggableScrollableSheet), findsNothing);
       expect(router.routeInformationProvider.value.uri.path, '/playlists');
       expect(find.text('夜晚循环'), findsOneWidget);
-      expect(find.byTooltip('返回上一页'), findsOneWidget);
+      // 歌单列表现在是顶层 tab 的一页，没有「上一页」可回。
+      expect(find.byTooltip('返回上一页'), findsNothing);
 
       await tester.tap(find.text('夜晚循环'));
       await _pumpUi(tester);

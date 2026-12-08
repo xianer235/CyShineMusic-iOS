@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:cy_shine_music/core/storage/settings_store.dart';
+import 'package:cy_shine_music/core/ui/marquee_text.dart';
 import 'package:cy_shine_music/features/player/lyric_parser.dart';
 import 'package:cy_shine_music/features/player/player_audio_handler.dart';
 import 'package:cy_shine_music/features/player/player_controller.dart';
@@ -43,7 +44,7 @@ void main() {
     await _pumpDock(tester, reveal: 1, position: const Duration(seconds: 5));
     final line = find.byKey(const ValueKey('dock-lyric-line'));
     expect(line, findsOneWidget);
-    expect(tester.widget<Text>(line).data, '第二句歌词');
+    expect(tester.widget<MarqueeText>(line).text, '第二句歌词');
   });
 
   testWidgets('收起成胶囊后不显示歌词', (tester) async {

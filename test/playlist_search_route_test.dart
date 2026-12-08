@@ -69,10 +69,10 @@ void main() {
     expect(find.byType(SongsSearchBar), findsNothing);
     expect(router.routeInformationProvider.value.uri.path, '/playlists/night');
 
-    // 第二次返回键：离开歌单页回歌曲首页。
+    // 第二次返回键：离开详情回歌单列表（源是歌单这一栏，不是歌曲页）。
     expect(await tester.binding.handlePopRoute(), isTrue);
     await _pumpUi(tester);
-    expect(router.routeInformationProvider.value.uri.path, '/songs');
+    expect(router.routeInformationProvider.value.uri.path, '/playlists');
     expect(tester.takeException(), isNull);
   });
 }

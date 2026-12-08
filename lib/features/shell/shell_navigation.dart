@@ -73,7 +73,7 @@ void navigateToShellTab(
   final switchesTab = toolbarIndexFor(location) != targetIndex;
   final navigation = ShellTabNavigationScope.maybeOf(context);
   if (switchesTab && navigation != null) {
-    navigation.goBranch(targetIndex == 3 ? 2 : targetIndex);
+    navigation.goBranch(branchIndexFor(targetIndex));
     return;
   }
   final target = switchesTab

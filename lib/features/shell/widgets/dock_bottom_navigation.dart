@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/ui/liquid_glass.dart';
+import '../../../core/ui/marquee_text.dart';
 import '../../../theme/app_motion.dart';
 import '../../player/active_lyric_line.dart';
 import '../../player/player_controller.dart';
@@ -241,7 +242,8 @@ class _DockTabBar extends ConsumerWidget {
 
   int _indexFor(String loc) => switch (shellSectionFor(loc)) {
     ShellSection.library => 1,
-    ShellSection.settings => 2,
+    ShellSection.playlists => 2,
+    ShellSection.settings => 3,
     // 播放页没有独立 tab，高亮沿用「发现」；胶囊在播放页本来就淡出了。
     _ => 0,
   };
@@ -250,7 +252,7 @@ class _DockTabBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
     final selectedIndex = _indexFor(location);
-    const actionCount = 3;
+    const actionCount = 4;
 
     return Center(
       child: SizedBox(
@@ -317,10 +319,27 @@ class _DockTabBar extends ConsumerWidget {
                         ),
                         Expanded(
                           child: ToolbarAction(
+                            tooltip: '歌单',
+                            label: '歌单',
+                            icon: Icons.queue_music_rounded,
+                            selected: selectedIndex == 2,
+                            width: actionWidth,
+                            height: actionHeight,
+                            onPressed: () => navigateToShellTab(
+                              context,
+                              ref,
+                              location,
+                              routeLocation,
+                              '/playlists',
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: ToolbarAction(
                             tooltip: '设置',
                             label: '设置',
                             icon: Icons.tune_rounded,
-                            selected: selectedIndex == 2,
+                            selected: selectedIndex == 3,
                             width: actionWidth,
                             height: actionHeight,
                             onPressed: () => navigateToShellTab(
@@ -485,14 +504,14 @@ class _DockPlayerStripState extends ConsumerState<_DockPlayerStrip> {
             ),
           ),
         ],
-        // 一行歌词，随当前播放位置换句；太长就省略号，不做滚动。
+        // 一行歌词，随当前播放位置换句。放不下就横向滚动——歌词常常比
+        // 「标题 + 歌手」那一列的宽度长，省略号会把后半句直接吃掉。
         if (showArtist && showLyricLine) ...[
           const SizedBox(height: 1),
-          Text(
-            lyric!,
+          MarqueeText(
             key: const ValueKey('dock-lyric-line'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            text: lyric,
+            velocity: 26,
             style: TextStyle(
               color: scheme.primary.withValues(alpha: 0.92),
               fontSize: 10.5,

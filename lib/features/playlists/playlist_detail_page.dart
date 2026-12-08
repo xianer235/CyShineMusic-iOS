@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:go_router/go_router.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../core/models/enums.dart';
 import '../../core/models/track_key.dart';
@@ -20,6 +21,7 @@ import '../../core/ui/track_row.dart';
 import '../downloads/download_history_store.dart';
 import '../downloads/download_progress.dart';
 import '../music_sources/music_source_action_guard.dart';
+import '../offline/offline_store.dart';
 import '../player/player_controller.dart';
 import '../search/widgets/quality_picker_sheet.dart';
 import '../shell/shell_toolbar_visibility.dart';
@@ -93,6 +95,8 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
         : location;
   }
 
+  String? _documentsPath;
+
   @override
   void initState() {
     super.initState();
@@ -100,6 +104,19 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
       playlistDetailToolbarStateProvider.notifier,
     );
     _shellToolbarController = ref.read(shellToolbarVisibleProvider.notifier);
+    unawaited(_loadDocumentsPath());
+  }
+
+  /// 离线文件在磁盘上的绝对路径要拼一个文档目录前缀。异步拿一次，拿到后
+  /// 重建一遍就行 —— 这与「离线副本也算本地文件」是同一件事的两半。
+  Future<void> _loadDocumentsPath() async {
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      if (!mounted) return;
+      setState(() => _documentsPath = docs.path);
+    } on Object {
+      // 拿不到就退回「只查下载历史」，不要因为一个路径让整页起不来。
+    }
   }
 
   @override
@@ -141,7 +158,12 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     }
 
     final history = ref.watch(downloadHistoryProvider);
-    final localIndex = LocalHistoryIndex(history);
+    final offlineEntries = ref.watch(offlineStoreProvider);
+    final localIndex = LocalHistoryIndex(
+      history,
+      offline: offlineEntries,
+      documentsPath: _documentsPath,
+    );
     final resolved = playlist.tracks
         .map((track) {
           final localEntry = localIndex.resolve(track, playlist.id);

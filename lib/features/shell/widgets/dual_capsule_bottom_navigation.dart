@@ -174,11 +174,12 @@ class _DualCapsuleNavBar extends ConsumerWidget {
   final PlayerTransition? transition;
 
   int _dualCapsuleIndexFor(String loc) {
-    // 三个胶囊：发现 / 歌曲 / 我的。归属判断统一走 shellSectionFor，
+    // 四个胶囊：发现 / 歌曲 / 歌单 / 我的。归属判断统一走 shellSectionFor，
     // 播放页仍高亮「发现」（胶囊在播放页被迷你播放条替换，不影响）。
     return switch (shellSectionFor(loc)) {
       ShellSection.library => 1,
-      ShellSection.settings => 2,
+      ShellSection.playlists => 2,
+      ShellSection.settings => 3,
       _ => 0,
     };
   }
@@ -186,7 +187,7 @@ class _DualCapsuleNavBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
-    const actionCount = 3;
+    const actionCount = 4;
     final selectedIndex = _dualCapsuleIndexFor(location);
 
     return SizedBox(
@@ -272,10 +273,27 @@ class _DualCapsuleNavBar extends ConsumerWidget {
                           ),
                           Expanded(
                             child: ToolbarAction(
+                              tooltip: '歌单',
+                              label: '歌单',
+                              icon: Icons.queue_music_rounded,
+                              selected: selectedIndex == 2,
+                              width: actionWidth,
+                              height: actionHeight,
+                              onPressed: () => navigateToShellTab(
+                                context,
+                                ref,
+                                location,
+                                routeLocation,
+                                '/playlists',
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: ToolbarAction(
                               tooltip: '设置',
                               label: '设置',
                               icon: Icons.tune_rounded,
-                              selected: selectedIndex == 2,
+                              selected: selectedIndex == 3,
                               width: actionWidth,
                               height: actionHeight,
                               onPressed: () => navigateToShellTab(

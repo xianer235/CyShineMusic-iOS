@@ -109,7 +109,7 @@ class ShellHeader extends ConsumerWidget {
     if (location.startsWith('/discover/leaderboards/')) {
       return location.split('/').length > 4 ? '榜单详情' : '排行榜';
     }
-    if (location == '/playlists') return '歌单管理';
+    if (location == '/playlists') return '歌单';
     if (location == '/favorites') return '我的收藏';
     if (location == '/playlists/import') return '导入歌单';
     if (location.startsWith('/playlists/')) return '歌单详情';

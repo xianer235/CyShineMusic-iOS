@@ -20,31 +20,35 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('songs tab remembers the playlist view and re-tap goes to root', (
-    tester,
-  ) async {
-    await _usePhoneViewport(tester);
-    final router = await _pumpApp(tester, initialLocation: '/playlists/night');
+  testWidgets(
+    'playlists tab remembers the detail view and re-tap goes to root',
+    (tester) async {
+      await _usePhoneViewport(tester);
+      final router = await _pumpApp(
+        tester,
+        initialLocation: '/playlists/night',
+      );
 
-    // 记录初始位置后切到设置。
-    await tester.tap(find.byTooltip('设置'));
-    await _pumpUi(tester);
-    expect(router.routeInformationProvider.value.uri.path, '/settings');
+      // 记录初始位置后切到设置。
+      await tester.tap(find.byTooltip('设置'));
+      await _pumpUi(tester);
+      expect(router.routeInformationProvider.value.uri.path, '/settings');
 
-    // 点歌曲 tab 回到记忆中的歌单视图，而不是 /songs。
-    await tester.tap(find.byTooltip('歌曲'));
-    await _pumpUi(tester);
-    expect(
-      router.routeInformationProvider.value.uri.toString(),
-      '/playlists/night',
-    );
+      // 点歌单 tab 回到记忆中的详情页，而不是歌单列表。
+      await tester.tap(find.byTooltip('歌单'));
+      await _pumpUi(tester);
+      expect(
+        router.routeInformationProvider.value.uri.toString(),
+        '/playlists/night',
+      );
 
-    // 已在歌曲 tab 内再点一次 → 回 tab 根。
-    await tester.tap(find.byTooltip('歌曲'));
-    await _pumpUi(tester);
-    expect(router.routeInformationProvider.value.uri.path, '/songs');
-    expect(tester.takeException(), isNull);
-  });
+      // 已在歌单 tab 内再点一次 → 回 tab 根。
+      await tester.tap(find.byTooltip('歌单'));
+      await _pumpUi(tester);
+      expect(router.routeInformationProvider.value.uri.path, '/playlists');
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('tab memory keeps the query string of the remembered location', (
     tester,
@@ -68,7 +72,7 @@ void main() {
 
     await tester.tap(find.byTooltip('设置'));
     await _pumpUi(tester);
-    await tester.tap(find.byTooltip('歌曲'));
+    await tester.tap(find.byTooltip('歌单'));
     await _pumpUi(tester);
     expect(
       router.routeInformationProvider.value.uri.toString(),
@@ -77,7 +81,22 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('player round trip does not disturb the songs tab memory', (
+  testWidgets('four tabs are all reachable', (tester) async {
+    await _usePhoneViewport(tester);
+    final router = await _pumpApp(tester, initialLocation: '/songs');
+
+    for (final label in <String>['发现', '歌曲', '歌单', '设置']) {
+      expect(find.byTooltip(label), findsOneWidget, reason: '$label tab 不见了');
+    }
+
+    await tester.tap(find.byTooltip('歌单'));
+    await _pumpUi(tester);
+    expect(router.routeInformationProvider.value.uri.path, '/playlists');
+    // 四个胶囊挤在 390 宽的屏里不能溢出，溢出会在这里抛异常。
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('player round trip does not disturb the playlists tab memory', (
     tester,
   ) async {
     await _usePhoneViewport(tester);
@@ -94,7 +113,7 @@ void main() {
 
     await tester.tap(find.byTooltip('设置'));
     await _pumpUi(tester);
-    await tester.tap(find.byTooltip('歌曲'));
+    await tester.tap(find.byTooltip('歌单'));
     await _pumpUi(tester);
     expect(router.routeInformationProvider.value.uri.path, '/playlists/night');
     expect(tester.takeException(), isNull);

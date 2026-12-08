@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:go_router/go_router.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../core/models/enums.dart';
 import '../../core/services/embedded_artwork_cache.dart';
@@ -17,6 +18,7 @@ import '../../core/ui/app_refresh_indicator.dart';
 import '../../theme/app_motion.dart';
 import '../downloads/download_history_store.dart';
 import '../music_sources/music_source_action_guard.dart';
+import '../offline/offline_store.dart';
 import '../player/player_controller.dart';
 import '../player/queue_item.dart';
 import '../playlists/playlist_browser_sheet.dart';
@@ -93,6 +95,7 @@ class _SongsPageState extends ConsumerState<SongsPage> {
     _scanCache = ref.read(localSongScanCacheProvider);
     _seedFromScanCache();
     _scanCache.addListener(_handleScanCacheChanged);
+    unawaited(_loadDocumentsPath());
     if (widget.searchMode) _enableSearchFocusHandling();
     _firstRouteTransitionSettled = _waitForFirstRouteTransition();
     _localMusicDirSubscription = ref.listenManual(
@@ -361,6 +364,19 @@ class _SongsPageState extends ConsumerState<SongsPage> {
     return out;
   }
 
+  /// 离线文件在磁盘上的绝对路径前缀。异步拿一次，拿到后重建即可。
+  String? _documentsPath;
+
+  Future<void> _loadDocumentsPath() async {
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      if (!mounted) return;
+      setState(() => _documentsPath = docs.path);
+    } on Object {
+      // 拿不到就只查下载历史，不要因为一个路径让整页起不来。
+    }
+  }
+
   ({
     List<DownloadHistoryEntry> songs,
     Map<String, PlaylistTrack> tracksByEntryId,
@@ -369,7 +385,11 @@ class _SongsPageState extends ConsumerState<SongsPage> {
     LocalPlaylist playlist,
     List<DownloadHistoryEntry> history,
   ) {
-    final localIndex = LocalHistoryIndex(history);
+    final localIndex = LocalHistoryIndex(
+      history,
+      offline: ref.read(offlineStoreProvider),
+      documentsPath: _documentsPath,
+    );
     final songs = <DownloadHistoryEntry>[];
     final tracksByEntryId = <String, PlaylistTrack>{};
     for (final track in playlist.tracks) {
@@ -1151,6 +1171,9 @@ class _SongsPageState extends ConsumerState<SongsPage> {
     }
     final playlistMode = selectedPlaylist != null;
     final history = ref.watch(downloadHistoryProvider);
+    // 歌单里的曲目要在「下载历史」之外再看一层离线索引，所以离线清单一变
+    // 就得重算（否则删掉离线文件后还显示成「已在本机」）。
+    ref.watch(offlineStoreProvider);
     final playlistSongs = selectedPlaylist == null
         ? null
         : _songsForPlaylist(selectedPlaylist, history);

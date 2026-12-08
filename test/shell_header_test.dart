@@ -15,7 +15,6 @@ void main() {
     for (final entry in <String, String>{
       '/settings/sources': '音源管理',
       '/settings/equalizer': '均衡器',
-      '/playlists': '歌单管理',
       '/downloads': '下载',
       '/songs/search': '搜索本地歌曲',
       '/discover/leaderboards/kw': '排行榜',
@@ -46,7 +45,8 @@ void main() {
   });
 
   testWidgets('tab roots do not show a back affordance', (tester) async {
-    for (final location in <String>['/', '/settings']) {
+    // 歌单现在也是顶层 tab，所以它不该再有返回箭头。
+    for (final location in <String>['/', '/playlists', '/settings']) {
       await _pumpHeader(tester, location);
       expect(find.byTooltip('返回上一页'), findsNothing);
       expect(find.bySemanticsLabel('下拉关闭页面'), findsNothing);
@@ -74,9 +74,9 @@ void main() {
   });
 
   test('toolbar highlights logical parent sections for child routes', () {
-    expect(toolbarIndexFor('/settings/sources'), 3);
+    expect(toolbarIndexFor('/settings/sources'), 4);
     expect(toolbarIndexFor('/songs/search'), 1);
-    expect(toolbarIndexFor('/playlists/example'), 1);
+    expect(toolbarIndexFor('/playlists/example'), 2);
   });
 
   // 回归：这几条路由曾经漏在"歌曲"tab的清单外，进页面时高亮掉到"发现"。
@@ -92,8 +92,6 @@ void main() {
       '/gateway/search',
       '/favorites',
       '/offline',
-      '/playlists',
-      '/playlists/example',
     ]) {
       expect(
         shellSectionFor(location),
@@ -101,6 +99,20 @@ void main() {
         reason: '$location 应归属歌曲区',
       );
       expect(toolbarIndexFor(location), 1, reason: '$location 的高亮下标应为 1');
+    }
+
+    // 歌单现在是独立一栏：歌曲管位置，歌单管用途。
+    for (final location in [
+      '/playlists',
+      '/playlists/example',
+      '/playlists/import',
+    ]) {
+      expect(
+        shellSectionFor(location),
+        ShellSection.playlists,
+        reason: '$location 应归属歌单区',
+      );
+      expect(toolbarIndexFor(location), 2, reason: '$location 的高亮下标应为 2');
     }
   });
 
@@ -110,7 +122,11 @@ void main() {
     expect(shellSectionFor('/player'), ShellSection.player);
     expect(shellSectionFor('/settings'), ShellSection.settings);
     expect(shellSectionFor('/debug'), ShellSection.settings);
-    expect(toolbarIndexFor('/player'), 2);
+    // 逻辑下标里播放页占 3 号位，但它不是 tab，分支序号由 branchIndexFor 减 1。
+    expect(toolbarIndexFor('/player'), 3);
+    expect(toolbarIndexFor('/settings'), 4);
+    expect(branchIndexFor(toolbarIndexFor('/settings')), 3);
+    expect(branchIndexFor(toolbarIndexFor('/playlists')), 2);
     expect(toolbarIndexFor('/'), 0);
   });
 }

@@ -80,10 +80,16 @@ double toolbarOpacityFor(double reveal) {
   return Curves.easeOut.transform(fadeProgress);
 }
 
-int toolbarIndexFor(String location) =>
-    switch (shellSectionFor(location)) {
-      ShellSection.discovery => 0,
-      ShellSection.library => 1,
-      ShellSection.player => 2,
-      ShellSection.settings => 3,
-    };
+/// 逻辑 tab 序号。**播放页不是 tab**（它是浮层，只借用 2 号位），所以
+/// branch 序号要减掉它：见 [branchIndexFor]。
+int toolbarIndexFor(String location) => switch (shellSectionFor(location)) {
+  ShellSection.discovery => 0,
+  ShellSection.library => 1,
+  ShellSection.playlists => 2,
+  ShellSection.player => 3,
+  ShellSection.settings => 4,
+};
+
+/// 逻辑序号 → `StatefulShellRoute` 的分支序号（播放页不占分支）。
+int branchIndexFor(int toolbarIndex) =>
+    toolbarIndex <= 2 ? toolbarIndex : toolbarIndex - 1;

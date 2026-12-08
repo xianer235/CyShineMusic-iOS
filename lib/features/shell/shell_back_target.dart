@@ -15,7 +15,12 @@ String? shellBackLocationFor(
   final path = Uri.tryParse(location)?.path ?? location;
 
   // 顶层 tab：没有「上一页」。
-  if (path == '/' || path == '/songs' || path == '/settings') return null;
+  if (path == '/' ||
+      path == '/songs' ||
+      path == '/playlists' ||
+      path == '/settings') {
+    return null;
+  }
 
   // 发现区：详情退回发现页；榜单详情退回该平台的榜单列表。
   if (path.startsWith('/discover/playlists/')) return '/';
@@ -27,8 +32,7 @@ String? shellBackLocationFor(
     return '/';
   }
 
-  // 本地歌单：管理页回歌曲页；详情页跟随打开它时记录的来源（歌单管理或歌曲）。
-  if (path == '/playlists') return '/songs';
+  // 本地歌单：详情页跟随打开它时记录的来源（歌单栏）。
   if (path.startsWith('/playlists/')) return playlistBackLocation;
 
   // 歌曲分支下的二级页。

@@ -325,6 +325,13 @@ GoRouter createAppRouter({
                       ),
                     ),
                   ),
+                ],
+              ),
+              // 歌单：独立一栏。「歌曲」管位置（本机 / 离线 / 服务器库），
+              // 歌单管用途；两者不合并，否则同一首歌在三个位置各出现一次。
+              StatefulShellBranch(
+                initialLocation: '/playlists',
+                routes: [
                   GoRoute(
                     path: '/playlists',
                     pageBuilder: (context, state) => NoTransitionPage(
@@ -575,9 +582,8 @@ String _playerReturnLocationFromExtra(Object? extra) {
 
 String _playlistBackLocationFromUri(Uri uri) {
   if (uri.path == '/playlists/import') return '/playlists';
-  if (uri.path.startsWith('/playlists/') &&
-      uri.queryParameters['from'] == 'manage') {
-    return '/playlists';
-  }
+  // 歌单详情现在都从「歌单」这一栏进，返回就是歌单列表。旧链接里带的
+  // `?from=manage` 不再需要，但留着不解析，免得历史深链报错。
+  if (uri.path.startsWith('/playlists/')) return '/playlists';
   return '/songs';
 }
