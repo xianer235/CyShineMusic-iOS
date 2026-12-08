@@ -1975,9 +1975,22 @@ class PlayerController extends StateNotifier<PlayerState>
     final cached = music.meta.picUrl?.trim();
     if (cached != null && cached.isNotEmpty) return cached;
 
+    final client = _ref.read(gatewayClientProvider);
     final coverPath = music.raw['coverPath'];
-    if (coverPath is! String || coverPath.trim().isEmpty) return null;
-    return signedCoverUrl(_ref.read(gatewayClientProvider), coverPath);
+    if (coverPath is String && coverPath.trim().isNotEmpty) {
+      return signedCoverUrl(client, coverPath);
+    }
+
+    // NAS 曲目兜底：上游列表常常不给 cover 字段（文件里其实有内嵌封面），
+    // 这时直接走 `/api/cover?id=<曲目id>`，由网关向 NAS 取内嵌图。
+    // 只在 nas 源上这么做——在线平台的 id 不在本地库里，请求必然 404。
+    if (music.source == MusicSource.nas && music.id.trim().isNotEmpty) {
+      return signedCoverUrl(
+        client,
+        '/api/cover?id=${Uri.encodeComponent(music.id.trim())}',
+      );
+    }
+    return null;
   }
 
   Uri? _networkArtworkUri(String? value) {
@@ -2353,7 +2366,21 @@ class PlayerController extends StateNotifier<PlayerState>
     final client = _ref.read(gatewayClientProvider);
     if (client == null) return false;
 
+    // NAS 曲目的歌词和封面都靠网关向 NAS 侧要：上游对 local 曲目会读内嵌
+    // 标签或同名 .lrc，但只给 id 时某些版本匹配不上，和点播一样需要
+    // name/artist/album/extra 一起带上。
+    final rawExtra = music.raw['extra'];
+    final extra = switch (rawExtra) {
+      final Map<String, dynamic> value => value,
+      final Map value => Map<String, dynamic>.from(value),
+      _ => const <String, dynamic>{},
+    };
     String? lrc;
+    // NAS 曲目的歌词由上游现读文件（内嵌标签 / 同名 .lrc），大文件在慢盘上
+    // 可能要好几秒，8 秒预算会先断在客户端这边。网关自己给上游 15 秒。
+    final timeout = music.source == MusicSource.nas
+        ? const Duration(seconds: 15)
+        : _lyricLoadTimeout;
     try {
       lrc = await client
           .lyric(
@@ -2361,14 +2388,24 @@ class PlayerController extends StateNotifier<PlayerState>
             id: music.id,
             name: music.name,
             artist: music.singer,
+            album: music.albumName,
+            duration: gatewayDurationSeconds(music.interval),
+            extra: extra.isEmpty ? null : extra,
           )
-          .timeout(_lyricLoadTimeout);
+          .timeout(timeout);
     } catch (e) {
       await AppLogger.write('player', '$logPrefix gateway failed: $e');
       if (!identical(_requestToken, token)) return true;
       return false;
     }
     if (!identical(_requestToken, token)) return true;
+    // 记一笔结果长度：歌词"没出来"时，能立刻分清是网关明确回了空、
+    // 还是请求压根没发出去（日志里没有这行就是后者）。
+    await AppLogger.write(
+      'player',
+      '$logPrefix gateway ok source=${gatewaySourceCode(music.source)} '
+          'id=${music.id} chars=${lrc?.trim().length ?? 0}',
+    );
     _applyLyricText(lrc);
     return true;
   }

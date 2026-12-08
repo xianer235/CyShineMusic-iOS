@@ -439,7 +439,15 @@ public final class BassPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
       }
       completed = false
     }
-    if BASS_ChannelPlay(stream, 1) == 0 {
+    // ★ restart 必须区分「暂停中继续」和「从头开始」：
+    // BASS_ChannelPlay 的第二个参数为 TRUE 时，会把播放位置重置到起点。
+    // 原来这里恒传 1，导致暂停后点播放变成从头播（进度条归零）。
+    // 只有当前不是暂停态（刚 load 完还没播过 / 已 stop）才需要 restart。
+    let active = BASS_ChannelIsActive(stream)
+    let paused = active == UInt32(BASS_ACTIVE_PAUSED)
+      || active == UInt32(BASS_ACTIVE_PAUSED_DEVICE)
+    let restartFlag: Int32 = paused ? 0 : 1
+    if BASS_ChannelPlay(stream, restartFlag) == 0 {
       throw BassError.fromLastError(operation: "play")
     }
     refreshPlaybackState()
