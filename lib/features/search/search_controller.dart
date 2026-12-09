@@ -56,6 +56,7 @@ class SearchState {
     this.source = MusicSource.all,
     this.page = 1,
     this.loading = false,
+    this.loadingMore = false,
     this.error,
     this.response,
     this.collections,
@@ -67,6 +68,9 @@ class SearchState {
   final MusicSource source;
   final int page;
   final bool loading;
+
+  /// 翻页加载中：与首次搜索区分开，避免把已有结果替换成加载态。
+  final bool loadingMore;
   final String? error;
   final SearchResponse? response;
 
@@ -84,6 +88,7 @@ class SearchState {
     MusicSource? source,
     int? page,
     bool? loading,
+    bool? loadingMore,
     Object? error = _sentinel,
     Object? response = _sentinel,
     Object? collections = _sentinel,
@@ -94,6 +99,7 @@ class SearchState {
     source: source ?? this.source,
     page: page ?? this.page,
     loading: loading ?? this.loading,
+    loadingMore: loadingMore ?? this.loadingMore,
     error: identical(error, _sentinel) ? this.error : error as String?,
     response: identical(response, _sentinel)
         ? this.response
@@ -240,6 +246,7 @@ class SearchController extends Notifier<SearchState> {
       source: activeSource,
       page: page,
       loading: false,
+      loadingMore: false,
       error: null,
       searchActive: true,
     );
@@ -386,6 +393,77 @@ class SearchController extends Notifier<SearchState> {
         _collectionInFlight.remove(query);
       }
     }
+  }
+
+  /// 专辑/歌单结果翻页：把下一页追加到已有结果后面。
+  ///
+  /// 搜索默认只取第一页，不翻页的话用户会觉得「结果不全」。
+  /// 走独立方法而不是 search()，避免清空 keyword 缓存和重置列表。
+  Future<void> loadMoreCollections() async {
+    final current = state.collections;
+    if (current == null || state.loading || state.loadingMore) return;
+    final nextPage = state.page + 1;
+    if (nextPage > current.totalPages) return;
+
+    final query = SearchQuery(
+      keyword: state.keyword.trim(),
+      source: state.source,
+      page: nextPage,
+      category: state.category,
+    );
+    final cached = _collectionCache[query];
+    if (cached != null) {
+      state = state.copyWith(
+        page: nextPage,
+        collections: _mergeCollections(current, cached),
+      );
+      return;
+    }
+
+    final request = Object();
+    _activeRequest = request;
+    state = state.copyWith(loadingMore: true, error: null);
+    try {
+      final result = await ref
+          .read(musicApiProvider)
+          .searchCollections(
+            keyword: query.keyword,
+            source: query.source,
+            category: query.category,
+            page: query.page,
+          );
+      if (!identical(request, _activeRequest)) return;
+      _collectionCache[query] = result;
+      state = state.copyWith(
+        page: nextPage,
+        collections: _mergeCollections(current, result),
+        loadingMore: false,
+      );
+    } catch (e) {
+      if (!identical(request, _activeRequest)) return;
+      state = state.copyWith(loadingMore: false, error: e.toString());
+    }
+  }
+
+  /// 按 id+来源去重追加，避免上游分页重叠时卡片重复。
+  GatewayCollectionPage _mergeCollections(
+    GatewayCollectionPage current,
+    GatewayCollectionPage next,
+  ) {
+    final seen = <String>{
+      for (final item in current.items) '${item.source}:${item.id}',
+    };
+    final merged = <GatewayCollection>[...current.items];
+    for (final item in next.items) {
+      if (seen.add('${item.source}:${item.id}')) merged.add(item);
+    }
+    return GatewayCollectionPage(
+      items: merged,
+      total: next.total > 0 ? next.total : current.total,
+      page: next.page,
+      pageSize: next.pageSize,
+      totalPages: next.totalPages,
+    );
   }
 
   void clearError() {

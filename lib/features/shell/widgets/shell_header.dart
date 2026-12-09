@@ -160,6 +160,7 @@ class ShellSectionHeader extends StatelessWidget {
     this.compact = false,
     this.fontSize,
     this.leading,
+    this.trailing,
     this.onBack,
   });
 
@@ -172,6 +173,9 @@ class ShellSectionHeader extends StatelessWidget {
   final double? fontSize;
 
   final Widget? leading;
+
+  /// 标题行右侧的动作按钮（如发现页的「分类」入口）。不传则不占空间。
+  final Widget? trailing;
 
   /// 传了就在左上角画返回箭头；不传则看有没有可收起的页面作用域。
   final VoidCallback? onBack;
@@ -228,6 +232,10 @@ class ShellSectionHeader extends StatelessWidget {
                   ),
                 ),
               ),
+              if (trailing case final trailing?) ...[
+                const SizedBox(width: 8),
+                trailing,
+              ],
             ],
           ),
         ],

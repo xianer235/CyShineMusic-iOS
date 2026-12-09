@@ -57,10 +57,13 @@ void main() {
 
     test('不是封面接口时不动它', () {
       expect(signedCoverUrl(_client(), '/api/stream/abc'), isNull);
-      expect(
-        signedCoverUrl(_client(), 'https://cdn.example.com/a.jpg'),
-        isNull,
-      );
+    });
+
+    test('上游绝对地址原样返回：旧网关没转代理路径时也能显示封面', () {
+      const remote = 'https://cdn.example.com/a.jpg';
+      expect(signedCoverUrl(_client(), remote), remote);
+      // 非 http(s) 的绝对地址不猜，继续用占位图。
+      expect(signedCoverUrl(_client(), 'data:image/png;base64,AAAA'), isNull);
     });
 
     test('封面路径为空或没有 url/id 参数时返回 null', () {

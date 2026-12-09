@@ -53,11 +53,18 @@ class GatewayCover extends StatelessWidget {
 
     if (url == null || url!.isEmpty) return placeholder;
 
+    // 绝对地址是上游图床（旧网关或未转代理路径的情况），
+    // 绝不能把网关的 Authorization 头发给第三方，否则等于泄露令牌。
+    final uri = Uri.tryParse(url!);
+    final isRemoteAbsolute =
+        uri != null && (uri.hasScheme || uri.hasAuthority);
+    final safeHeaders = isRemoteAbsolute ? null : headers;
+
     return ClipRRect(
       borderRadius: borderRadius,
       child: CachedNetworkImage(
         imageUrl: url!,
-        httpHeaders: headers,
+        httpHeaders: safeHeaders,
         width: size,
         height: size,
         fit: BoxFit.cover,

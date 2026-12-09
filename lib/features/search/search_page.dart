@@ -220,7 +220,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           children: [
             // 首页自绘「发现」标题（AppShell 对发现区路由不占顶栏空间），
             // 打开歌单/榜单详情时导航器高度不变，容器变换才不会跳动。
-            const ShellSectionHeader(title: '发现', compact: true, fontSize: 22),
+            ShellSectionHeader(
+              title: '发现',
+              compact: true,
+              fontSize: 22,
+              // 歌单分类页此前只躲在「探索全网」里，用户根本找不到。
+              // 放在常驻标题行右侧，切歌单分类或不搜索都一眼可见。
+              trailing: const _CategoryShortcut(),
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 2, 12, 4),
               child: _NativeSearchField(
@@ -440,6 +447,56 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     return state.source == MusicSource.all || !enabled.contains(state.source)
         ? MusicSource.all
         : state.source;
+  }
+}
+
+/// 发现页标题右侧的「分类」快捷入口，一步到歌单分类页。
+///
+/// 之前分类页要先进「探索全网」再点平台筛选行末尾的 chip，
+/// 而探索全网本身又没有稳定入口——等于分类功能白做了。
+class _CategoryShortcut extends StatelessWidget {
+  const _CategoryShortcut();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      label: '按分类找歌单',
+      child: Material(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          key: const ValueKey('discovery-categories-entry'),
+          onTap: () => context.go('/gateway/categories'),
+          borderRadius: BorderRadius.circular(10),
+          // 控制在 24px 高，别把标题行撑高、挤掉搜索结果的一行。
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.grid_view_rounded,
+                  size: 14,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 3),
+                Text(
+                  '分类',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurface,
+                    height: 1,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -1105,6 +1162,29 @@ class _CollectionResultsAreaState
             ),
           ),
         ),
+        if (_state.page < page.totalPages)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+              child: OutlinedButton.icon(
+                key: const ValueKey('search-load-more'),
+                onPressed: _state.loadingMore
+                    ? null
+                    : () => ref
+                        .read(searchControllerProvider.notifier)
+                        .loadMoreCollections(),
+                icon: _state.loadingMore
+                    ? const SizedBox.square(
+                        dimension: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.expand_more_rounded, size: 16),
+                label: Text(
+                  _state.loadingMore ? '正在加载…' : '加载更多（第 ${_state.page + 1} 页）',
+                ),
+              ),
+            ),
+          ),
         SliverPadding(
           padding: EdgeInsets.fromLTRB(
             12,

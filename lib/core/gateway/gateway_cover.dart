@@ -28,9 +28,14 @@ String? signedCoverUrl(GatewayClient? client, String? coverPath) {
   if (path == null || path.isEmpty) return null;
 
   final uri = Uri.tryParse(path);
-  // 只处理网关自己的相对路径；已经带域名的绝对地址不签，
-  // 否则会拼成 `https://网关/https://别的域名/...` 这种无效串。
-  if (uri == null || uri.hasScheme || uri.hasAuthority) return null;
+  if (uri == null) return null;
+  // 上游封面有时是绝对地址（比如旧版网关没转成代理路径）。
+  // 这种地址没法签名，但直接拿去加载仍比显示空占位图好，原样返回。
+  if (uri.hasScheme || uri.hasAuthority) {
+    final scheme = uri.scheme.toLowerCase();
+    return (scheme == 'http' || scheme == 'https') ? path : null;
+  }
+  // 网关自己的其它相对路径不参与签名。
   if (uri.path != '/api/cover') return null;
 
   // 注意：这里必须用**解码后**的原始地址/曲目 id 参与签名。

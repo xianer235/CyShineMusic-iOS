@@ -18,6 +18,7 @@ import 'package:cy_shine_music/core/models/music_info.dart';
 import 'package:cy_shine_music/core/models/online_collection_kind.dart';
 import 'package:cy_shine_music/core/models/playlist_info.dart';
 import 'package:cy_shine_music/core/models/playlist_summary.dart';
+import 'package:cy_shine_music/core/models/search_category.dart';
 import 'package:cy_shine_music/core/models/search_response.dart';
 import 'package:cy_shine_music/core/music_sources/music_source_controller.dart';
 import 'package:cy_shine_music/core/storage/settings_store.dart';
@@ -818,6 +819,69 @@ void main() {
   });
 
   testWidgets(
+    'discovery shows a permanent shortcut to playlist categories',
+    (tester) async {
+      await _useViewport(tester, const Size(390, 844));
+      final prefs = await _freshPreferences();
+      final fake = _FakeDiscoveryApi();
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          musicApiProvider.overrideWithValue(fake),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(_appWithContainer(container, const SearchPage()));
+      await tester.pumpAndSettle();
+
+      // 未搜索、未进探索全网时就必须可见——分类页藏太深等于没有。
+      expect(find.byKey(const ValueKey('discovery-categories-entry')), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'album search loads the next page instead of showing only the first',
+    (tester) async {
+      await _useViewport(tester, const Size(390, 844));
+      final prefs = await _freshPreferences();
+      final fake = _FakeDiscoveryApi();
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          musicApiProvider.overrideWithValue(fake),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(_appWithContainer(container, const SearchPage()));
+      await tester.pumpAndSettle();
+
+      // 先搜出结果，分类 tabs 才出现，再切到专辑。
+      await tester.tap(find.byKey(const ValueKey('discovery-search-field')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText).last, '专辑');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('search-category-album')));
+      await tester.pumpAndSettle();
+
+      final controller = container.read(searchControllerProvider);
+      expect(controller.page, 1);
+      expect(controller.collections!.items.length, 1);
+      expect(find.byKey(const ValueKey('search-load-more')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('search-load-more')));
+      await tester.pumpAndSettle();
+
+      final after = container.read(searchControllerProvider);
+      expect(after.page, 2);
+      expect(after.collections!.items.length, 2);
+      expect(fake.collectionPages, [1, 2]);
+    },
+  );
+
+  testWidgets(
     'search cancel restores discovery and rejects the stale response',
     (tester) async {
       await _useViewport(tester, const Size(390, 844));
@@ -1321,6 +1385,33 @@ class _FakeDiscoveryApi extends MusicApi {
   final List<String?> featuredCategories = <String?>[];
   final List<int?> detailTrackLimits = <int?>[];
   final List<SearchQuery> searchRequests = <SearchQuery>[];
+  final List<int> collectionPages = <int>[];
+
+  @override
+  Future<GatewayCollectionPage> searchCollections({
+    required String keyword,
+    required MusicSource source,
+    required SearchCategory category,
+    int page = 1,
+  }) async {
+    collectionPages.add(page);
+    return GatewayCollectionPage(
+      items: [
+        GatewayCollection(
+          id: '${category.code}-$page',
+          source: 'netease',
+          name: '${category.code}结果 $page',
+          coverPath: null,
+          creator: '',
+          trackCount: 10,
+        ),
+      ],
+      total: 2,
+      page: page,
+      pageSize: 1,
+      totalPages: 2,
+    );
+  }
 
   @override
   Future<String?> getPicUrl({
