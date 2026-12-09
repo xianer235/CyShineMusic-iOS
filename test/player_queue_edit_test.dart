@@ -170,6 +170,45 @@ void main() {
     expect(state.track?.id, 'extra:local');
   });
 
+  test('「加入播放队列」接到队尾，不影响当前曲', () async {
+    final harness = await _Harness.create();
+    addTearDown(harness.dispose);
+    final items = await _queueItems(['a', 'b', 'c']);
+    final extra = (await _queueItems(['extra'])).single;
+
+    await harness.controller.playQueue(items, startIndex: 0);
+    await harness.controller.enqueueLastItem(extra);
+
+    var state = harness.state;
+    expect(state.queue.map((item) => item.id), [
+      'a:local',
+      'b:local',
+      'c:local',
+      'extra:local',
+    ]);
+    expect(state.queueIndex, 0);
+    expect(state.queue[state.queueIndex].id, 'a:local');
+    expect(state.track?.id, 'a:local');
+
+    // 新歌排在最后：下一首仍是原来队列里的第二首。
+    await harness.controller.playNext();
+    state = harness.state;
+    expect(state.queue[state.queueIndex].id, 'b:local');
+  });
+
+  test('队列为空时加入播放队列直接起播', () async {
+    final harness = await _Harness.create();
+    addTearDown(harness.dispose);
+    final extra = (await _queueItems(['extra'])).single;
+
+    await harness.controller.enqueueLastItem(extra);
+
+    final state = harness.state;
+    expect(state.queue.map((item) => item.id), ['extra:local']);
+    expect(state.queueIndex, 0);
+    expect(state.track?.id, 'extra:local');
+  });
+
   testWidgets('队列面板：左滑删除、清空确认都能走通', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;

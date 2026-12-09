@@ -650,6 +650,24 @@ class _SongsPageState extends ConsumerState<SongsPage> {
     showAppToast(context, '已添加到下一首播放', type: AppToastType.success);
   }
 
+  Future<void> _addToQueue(DownloadHistoryEntry entry) async {
+    final path = entry.savedPath;
+    final hasLocalFile =
+        path != null && path.isNotEmpty && File(path).existsSync();
+    if (!hasLocalFile && entry.musicInfo == null) {
+      showAppToast(context, '文件不存在，无法加入队列', type: AppToastType.warning);
+      return;
+    }
+    final available = await ensureQueueEntryMusicSourceAvailable(
+      context,
+      entry,
+    );
+    if (!available || !mounted) return;
+    await ref.read(playerControllerProvider.notifier).enqueueLast(entry);
+    if (!mounted) return;
+    showAppToast(context, '已加入播放队列', type: AppToastType.success);
+  }
+
   Future<void> _addSongToPlaylist(
     DownloadHistoryEntry entry,
     LocalPlaylist playlist,
@@ -1326,6 +1344,7 @@ class _SongsPageState extends ConsumerState<SongsPage> {
                       selected: _selectedIds.contains(entry.id),
                       onToggleSelected: () => _toggleSelection(entry),
                       onAddNext: () => _addNext(entry),
+                      onAddToQueue: () => unawaited(_addToQueue(entry)),
                       onAddToPlaylist: () =>
                           unawaited(_selectPlaylistForSong(entry)),
                       onPlay: () => _play(entry, songs),
@@ -1337,6 +1356,7 @@ class _SongsPageState extends ConsumerState<SongsPage> {
                           playlistMode: playlistMode,
                           onPlay: () => _play(entry, songs),
                           onAddNext: () => _addNext(entry),
+                          onAddToQueue: () => unawaited(_addToQueue(entry)),
                           onAddToPlaylist: () =>
                               unawaited(_selectPlaylistForSong(entry)),
                           onRemove: playlistMode

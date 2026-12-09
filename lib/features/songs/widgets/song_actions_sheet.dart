@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-enum _SongAction { play, addNext, addToPlaylist, remove }
+enum _SongAction { play, addNext, addToQueue, addToPlaylist, remove }
 
 /// 歌曲操作面板。
 ///
@@ -21,6 +21,7 @@ Future<void> showSongActionsSheet(
   required bool playlistMode,
   required VoidCallback onPlay,
   required VoidCallback onAddNext,
+  required VoidCallback onAddToQueue,
   required VoidCallback onAddToPlaylist,
   required VoidCallback onRemove,
 }) async {
@@ -45,6 +46,8 @@ Future<void> showSongActionsSheet(
       onPlay();
     case _SongAction.addNext:
       onAddNext();
+    case _SongAction.addToQueue:
+      onAddToQueue();
     case _SongAction.addToPlaylist:
       onAddToPlaylist();
     case _SongAction.remove:
@@ -105,24 +108,32 @@ class _SongActionsSheet extends StatelessWidget {
                     key: const ValueKey('song-action-add-next'),
                     icon: Icons.playlist_play_rounded,
                     title: '下一首播放',
-                    subtitle: '插到队首',
+                    subtitle: '紧跟当前曲',
                     onTap: () => close(_SongAction.addNext),
                   ),
                 ),
-                if (!playlistMode) ...[
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _ActionCard(
-                      key: const ValueKey('song-action-add-to-playlist'),
-                      icon: Icons.library_add_rounded,
-                      title: '添加到歌单',
-                      subtitle: '选一个歌单',
-                      onTap: () => close(_SongAction.addToPlaylist),
-                    ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _ActionCard(
+                    key: const ValueKey('song-action-add-to-queue'),
+                    icon: Icons.queue_music_rounded,
+                    title: '加入播放队列',
+                    subtitle: '接在队尾',
+                    onTap: () => close(_SongAction.addToQueue),
                   ),
-                ],
+                ),
               ],
             ),
+            if (!playlistMode) ...[
+              const SizedBox(height: 12),
+              _ActionCard(
+                key: const ValueKey('song-action-add-to-playlist'),
+                icon: Icons.library_add_rounded,
+                title: '添加到歌单',
+                subtitle: '选一个歌单',
+                onTap: () => close(_SongAction.addToPlaylist),
+              ),
+            ],
             const SizedBox(height: 16),
             Divider(height: 1, color: scheme.outlineVariant),
             const SizedBox(height: 4),

@@ -963,6 +963,19 @@ class PlayerController extends StateNotifier<PlayerState>
     _enqueueQueueItemNext(item);
   }
 
+  /// 把一首歌接到播放队列末尾（歌曲列表的「加入播放队列」）。
+  ///
+  /// 和「下一首播放」的区别只在于插入位置：这里不动当前曲、不切歌，
+  /// 正在听的那首照常播完，之后才轮到新加的歌。
+  Future<void> enqueueLast(DownloadHistoryEntry entry) async {
+    final item = QueueItem.fromHistory(entry);
+    if (item == null) {
+      state = state.copyWith(error: '文件不存在');
+      return;
+    }
+    await enqueueLastItem(item);
+  }
+
   void _enqueueQueueItemNext(QueueItem item) {
     final next = List<QueueItem>.of(_queue);
     final current = _hasCurrentQueueTrack ? _queueIndex : -1;
@@ -1203,6 +1216,26 @@ class PlayerController extends StateNotifier<PlayerState>
   /// 老的 [enqueueNext] 接收下载记录、已标记废弃但仍被其他页面调用；Dart 不
   /// 支持同名重载，所以队列项版本用这个更明确的名字，逻辑仍复用私有实现。
   void enqueueNextItem(QueueItem item) => _enqueueQueueItemNext(item);
+
+  /// 把一首队列项接到队尾。
+  ///
+  /// 队列为空时没有「正在听的歌」可等，直接交给 [playQueue] 起播；否则只改
+  /// 队列与播放顺序，不碰播放引擎 —— 用户点「加入播放队列」不是要点播。
+  Future<void> enqueueLastItem(QueueItem item) async {
+    if (!item.isPlayable) {
+      state = state.copyWith(error: '歌曲不可播放');
+      return;
+    }
+    if (_queue.isEmpty) {
+      await playQueue([item]);
+      return;
+    }
+    final previousLength = _queue.length;
+    _queue = List<QueueItem>.unmodifiable([..._queue, item]);
+    _extendPlayOrder(previousLength);
+    _syncQueueAvailability();
+    _persistFullSession();
+  }
 
   Future<bool> _playLocal(
     PlayerTrack track, {

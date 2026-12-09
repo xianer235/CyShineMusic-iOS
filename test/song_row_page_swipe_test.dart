@@ -26,6 +26,7 @@ void main() {
               selected: false,
               onToggleSelected: () {},
               onAddNext: () {},
+              onAddToQueue: () {},
               onAddToPlaylist: () {},
               onPlay: () {},
               onDelete: () {},
@@ -39,6 +40,7 @@ void main() {
     await tester.drag(row, const Offset(-180, 0));
     await tester.pumpAndSettle();
 
+    expect(find.text('队列'), findsOneWidget);
     expect(find.text('歌单'), findsOneWidget);
     expect(find.text('删除'), findsOneWidget);
 

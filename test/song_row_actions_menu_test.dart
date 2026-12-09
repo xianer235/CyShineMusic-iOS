@@ -6,11 +6,12 @@ import 'package:cy_shine_music/features/songs/widgets/song_row.dart';
 
 void main() {
   testWidgets(
-    'song row keeps next-play direct and adds playlist swipe action',
+    'song row keeps next-play direct and adds queue/playlist swipe actions',
     (tester) async {
       _useNarrowPhone(tester);
       final entry = _entry();
       var addNextCount = 0;
+      var addToQueueCount = 0;
       var addToPlaylistCount = 0;
       var deleteCount = 0;
 
@@ -29,6 +30,7 @@ void main() {
               selected: false,
               onToggleSelected: () {},
               onAddNext: () => addNextCount++,
+              onAddToQueue: () => addToQueueCount++,
               onAddToPlaylist: () => addToPlaylistCount++,
               onPlay: () {},
               onDelete: () => deleteCount++,
@@ -47,9 +49,17 @@ void main() {
       final row = find.byKey(const ValueKey('song-slide-song-1'));
       await tester.drag(row, const Offset(-280, 0));
       await tester.pumpAndSettle();
+      expect(find.text('队列'), findsOneWidget);
       expect(find.text('歌单'), findsOneWidget);
       expect(find.text('删除'), findsOneWidget);
 
+      await tester.tap(find.byKey(const ValueKey('song-add-queue-action')));
+      await tester.pumpAndSettle();
+      expect(addToQueueCount, 1);
+      expect(addToPlaylistCount, 0);
+
+      await tester.drag(row, const Offset(-280, 0));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('song-add-playlist-action')));
       await tester.pumpAndSettle();
       expect(addToPlaylistCount, 1);
@@ -85,6 +95,7 @@ void main() {
             selected: false,
             onToggleSelected: () {},
             onAddNext: () {},
+            onAddToQueue: () {},
             onAddToPlaylist: () {},
             onPlay: () {},
             onDelete: () => removeCount++,
@@ -99,6 +110,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('移出歌单'), findsOneWidget);
+    expect(find.text('队列'), findsOneWidget);
     expect(find.text('歌单'), findsNothing);
     expect(find.text('删除'), findsNothing);
     expect(
@@ -146,6 +158,7 @@ Widget _songRowApp({required bool playingActive}) {
         selected: false,
         onToggleSelected: () {},
         onAddNext: () {},
+        onAddToQueue: () {},
         onAddToPlaylist: () {},
         onPlay: () {},
         onDelete: () {},

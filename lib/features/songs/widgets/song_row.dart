@@ -24,6 +24,7 @@ class SongRow extends StatelessWidget {
     required this.selected,
     required this.onToggleSelected,
     required this.onAddNext,
+    required this.onAddToQueue,
     required this.onAddToPlaylist,
     required this.onPlay,
     required this.onDelete,
@@ -39,11 +40,12 @@ class SongRow extends StatelessWidget {
   final bool selected;
   final VoidCallback onToggleSelected;
   final VoidCallback onAddNext;
+  final VoidCallback onAddToQueue;
   final VoidCallback onAddToPlaylist;
   final VoidCallback onPlay;
   final VoidCallback onDelete;
 
-  /// 长按：打开单层操作菜单（播放 / 下一首 / 加入歌单 / 删除）。
+  /// 长按：打开单层操作菜单（播放 / 下一首 / 加入队列 / 加入歌单 / 删除）。
   final VoidCallback? onLongPress;
   final bool playlistMode;
 
@@ -90,8 +92,20 @@ class SongRow extends StatelessWidget {
       enabled: !batchMode,
       endActionPane: ActionPane(
         motion: const BehindMotion(),
-        extentRatio: playlistMode ? 0.22 : 0.4,
+        extentRatio: playlistMode ? 0.4 : 0.55,
         children: [
+          SlidableAction(
+            key: const ValueKey('song-add-queue-action'),
+            autoClose: false,
+            onPressed: (actionContext) async {
+              await Slidable.of(actionContext)?.close();
+              onAddToQueue();
+            },
+            backgroundColor: scheme.tertiaryContainer,
+            foregroundColor: scheme.onTertiaryContainer,
+            icon: Icons.queue_music_rounded,
+            label: '队列',
+          ),
           if (!playlistMode)
             SlidableAction(
               key: const ValueKey('song-add-playlist-action'),

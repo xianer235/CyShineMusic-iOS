@@ -11,6 +11,7 @@ void main() {
   ) async {
     var play = 0;
     var addNext = 0;
+    var addToQueue = 0;
     var addToPlaylist = 0;
     var remove = 0;
     var playlistMode = false;
@@ -28,6 +29,7 @@ void main() {
                   playlistMode: playlistMode,
                   onPlay: () => play++,
                   onAddNext: () => addNext++,
+                  onAddToQueue: () => addToQueue++,
                   onAddToPlaylist: () => addToPlaylist++,
                   onRemove: () => remove++,
                 ),
@@ -54,6 +56,12 @@ void main() {
     expect(addNext, 1);
     expect(remove, 0);
 
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('song-action-add-to-queue')));
+    await tester.pumpAndSettle();
+    expect(addToQueue, 1);
+
     // 歌单视图里没有「添加到歌单」，删除文案变成「从歌单移除」。
     playlistMode = true;
     await tester.tap(find.text('open'));
@@ -61,6 +69,10 @@ void main() {
     expect(
       find.byKey(const ValueKey('song-action-add-to-playlist')),
       findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('song-action-add-to-queue')),
+      findsOneWidget,
     );
     expect(find.text('从歌单移除'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('song-action-remove')));
@@ -94,6 +106,7 @@ void main() {
             selected: false,
             onToggleSelected: () {},
             onAddNext: () {},
+            onAddToQueue: () {},
             onAddToPlaylist: () {},
             onPlay: () {},
             onDelete: () {},
