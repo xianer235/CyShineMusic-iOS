@@ -1064,9 +1064,10 @@ class _GatewayExplorePageState extends ConsumerState<GatewayExplorePage> {
   }
 
   String _collectionSubtitle(GatewayCollection item) {
+    // 与搜索结果一致：作者在前、平台在后，先看这是谁的专辑/歌单。
     final parts = <String>[
-      gatewaySourceLabel(item.source),
       if (item.creator.isNotEmpty) item.creator,
+      gatewaySourceLabel(item.source),
       if (item.trackCount > 0) '${item.trackCount} 首',
     ];
     return parts.join(' · ');

@@ -30,6 +30,36 @@ void main() {
     expect(find.text('摇滚'), findsOneWidget);
   });
 
+  testWidgets('「全部」分类虽然 id 为空也要显示（真实页面过滤逻辑）', (tester) async {
+    // 回归：music-dl「全部」分类的 href 只有 category_name、无 category_id，
+    // 网关解析出 id 为空但 name 为「全部」。页面若按 id 过滤就会把它吞掉。
+    final client = _FakeGatewayClient()
+      ..items = const [
+        GatewayCollection(
+          id: '',
+          source: 'netease',
+          name: '全部',
+          coverPath: null,
+          creator: '',
+          trackCount: 0,
+          kind: 'category',
+        ),
+        GatewayCollection(
+          id: '流行',
+          source: 'netease',
+          name: '流行',
+          coverPath: null,
+          creator: '',
+          trackCount: 0,
+          kind: 'category',
+        ),
+      ];
+    await _pumpPage(tester, client);
+
+    expect(find.text('全部'), findsOneWidget);
+    expect(find.text('流行'), findsOneWidget);
+  });
+
   testWidgets('分类页没有网关时提示去设置，而不是空白', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -91,6 +121,7 @@ class _NoGatewayConfigController extends GatewayConfigController {
 
 class _FakeGatewayClient implements GatewayClient {
   final List<List<String>> requests = <List<String>>[];
+  List<GatewayCollection>? items;
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -108,6 +139,7 @@ class _FakeGatewayClient implements GatewayClient {
   }) async {
     requests.add(sources);
     final source = sources.isEmpty ? 'netease' : sources.first;
+    if (items != null) return items!;
     return [
       GatewayCollection(
         id: '$source-rock',

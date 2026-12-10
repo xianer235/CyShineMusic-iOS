@@ -86,6 +86,33 @@ GoRouter createAppRouter({
                       ),
                     ),
                   ),
+                  // 歌单分类：入口常驻「发现」标题栏，路由也放发现分支，
+                  // 否则一点分类底部高亮就跳到「歌曲」，看着像跑错了地方。
+                  GoRoute(
+                    path: '/gateway/categories',
+                    pageBuilder: (context, state) => NoTransitionPage(
+                      child: _shellPageContent(
+                        state,
+                        child: const GatewayCategoriesPage(),
+                      ),
+                    ),
+                  ),
+                  GoRoute(
+                    path: '/gateway/category',
+                    pageBuilder: (context, state) {
+                      final query = state.uri.queryParameters;
+                      return NoTransitionPage(
+                        child: _shellPageContent(
+                          state,
+                          child: GatewayCategoryPlaylistsPage(
+                            source: query['source'] ?? '',
+                            categoryId: query['id'] ?? '',
+                            categoryName: query['name'] ?? '',
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                   GoRoute(
                     path: '/discover/playlists/:source/:id',
                     pageBuilder: (context, state) {
@@ -263,31 +290,6 @@ GoRouter createAppRouter({
                         child: const GatewayDownloadsPage(),
                       ),
                     ),
-                  ),
-                  GoRoute(
-                    path: '/gateway/categories',
-                    pageBuilder: (context, state) => NoTransitionPage(
-                      child: _shellPageContent(
-                        state,
-                        child: const GatewayCategoriesPage(),
-                      ),
-                    ),
-                  ),
-                  GoRoute(
-                    path: '/gateway/category',
-                    pageBuilder: (context, state) {
-                      final query = state.uri.queryParameters;
-                      return NoTransitionPage(
-                        child: _shellPageContent(
-                          state,
-                          child: GatewayCategoryPlaylistsPage(
-                            source: query['source'] ?? '',
-                            categoryId: query['id'] ?? '',
-                            categoryName: query['name'] ?? '',
-                          ),
-                        ),
-                      );
-                    },
                   ),
                   GoRoute(
                     path: '/gateway/album',

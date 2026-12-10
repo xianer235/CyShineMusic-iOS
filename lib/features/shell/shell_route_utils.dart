@@ -40,6 +40,12 @@ enum ShellSection { discovery, library, playlists, player, settings }
 
 ShellSection shellSectionFor(String location) {
   if (isDiscoveryLocation(location)) return ShellSection.discovery;
+  // 歌单分类入口常驻「发现」标题栏，点它不该把高亮甩到「歌曲」。
+  // 这两条要放在通用 /gateway 判断之前。
+  if (location == '/gateway/categories' ||
+      location.startsWith('/gateway/category')) {
+    return ShellSection.discovery;
+  }
   // 歌单是独立一栏：「歌曲」回答「按位置找歌」（本机 / 离线 / 服务器库），
   // 歌单回答「按用途找歌」。详情页也算歌单，因为用户看到的就是一张歌单。
   if (isPlaylistLocation(location)) return ShellSection.playlists;

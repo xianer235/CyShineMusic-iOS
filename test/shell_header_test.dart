@@ -79,6 +79,23 @@ void main() {
     expect(toolbarIndexFor('/playlists/example'), 2);
   });
 
+  // 分类入口在「发现」标题栏，点进去必须仍高亮「发现」；
+  // 探索全网本身仍归「歌曲」，别把两条路由一起改掉。
+  test('playlist category routes belong to the discovery section', () {
+    for (final location in [
+      '/gateway/categories',
+      '/gateway/category?source=netease&id=1&name=%E6%B5%81%E8%A1%8C',
+    ]) {
+      expect(
+        shellSectionFor(location),
+        ShellSection.discovery,
+        reason: location,
+      );
+      expect(toolbarIndexFor(location), 0, reason: location);
+    }
+    expect(shellSectionFor('/gateway'), ShellSection.library);
+  });
+
   // 回归：这几条路由曾经漏在"歌曲"tab的清单外，进页面时高亮掉到"发现"。
   test('library-area routes all resolve to the songs section', () {
     for (final location in [

@@ -75,9 +75,11 @@ class _GatewayCategoriesPageState extends ConsumerState<GatewayCategoriesPage> {
       );
       if (!mounted || request != _request) return;
       setState(() {
-        // 解析不到的卡片（没有 id）点了只会跳到一个空分类页，直接不展示。
+        // 用「有名字」过滤，不能用「有 id」：music-dl 的「全部」分类 href
+        // 只有 category_name、没有 category_id（上游各源会自己兜底成全部）。
+        // 按 id 过滤会把「全部」吞掉，只剩几个子分类。
         _categories = items
-            .where((item) => item.id.isNotEmpty)
+            .where((item) => item.name.isNotEmpty)
             .toList(growable: false);
         _loading = false;
       });

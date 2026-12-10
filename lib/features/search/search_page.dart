@@ -1274,9 +1274,12 @@ class _CollectionResultsAreaState
   }
 
   static String _collectionSubtitle(GatewayCollection item) {
+    // 作者放前面：专辑看歌手、歌单看创建者，这是卡片上最想先知道的信息。
+    // 来源放后面；修复前 creator 被 onclick 里的 JS 转义串污染、source 被
+    // 误判成 local，于是显示成「服务器库 · 专辑名…」，看着像没适配。
     final parts = <String>[
-      gatewaySourceLabel(item.source),
       if (item.creator.isNotEmpty) item.creator,
+      gatewaySourceLabel(item.source),
       if (item.trackCount > 0) '共 ${item.trackCount} 首',
     ];
     return parts.join(' · ');
