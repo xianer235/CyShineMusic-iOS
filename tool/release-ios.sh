@@ -117,7 +117,7 @@ fi
 
 if ! git diff --quiet -- tool/ios_version.txt tool/android_version.txt; then
   git add tool/ios_version.txt tool/android_version.txt
-  git commit -q -m "chore(release): 版本号 $VERSION（iOS 与安卓一致）"
+  git commit -q -m "chore(release): 版本号 ${VERSION}（iOS 与安卓一致）"
   printf '已提交版本号改动：%s\n' "$(git log --oneline -1)"
 else
   printf '%s版本号文件已是 %s，没有新提交%s\n' "$DIM" "$VERSION" "$RESET"
