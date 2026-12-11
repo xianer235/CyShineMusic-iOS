@@ -227,6 +227,30 @@ class GatewayMusicBackend implements MusicBackend {
   }
 
   @override
+  Future<PlaylistInfo> getAlbum({
+    required MusicSource source,
+    required String albumId,
+    int? maxTracks,
+  }) async {
+    final result = await _guard(
+      () => _client.albumDetail(
+        source: gatewaySourceCode(source),
+        id: albumId,
+        page: 1,
+        pageSize: _pageSize(maxTracks),
+      ),
+    );
+    return PlaylistInfo(
+      id: albumId,
+      name: result.name.isNotEmpty ? result.name : '${source.label}专辑',
+      source: source,
+      tracks: _toMusicInfos(result.songs),
+      coverUrl: signedCoverUrl(_client, result.coverPath),
+      trackCount: result.total,
+    );
+  }
+
+  @override
   Future<LyricInfo> getLyric({required MusicInfo musicInfo}) async {
     final lrc = await _guard(
       () => _client.lyric(

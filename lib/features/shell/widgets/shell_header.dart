@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../downloads/download_center_page.dart';
+import '../../downloads/download_progress.dart';
 import '../../songs/songs_toolbar_state.dart';
 import '../../songs/widgets/library_chrome.dart';
 import '../../songs/widgets/library_scope_switch.dart';
 import '../page_dismiss_scope.dart';
 import '../shell_back_target.dart';
 import '../shell_route_utils.dart';
-import 'library_view_menu.dart';
 import 'shell_back_button.dart';
 
 class ShellHeader extends ConsumerWidget {
@@ -52,6 +54,11 @@ class ShellHeader extends ConsumerWidget {
         _ => LibraryScope.local,
       };
       final chrome = ref.watch(libraryChromeProvider)[active];
+      final busyDownloads = ref.watch(
+        downloadProgressProvider.select(
+          (progress) => progress.tasks.where((task) => task.isBusy).length,
+        ),
+      );
       return Column(
         children: [
           Padding(
@@ -71,6 +78,12 @@ class ShellHeader extends ConsumerWidget {
                       icon: const Icon(Icons.search_rounded, size: 20),
                       visualDensity: VisualDensity.compact,
                     ),
+                  ),
+                  // 下载中心：到手机 / 到服务器都在这一页，角标是进行中数量。
+                  // 三个库视图共用同一个入口，它跟「当前在看哪个库」无关。
+                  DownloadCenterButton(
+                    busyCount: busyDownloads,
+                    onPressed: () => context.go('/downloads'),
                   ),
                   LibraryOverflowMenu(entries: chrome?.menu ?? const []),
                 ],
@@ -118,13 +131,9 @@ class ShellHeader extends ConsumerWidget {
     if (location == '/offline') return '离线音乐';
     if (location == '/nas/collections') return '集合';
     if (location.startsWith('/nas/collections/')) return '集合曲目';
-    if (location == '/gateway') return '探索全网';
-    if (location == '/gateway/downloads') return '存歌队列';
-    if (location == '/gateway/categories') return '歌单分类';
-    if (location == '/gateway/category') return '分类歌单';
-    if (location == '/gateway/album') return '专辑';
-    if (location == '/gateway/playlist') return '歌单详情';
-    if (location == '/gateway/toplist') return '榜单详情';
+    if (location == '/discover/browse') return '浏览';
+    if (location == '/discover/category') return '分类歌单';
+    if (location.startsWith('/discover/album/')) return '专辑';
     if (location == '/settings/sources') return '音源管理';
     if (location == '/settings/gateway') return '音乐库网关';
     if (location == '/settings/webdav') return 'WebDAV 同步';
@@ -132,7 +141,7 @@ class ShellHeader extends ConsumerWidget {
     switch (location) {
       case '/history':
       case '/downloads':
-        return '下载';
+        return '下载中心';
       case '/songs':
         return '音乐库';
       case '/player':
@@ -246,8 +255,10 @@ class ShellSectionHeader extends StatelessWidget {
   }
 }
 
-/// 顶栏标题：本机视图里它同时是「本地歌曲 / 我的歌单」切换器，
-/// NAS 与离线是同一个「歌曲」——三个视图共用一条标题，才像同一页的三种看法。
+/// 顶栏标题。三个视图共用一条纯文本标题。
+///
+/// 它曾经在本机视图里兼作「本地歌曲 / 我的歌单」下拉切换器，但歌单已经是
+/// 独立一栏，同一个歌单在两处出现两种看法反而对不上；下拉已下线（2026-12-11）。
 class _LibraryTitle extends StatelessWidget {
   const _LibraryTitle({required this.chrome, required this.scheme});
 
@@ -256,18 +267,6 @@ class _LibraryTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final onSelect = chrome?.onSelectPlaylist;
-    if (onSelect != null) {
-      return Align(
-        alignment: Alignment.centerLeft,
-        child: LibraryViewMenu(
-          title: chrome!.title,
-          activePlaylistId: chrome!.activePlaylistId,
-          scheme: scheme,
-          onSelected: onSelect,
-        ),
-      );
-    }
     return Align(
       alignment: Alignment.centerLeft,
       child: Text(

@@ -25,7 +25,8 @@ import 'package:cy_shine_music/core/storage/settings_store.dart';
 import 'package:cy_shine_music/core/ui/app_toast.dart';
 import 'package:cy_shine_music/core/ui/container_transform.dart';
 import 'package:cy_shine_music/core/ui/cover_placeholder.dart';
-import 'package:cy_shine_music/features/discovery/discovery_content.dart';
+import 'package:cy_shine_music/features/discovery/discovery_browse_page.dart';
+import 'package:cy_shine_music/features/discovery/widgets/featured_playlists_view.dart';
 import 'package:cy_shine_music/features/discovery/widgets/featured_category_menu.dart';
 import 'package:cy_shine_music/features/discovery/discovery_controller.dart';
 import 'package:cy_shine_music/features/discovery/leaderboards_page.dart';
@@ -102,7 +103,10 @@ void main() {
     addTearDown(container.dispose);
 
     await tester.pumpWidget(
-      _appWithContainer(container, const DiscoveryContent()),
+      _appWithContainer(
+        container,
+        const FeaturedPlaylistsView(source: MusicSource.kw),
+      ),
     );
     await tester.pumpAndSettle();
 
@@ -117,7 +121,6 @@ void main() {
           ),
       hasLength(1),
     );
-    expect(find.text('酷我'), findsOneWidget);
     expect(
       before.values.map((offset) => offset.dx.round()).toSet(),
       hasLength(2),
@@ -144,19 +147,28 @@ void main() {
       );
       addTearDown(container.dispose);
 
+      // 榜单与精选现在各占浏览页一个页签，分别挂载验证各自的取数。
       await tester.pumpWidget(
-        _appWithContainer(container, const DiscoveryContent()),
+        _appWithContainer(
+          container,
+          const LeaderboardsView(source: MusicSource.kw),
+        ),
       );
       await tester.pumpAndSettle();
-
-      expect(find.text('官方排行榜'), findsOneWidget);
-      expect(find.text('精选歌单'), findsOneWidget);
       expect(
-        find.byKey(const ValueKey('leaderboard-preview-kw:1')),
+        find.byKey(const ValueKey('leaderboard-card-kw:1')),
         findsOneWidget,
       );
-      expect(find.textContaining('榜单歌曲 1'), findsWidgets);
-      expect(find.textContaining('榜单歌曲 3'), findsWidgets);
+
+      await tester.pumpWidget(
+        _appWithContainer(
+          container,
+          const FeaturedPlaylistsView(source: MusicSource.kw),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('精选歌单'), findsOneWidget);
+      expect(find.byKey(const ValueKey('discovery-card-kw:1')), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -168,7 +180,10 @@ void main() {
       final prefs = await _freshPreferences();
       final fake = _FakeDiscoveryApi(delayDetail: true);
       final audioHandler = PlayerAudioHandler();
-      final router = createAppRouter();
+      // 卡片在浏览页「精选歌单」页签里，直接从那里起步。
+      final router = createAppRouter(
+        initialLocation: '/discover/browse?tab=1',
+      );
       final container = ProviderContainer(
         overrides: [
           discoverySourcesProvider.overrideWithValue(_testDiscoverySources),
@@ -300,22 +315,21 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
 
+    // 发现区全部自绘标题，AppShell 不占顶栏。
     expect(find.byType(ShellHeader), findsNothing);
     expect(
       find.descendant(of: find.byType(SearchPage), matching: find.text('发现')),
       findsOneWidget,
     );
-    final pagerTop = tester
-        .getTopLeft(find.byKey(const PageStorageKey('discovery-source-pager')))
-        .dy;
 
-    await tester.tap(find.byKey(const ValueKey('leaderboard-all-kw')));
+    // 浏览页同样是自绘标题，进去后顶栏高度不变。
+    await tester.tap(find.byKey(const ValueKey('discovery-browse-shortcut')));
     await tester.pumpAndSettle();
-    expect(find.byType(LeaderboardsPage), findsOneWidget);
     expect(find.byType(ShellHeader), findsNothing);
+    expect(find.text('浏览'), findsOneWidget);
     expect(
       find.descendant(
-        of: find.byType(LeaderboardsPage),
+        of: find.byType(DiscoveryBrowsePage),
         matching: find.text('排行榜'),
       ),
       findsOneWidget,
@@ -323,14 +337,10 @@ void main() {
 
     expect(await tester.binding.handlePopRoute(), isTrue);
     await tester.pumpAndSettle();
-    expect(find.byType(LeaderboardsPage), findsNothing);
+    expect(find.byType(DiscoveryBrowsePage), findsNothing);
     expect(
-      tester
-          .getTopLeft(
-            find.byKey(const PageStorageKey('discovery-source-pager')),
-          )
-          .dy,
-      pagerTop,
+      find.descendant(of: find.byType(SearchPage), matching: find.text('发现')),
+      findsOneWidget,
     );
     expect(tester.takeException(), isNull);
   });
@@ -451,57 +461,39 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('discovery source pager swipes and tab taps stay in sync', (
+  testWidgets('browse source chips drive the shared discovery source', (
     tester,
   ) async {
     await _useViewport(tester, const Size(390, 844));
     final prefs = await _freshPreferences();
     final fake = _FakeDiscoveryApi();
+    final audioHandler = PlayerAudioHandler();
+    final router = createAppRouter(initialLocation: '/discover/browse');
     final container = ProviderContainer(
       overrides: [
         discoverySourcesProvider.overrideWithValue(_testDiscoverySources),
         sharedPreferencesProvider.overrideWithValue(prefs),
         musicApiProvider.overrideWithValue(fake),
+        playerAudioHandlerProvider.overrideWithValue(audioHandler),
       ],
     );
-    addTearDown(container.dispose);
+    addTearDown(() {
+      container.dispose();
+      router.dispose();
+      unawaited(audioHandler.disposeHandler());
+    });
 
-    await tester.pumpWidget(
-      _appWithContainer(container, const DiscoveryContent()),
-    );
+    await tester.pumpWidget(_routerApp(container, router));
     await tester.pumpAndSettle();
 
     expect(container.read(selectedDiscoverySourceProvider), MusicSource.kw);
+    expect(find.byKey(const ValueKey('leaderboard-card-kw:1')), findsOneWidget);
 
-    // 左滑：PageView 跟手翻到下一个音源。
-    await tester.fling(
-      find.byKey(const PageStorageKey('discovery-source-pager')),
-      const Offset(-260, 0),
-      1200,
-    );
-    await tester.pumpAndSettle();
-    expect(container.read(selectedDiscoverySourceProvider), MusicSource.kg);
-
-    // 首页右滑到边界：停在第一个音源，不越界。
-    await tester.fling(
-      find.byKey(const PageStorageKey('discovery-source-pager')),
-      const Offset(260, 0),
-      1200,
-    );
-    await tester.pumpAndSettle();
-    await tester.fling(
-      find.byKey(const PageStorageKey('discovery-source-pager')),
-      const Offset(260, 0),
-      1200,
-    );
-    await tester.pumpAndSettle();
-    expect(container.read(selectedDiscoverySourceProvider), MusicSource.kw);
-
-    // tab 点击：pager 动画跟过去。
+    // 点另一个音源：三个页签都跟着换，不需要再各自选一次。
     await tester.tap(find.byKey(const ValueKey('discovery-source-mg')));
     await tester.pumpAndSettle();
     expect(container.read(selectedDiscoverySourceProvider), MusicSource.mg);
-    expect(find.text('咪咕'), findsOneWidget);
+    expect(find.byKey(const ValueKey('leaderboard-card-mg:1')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -521,7 +513,10 @@ void main() {
     addTearDown(container.dispose);
 
     await tester.pumpWidget(
-      _appWithContainer(container, const DiscoveryContent()),
+      _appWithContainer(
+        container,
+        const FeaturedPlaylistsView(source: MusicSource.kw),
+      ),
     );
     await tester.pumpAndSettle();
 
@@ -549,18 +544,24 @@ void main() {
     addTearDown(container.dispose);
 
     await tester.pumpWidget(
-      _appWithContainer(container, const DiscoveryContent()),
+      _appWithContainer(
+        container,
+        const FeaturedPlaylistsView(source: MusicSource.kw),
+      ),
     );
-    await tester.pumpAndSettle();
+    // 这里不用 pumpAndSettle：分页加载的 spinner 是无限动画，settle 会超时。
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
     expect(find.byKey(const ValueKey('discovery-card-kw:31')), findsNothing);
 
-    final scrollable = tester.widget<ListView>(
-      find.byKey(const PageStorageKey('discovery-kw-scroll')),
+    final scrollable = tester.widget<CustomScrollView>(
+      find.byKey(const PageStorageKey('featured-kw-scroll')),
     );
     final position = scrollable.controller!.position;
     position.jumpTo(position.maxScrollExtent);
     await tester.pump();
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
 
     expect(fake.featuredPages, contains(2));
     expect(find.byKey(const ValueKey('discovery-card-kw:31')), findsOneWidget);
@@ -583,36 +584,21 @@ void main() {
       addTearDown(container.dispose);
 
       await tester.pumpWidget(
-        _appWithContainer(container, const DiscoveryContent()),
+        _appWithContainer(
+          container,
+          const FeaturedPlaylistsView(source: MusicSource.kw),
+        ),
       );
       await tester.pumpAndSettle();
       expect(fake.featuredCategories.last, 'new');
 
-      // 分类菜单现在在「精选歌单」标题行右侧，要滚到那一行才能点到。
+      // 分类菜单在「精选歌单」标题行右侧，一进页签就能看到。
       final menu = find.byKey(const ValueKey('discovery-category-menu'));
-      await tester.dragUntilVisible(
-        menu,
-        find.byKey(const PageStorageKey('discovery-kw-scroll')),
-        const Offset(0, -220),
-      );
-      await tester.pumpAndSettle();
       expect(menu, findsOneWidget);
-
-      // 画面上方已经滚出屏幕，改用 provider 实例判断：分类切换不该让
-      // 排行榜重新请求（它和「精选歌单」是两条独立的数据流）。
-      final boardsBefore = container.read(leaderboardBoardsProvider(MusicSource.kw));
 
       await tester.tap(menu);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('discovery-category-hot')));
-      await tester.pump();
-      expect(
-        identical(
-          container.read(leaderboardBoardsProvider(MusicSource.kw)),
-          boardsBefore,
-        ),
-        isTrue,
-      );
       await tester.pumpAndSettle();
       expect(
         container.read(selectedDiscoveryCategoryProvider(MusicSource.kw)),
@@ -663,30 +649,37 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('discovery source seeds the next search source', (tester) async {
+  testWidgets('browse source seeds the next search source', (tester) async {
     await _useViewport(tester, const Size(390, 844));
     final prefs = await _freshPreferences();
     final fake = _FakeDiscoveryApi();
+    final audioHandler = PlayerAudioHandler();
+    final router = createAppRouter(initialLocation: '/discover/browse');
     final container = ProviderContainer(
       overrides: [
         discoverySourcesProvider.overrideWithValue(_testDiscoverySources),
         sharedPreferencesProvider.overrideWithValue(prefs),
         musicApiProvider.overrideWithValue(fake),
+        playerAudioHandlerProvider.overrideWithValue(audioHandler),
       ],
     );
-    addTearDown(container.dispose);
+    addTearDown(() {
+      container.dispose();
+      router.dispose();
+      unawaited(audioHandler.disposeHandler());
+    });
 
-    await tester.pumpWidget(_appWithContainer(container, const SearchPage()));
+    await tester.pumpWidget(_routerApp(container, router));
     await tester.pumpAndSettle();
     expect(container.read(searchControllerProvider).source, MusicSource.kw);
 
+    // 在浏览页切到 QQ，再回发现首页搜同一首歌：搜索跟着用 QQ。
     await tester.tap(find.byKey(const ValueKey('discovery-source-tx')));
     await tester.pumpAndSettle();
-
     expect(container.read(selectedDiscoverySourceProvider), MusicSource.tx);
-    expect(container.read(searchControllerProvider).source, MusicSource.tx);
-    expect(find.byKey(const ValueKey('discovery-card-tx:1')), findsOneWidget);
 
+    router.go('/');
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('discovery-search-field')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(EditableText).last, '周杰伦');
@@ -715,7 +708,10 @@ void main() {
     addTearDown(container.dispose);
 
     await tester.pumpWidget(
-      _appWithContainer(container, const DiscoveryContent()),
+      _appWithContainer(
+        container,
+        const FeaturedPlaylistsView(source: MusicSource.kw),
+      ),
     );
     await tester.pumpAndSettle();
     await tester.longPress(find.byKey(const ValueKey('discovery-card-kw:1')));
@@ -819,7 +815,7 @@ void main() {
   });
 
   testWidgets(
-    'discovery shows a permanent shortcut to playlist categories',
+    'discovery shows a permanent shortcut to browsing',
     (tester) async {
       await _useViewport(tester, const Size(390, 844));
       final prefs = await _freshPreferences();
@@ -835,8 +831,12 @@ void main() {
       await tester.pumpWidget(_appWithContainer(container, const SearchPage()));
       await tester.pumpAndSettle();
 
-      // 未搜索、未进探索全网时就必须可见——分类页藏太深等于没有。
-      expect(find.byKey(const ValueKey('discovery-categories-entry')), findsOneWidget);
+      // 未搜索时就必须可见：排行榜、精选、分类都在这一页后面。
+      expect(
+        find.byKey(const ValueKey('discovery-browse-shortcut')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('discovery-browse-entry')), findsOneWidget);
     },
   );
 
@@ -908,7 +908,7 @@ void main() {
       await tester.tap(cancelButton);
       await tester.pump(const Duration(milliseconds: 400));
       expect(
-        find.byKey(const ValueKey('discovery-source-filter')),
+        find.byKey(const ValueKey('discovery-browse-entry')),
         findsOneWidget,
       );
       expect(container.read(searchControllerProvider).isSearchActive, isFalse);

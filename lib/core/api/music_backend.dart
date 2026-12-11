@@ -67,6 +67,16 @@ abstract interface class MusicBackend {
     int? maxTracks,
   });
 
+  /// 专辑详情（曲目 + 封面）。
+  ///
+  /// 只有网关能取：底座自带的各平台 SDK 没有专辑详情接口，
+  /// 没配网关时 [MusicApi] 直接抛错，界面据此提示去设置网关。
+  Future<PlaylistInfo> getAlbum({
+    required MusicSource source,
+    required String albumId,
+    int? maxTracks,
+  });
+
   Future<LyricInfo> getLyric({required MusicInfo musicInfo});
 
   Future<String?> getPicUrl({

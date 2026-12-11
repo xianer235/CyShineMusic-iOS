@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/music_api.dart';
+import '../../core/api/music_backend.dart';
 import '../../core/models/enums.dart';
 import '../../core/models/leaderboard_info.dart';
 import '../../core/models/music_info.dart';
@@ -109,22 +110,45 @@ class OnlinePlaylistKey {
   int get hashCode => Object.hash(source, id, kind, maxTracks);
 }
 
+/// 按集合类型取完整详情。歌单 / 榜单 / 专辑三个接口签名相似但不同，
+/// 调用方只关心「给我这个集合的曲目」，分支收在这里一处。
+Future<PlaylistInfo> loadOnlineCollection(
+  MusicBackend api, {
+  required OnlineCollectionKind kind,
+  required MusicSource source,
+  required String id,
+  int? maxTracks,
+}) {
+  return switch (kind) {
+    OnlineCollectionKind.playlist => api.parsePlaylist(
+      input: id,
+      source: source,
+      maxTracks: maxTracks,
+    ),
+    OnlineCollectionKind.leaderboard => api.getLeaderboard(
+      source: source,
+      boardId: id,
+      maxTracks: maxTracks,
+    ),
+    OnlineCollectionKind.album => api.getAlbum(
+      source: source,
+      albumId: id,
+      maxTracks: maxTracks,
+    ),
+  };
+}
+
 final onlinePlaylistDetailProvider =
     FutureProvider.family<PlaylistInfo, OnlinePlaylistKey>((ref, key) {
-      final api = ref.watch(musicApiProvider);
-      return switch (key.kind) {
-        OnlineCollectionKind.playlist => api.parsePlaylist(
-          input: key.id,
-          source: key.source,
-          maxTracks: key.maxTracks,
-        ),
-        OnlineCollectionKind.leaderboard => api.getLeaderboard(
-          source: key.source,
-          boardId: key.id,
-          maxTracks: key.maxTracks,
-        ),
-      };
+      return loadOnlineCollection(
+        ref.watch(musicApiProvider),
+        kind: key.kind,
+        source: key.source,
+        id: key.id,
+        maxTracks: key.maxTracks,
+      );
     });
+
 
 class OnlineTrackCoverKey {
   const OnlineTrackCoverKey(this.music);

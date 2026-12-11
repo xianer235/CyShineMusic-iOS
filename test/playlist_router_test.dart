@@ -94,132 +94,14 @@ void main() {
     },
   );
 
-  testWidgets(
-    'library view menu fills songs in place and keeps management button',
-    (tester) async {
-      await _usePhoneViewport(tester);
-      final prefs = await _prefsWith([
-        _playlist(
-          id: 'night',
-          name: '夜晚循环',
-          tracks: const [
-            PlaylistTrack(
-              musicId: 'track-1',
-              name: '夜曲',
-              singer: '周杰伦',
-              albumName: '十一月的萧邦',
-              sourceCode: 'wy',
-              qualityCode: 'flac',
-            ),
-          ],
-        ),
-      ]);
-      final audioHandler = PlayerAudioHandler();
-      final router = createAppRouter(initialLocation: '/songs');
-      addTearDown(() {
-        router.dispose();
-        unawaited(audioHandler.disposeHandler());
-      });
-
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            sharedPreferencesProvider.overrideWithValue(prefs),
-            playerAudioHandlerProvider.overrideWithValue(audioHandler),
-          ],
-          child: MaterialApp.router(
-            debugShowCheckedModeBanner: false,
-            theme: ThemeData(
-              useMaterial3: true,
-              colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-            ),
-            routerConfig: router,
-          ),
-        ),
-      );
-      await _pumpUi(tester);
-
-      // 首页标题下拉：列出本地歌曲与歌单。
-      await tester.tap(find.byIcon(Icons.arrow_drop_down_rounded));
-      await _pumpUi(tester);
-      expect(find.text('本地歌曲'), findsOneWidget);
-      expect(find.text('夜晚循环'), findsOneWidget);
-
-      // 选歌单只在 Songs 页原地换入歌单曲目。
-      await tester.tap(find.text('夜晚循环'));
-      await _pumpUi(tester);
-      expect(router.routeInformationProvider.value.uri.path, '/songs');
-      expect(find.text('夜曲'), findsOneWidget);
-      expect(find.text('1 首'), findsOneWidget);
-      expect(
-        find.byKey(
-          const ValueKey('song-playing-playlist:night:music:wy:track-1'),
-        ),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey('immersive-playlist-header')),
-        findsNothing,
-      );
-      expect(find.byKey(const ValueKey('songs-sort-button')), findsNothing);
-
-      // 搜索入口只有顶栏那一个放大镜按钮，溢出菜单里不再重复放一条。
-      await tester.tap(find.byTooltip('更多歌曲操作'));
-      await _pumpUi(tester);
-      expect(find.text('搜索歌单歌曲'), findsNothing);
-      expect(find.text('搜索本地歌曲'), findsNothing);
-      await tester.tap(find.byTooltip('更多歌曲操作'));
-      await _pumpUi(tester);
-
-      await tester.tap(find.byTooltip('搜索歌单歌曲'));
-      await _pumpUi(tester);
-      expect(router.routeInformationProvider.value.uri.path, '/songs/search');
-      expect(find.text('搜索歌单歌曲'), findsOneWidget);
-      expect(await tester.binding.handlePopRoute(), isTrue);
-      await _pumpUi(tester);
-      expect(router.routeInformationProvider.value.uri.path, '/songs');
-
-      await tester.tap(find.byKey(const ValueKey('songs-batch-button')));
-      await _pumpUi(tester);
-      expect(find.text('移出歌单'), findsOneWidget);
-      expect(find.text('加入歌单'), findsNothing);
-      expect(find.text('永久删除'), findsNothing);
-      await tester.tap(find.widgetWithText(TextButton, '取消'));
-      await _pumpUi(tester);
-
-      // 歌单视图下 ⋮ 里仍有「我的歌单」入口。
-      await tester.tap(find.byTooltip('更多歌曲操作'));
-      await _pumpUi(tester);
-      expect(router.routeInformationProvider.value.uri.path, '/songs');
-      // 歌单入口已统一到「歌单」栏，⋮ 里不再重复，但本视图自己的操作照旧。
-      expect(find.text('我的歌单'), findsNothing);
-      expect(find.text('下载历史'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets('songs playlist overflow updates online playlists only', (
+  testWidgets('music library header drops the playlist switcher', (
     tester,
   ) async {
     await _usePhoneViewport(tester);
-    final online = _playlist(
-      id: 'online',
-      name: '在线收藏',
-      tracks: [PlaylistTrack.fromMusicInfo(_playlistMusic('old', '旧歌曲'))],
-      originPlaylistId: '3778678',
-      originSourceCode: MusicSource.wy.code,
-    );
-    final local = _playlist(id: 'local', name: '本地新建');
-    final prefs = await _prefsWith([online, local]);
+    final prefs = await _prefsWith([
+      _playlist(id: 'night', name: '夜晚循环'),
+    ]);
     final audioHandler = PlayerAudioHandler();
-    final api = _PlaylistRefreshMusicApi(
-      PlaylistInfo(
-        id: '3778678',
-        name: '线上榜单',
-        source: MusicSource.wy,
-        tracks: [_playlistMusic('old', '新歌名'), _playlistMusic('new', '新歌曲')],
-      ),
-    );
     final router = createAppRouter(initialLocation: '/songs');
     addTearDown(() {
       router.dispose();
@@ -231,9 +113,9 @@ void main() {
         overrides: [
           sharedPreferencesProvider.overrideWithValue(prefs),
           playerAudioHandlerProvider.overrideWithValue(audioHandler),
-          musicApiProvider.overrideWithValue(api),
         ],
         child: MaterialApp.router(
+          debugShowCheckedModeBanner: false,
           theme: ThemeData(
             useMaterial3: true,
             colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
@@ -244,110 +126,19 @@ void main() {
     );
     await _pumpUi(tester);
 
-    await tester.tap(find.byIcon(Icons.arrow_drop_down_rounded));
-    await _pumpUi(tester);
-    await tester.tap(find.text('在线收藏'));
-    await _pumpUi(tester);
-    await tester.tap(find.byTooltip('更多歌曲操作'));
-    await _pumpUi(tester);
-    expect(find.text('更新歌单'), findsOneWidget);
-    await tester.tap(find.text('更新歌单'));
-    await _pumpUi(tester);
-    expect(api.inputs, ['3778678']);
-    expect(find.text('新歌曲'), findsOneWidget);
+    // 标题下拉已下线：歌单是独立一栏，同一个歌单不该有两种看法。
+    expect(find.byIcon(Icons.arrow_drop_down_rounded), findsNothing);
+    expect(find.text('音乐库'), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.arrow_drop_down_rounded));
-    await _pumpUi(tester);
-    await tester.tap(find.text('本地新建'));
-    await _pumpUi(tester);
+    // ⋮ 只留跟当前视图有关的事，歌单 / 收藏 / 下载历史都不在这里。
     await tester.tap(find.byTooltip('更多歌曲操作'));
     await _pumpUi(tester);
-    expect(find.text('更新歌单'), findsNothing);
-    await tester.tapAt(const Offset(1, 1));
-    await tester.pump(const Duration(seconds: 4));
+    expect(find.text('重新扫描本机'), findsOneWidget);
+    expect(find.text('我的歌单'), findsNothing);
+    expect(find.text('我的收藏'), findsNothing);
+    expect(find.text('下载历史'), findsNothing);
     expect(tester.takeException(), isNull);
   });
-
-  testWidgets(
-    'library radio menu limits long names and scrolls many playlists',
-    (tester) async {
-      await _usePhoneViewport(tester);
-      const longName = '这是一个长度明显超过菜单宽度限制的测试歌单名称';
-      final playlists = [
-        for (var index = 0; index < 12; index++)
-          _playlist(
-            id: 'list-$index',
-            name: index == 0 ? longName : '歌单 $index',
-          ),
-      ];
-      final prefs = await _prefsWith(playlists);
-      final audioHandler = PlayerAudioHandler();
-      final router = createAppRouter(initialLocation: '/songs');
-      addTearDown(() {
-        router.dispose();
-        unawaited(audioHandler.disposeHandler());
-      });
-
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            sharedPreferencesProvider.overrideWithValue(prefs),
-            playerAudioHandlerProvider.overrideWithValue(audioHandler),
-          ],
-          child: MaterialApp.router(
-            debugShowCheckedModeBanner: false,
-            theme: ThemeData(
-              useMaterial3: true,
-              colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-            ),
-            routerConfig: router,
-          ),
-        ),
-      );
-      await _pumpUi(tester);
-
-      await tester.tap(find.byKey(const ValueKey('library-view-menu-anchor')));
-      await _pumpUi(tester);
-
-      final panel = find.byKey(const ValueKey('library-view-menu-panel'));
-      final scroll = find.byKey(const ValueKey('library-view-menu-scroll'));
-      final localOption = find.byKey(
-        const ValueKey('library-view-menu-option-local'),
-      );
-      final longOption = find.byKey(
-        const ValueKey('library-view-menu-option-playlist-list-0'),
-      );
-      final lastOption = find.byKey(
-        const ValueKey('library-view-menu-option-playlist-list-11'),
-      );
-      expect(panel, findsOneWidget);
-      expect(scroll, findsOneWidget);
-      expect(tester.getSize(panel).height, closeTo(300, 0.01));
-      expect(tester.getSize(panel).width, lessThanOrEqualTo(240.01));
-      expect(
-        find.descendant(
-          of: localOption,
-          matching: find.byIcon(Icons.radio_button_checked_rounded),
-        ),
-        findsOneWidget,
-      );
-      final longLabel = tester.widget<Text>(
-        find.descendant(of: longOption, matching: find.text(longName)),
-      );
-      expect(longLabel.maxLines, 1);
-      expect(longLabel.overflow, TextOverflow.ellipsis);
-
-      final initialLastTop = tester.getTopLeft(lastOption).dy;
-      await tester.drag(scroll, const Offset(0, -220));
-      await _pumpUi(tester);
-      expect(tester.getTopLeft(lastOption).dy, lessThan(initialLastTop));
-
-      expect(await tester.binding.handlePopRoute(), isTrue);
-      await _pumpUi(tester);
-      expect(panel, findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-  );
 
   testWidgets('player back closes playback queue before leaving the player', (
     tester,

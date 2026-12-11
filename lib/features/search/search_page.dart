@@ -11,6 +11,7 @@ import '../../core/api/music_api.dart';
 import '../../core/gateway/gateway_client.dart';
 import '../../core/gateway/gateway_cover.dart';
 import '../../core/gateway/gateway_models.dart';
+import '../../core/gateway/gateway_track_mapper.dart';
 import '../../core/models/search_category.dart';
 import '../shell/shell_bottom_area.dart';
 import '../../core/debug/debug_paint_guard.dart';
@@ -226,7 +227,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               fontSize: 22,
               // 歌单分类页此前只躲在「探索全网」里，用户根本找不到。
               // 放在常驻标题行右侧，切歌单分类或不搜索都一眼可见。
-              trailing: const _CategoryShortcut(),
+              trailing: const _BrowseShortcut(),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 2, 12, 4),
@@ -450,25 +451,25 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 }
 
-/// 发现页标题右侧的「分类」快捷入口，一步到歌单分类页。
+/// 发现页标题右侧的「浏览」入口：排行榜 / 精选歌单 / 分类都在那一页。
 ///
-/// 之前分类页要先进「探索全网」再点平台筛选行末尾的 chip，
-/// 而探索全网本身又没有稳定入口——等于分类功能白做了。
-class _CategoryShortcut extends StatelessWidget {
-  const _CategoryShortcut();
+/// 它替换了原来的「分类」按钮——分类只是浏览页的一个页签，单独给一个
+/// 入口会让另外两件事看起来没有地方可去。
+class _BrowseShortcut extends StatelessWidget {
+  const _BrowseShortcut();
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Semantics(
       button: true,
-      label: '按分类找歌单',
+      label: '浏览排行榜、精选歌单与分类',
       child: Material(
         color: scheme.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(10),
         child: InkWell(
-          key: const ValueKey('discovery-categories-entry'),
-          onTap: () => context.go('/gateway/categories'),
+          key: const ValueKey('discovery-browse-shortcut'),
+          onTap: () => context.go('/discover/browse'),
           borderRadius: BorderRadius.circular(10),
           // 控制在 24px 高，别把标题行撑高、挤掉搜索结果的一行。
           child: Padding(
@@ -477,13 +478,13 @@ class _CategoryShortcut extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  Icons.grid_view_rounded,
+                  Icons.travel_explore_rounded,
                   size: 14,
                   color: scheme.onSurfaceVariant,
                 ),
                 const SizedBox(width: 3),
                 Text(
-                  '分类',
+                  '浏览',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -1261,16 +1262,24 @@ class _CollectionResultsAreaState
     }
   }
 
+  /// 所有在线集合（歌单 / 专辑）都进同一个详情页。
+  ///
+  /// 以前歌单走 `/gateway/playlist`（简版：标题和列表糊在一起、没有封面兜底），
+  /// 专辑走 `/gateway/album`，发现页的歌单又走 `/discover/playlists`——同一种
+  /// 东西三套长相。现在只剩一套，入口只负责把形状对上。
   void _openCollection(BuildContext context, GatewayCollection item) {
-    final uri = Uri(
-      path: '/gateway/${_state.category.code}',
-      queryParameters: {
-        'source': item.source,
-        'id': item.id,
-        'name': item.name,
-      },
-    );
-    context.go(uri.toString());
+    final source =
+        musicSourceFromGateway(item.source) ??
+        musicSourceFromGateway(gatewaySourceCode(_state.source));
+    if (source == null) {
+      showAppToast(context, '暂不支持该平台（${item.source}）', type: AppToastType.warning);
+      return;
+    }
+    final kind = _state.category == SearchCategory.album ? 'album' : 'playlists';
+    final path =
+        '/discover/$kind/${source.code}/${Uri.encodeComponent(item.id)}';
+    // push 而不是 go：返回时回到带着搜索结果与页码的这一页。
+    context.push(path);
   }
 
   static String _collectionSubtitle(GatewayCollection item) {

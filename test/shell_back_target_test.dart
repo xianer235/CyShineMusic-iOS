@@ -10,9 +10,12 @@ void main() {
       '/songs': null,
       '/playlists': null,
       '/settings': null,
-      // 发现区。
-      '/discover/playlists/kw/123': '/',
-      '/discover/leaderboards/kw': '/',
+      // 发现区：浏览页是首页的下一层，详情再下一层。
+      '/discover/browse': '/',
+      '/discover/category?source=netease&id=1': '/discover/browse?tab=2',
+      '/discover/playlists/kw/123': '/discover/browse',
+      '/discover/album/kw/123': '/discover/browse',
+      '/discover/leaderboards/kw': '/discover/browse',
       '/discover/leaderboards/kw/456': '/discover/leaderboards/kw',
       // 歌单：详情跟随打开它的那一栏（默认参数是歌曲页）。
       '/playlists/night': '/songs',
@@ -27,11 +30,11 @@ void main() {
       '/nas': '/songs',
       '/nas/collections': '/nas',
       '/nas/collections/7': '/nas/collections',
-      // 探索全网。
-      '/gateway': '/songs',
-      '/gateway/downloads': '/gateway',
-      '/gateway/playlist?source=kw&id=1': '/gateway',
-      '/gateway/toplist?source=kw&id=1': '/gateway',
+      // 旧网关路径：重定向瞬间的兜底，一律回发现首页。
+      '/gateway': '/',
+      '/gateway/downloads': '/',
+      '/gateway/playlist?source=kw&id=1': '/',
+      '/gateway/toplist?source=kw&id=1': '/',
       // 设置。
       '/settings/sources': '/settings',
       '/settings/gateway': '/settings',

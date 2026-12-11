@@ -15,10 +15,10 @@ void main() {
     for (final entry in <String, String>{
       '/settings/sources': '音源管理',
       '/settings/equalizer': '均衡器',
-      '/downloads': '下载',
+      '/downloads': '下载中心',
       '/songs/search': '搜索本地歌曲',
       '/discover/leaderboards/kw': '排行榜',
-      '/gateway': '探索全网',
+      '/discover/browse': '浏览',
     }.entries) {
       await _pumpHeader(tester, entry.key);
       expect(find.text(entry.value), findsOneWidget);
@@ -79,12 +79,13 @@ void main() {
     expect(toolbarIndexFor('/playlists/example'), 2);
   });
 
-  // 分类入口在「发现」标题栏，点进去必须仍高亮「发现」；
-  // 探索全网本身仍归「歌曲」，别把两条路由一起改掉。
-  test('playlist category routes belong to the discovery section', () {
+  // 浏览页与它下面的分类、详情都属于「发现」这一栏。
+  test('online browsing routes belong to the discovery section', () {
     for (final location in [
-      '/gateway/categories',
-      '/gateway/category?source=netease&id=1&name=%E6%B5%81%E8%A1%8C',
+      '/discover/browse',
+      '/discover/category?source=netease&id=1&name=%E6%B5%81%E8%A1%8C',
+      '/discover/playlists/kw/1',
+      '/discover/album/kw/1',
     ]) {
       expect(
         shellSectionFor(location),
@@ -93,7 +94,8 @@ void main() {
       );
       expect(toolbarIndexFor(location), 0, reason: location);
     }
-    expect(shellSectionFor('/gateway'), ShellSection.library);
+    // 旧网关路径在重定向瞬间兜底回发现区，不能闪一下「音乐库」。
+    expect(shellSectionFor('/gateway'), ShellSection.discovery);
   });
 
   // 回归：这几条路由曾经漏在"歌曲"tab的清单外，进页面时高亮掉到"发现"。
@@ -105,8 +107,7 @@ void main() {
       '/nas',
       '/nas/collections',
       '/nas/collections/abc',
-      '/gateway',
-      '/gateway/search',
+      '/gateway/downloads',
       '/offline',
     ]) {
       expect(

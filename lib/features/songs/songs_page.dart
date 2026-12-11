@@ -1099,11 +1099,6 @@ class _SongsPageState extends ConsumerState<SongsPage> {
               icon: Icons.radar_rounded,
               onSelected: () => unawaited(_scanLocalMusicFolder()),
             ),
-          LibraryMenuEntry(
-            label: '下载历史',
-            icon: Icons.history_rounded,
-            onSelected: _openHistory,
-          ),
         ],
       ),
     );

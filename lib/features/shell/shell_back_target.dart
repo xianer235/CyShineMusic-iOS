@@ -22,14 +22,20 @@ String? shellBackLocationFor(
     return null;
   }
 
-  // 发现区：详情退回发现页；榜单详情退回该平台的榜单列表。
-  if (path.startsWith('/discover/playlists/')) return '/';
+  // 发现区。浏览页是发现首页的下一层，详情再下一层；
+  // 正常进入都是 push（pop 会原路退回），这里的表只作深链兜底。
+  if (path == '/discover/browse') return '/';
+  if (path == '/discover/category') return '/discover/browse?tab=2';
+  if (path.startsWith('/discover/playlists/') ||
+      path.startsWith('/discover/album/')) {
+    return '/discover/browse';
+  }
   if (path.startsWith('/discover/leaderboards/')) {
     final segments = path.split('/');
     if (segments.length > 4) {
       return '/discover/leaderboards/${segments[3]}';
     }
-    return '/';
+    return '/discover/browse';
   }
 
   // 本地歌单：详情页跟随打开它时记录的来源（歌单栏）。
@@ -47,12 +53,8 @@ String? shellBackLocationFor(
   if (path == '/nas/collections') return '/nas';
   if (path.startsWith('/nas/collections/')) return '/nas/collections';
 
-  // 探索全网：搜索、存歌队列、歌单/榜单/专辑详情都回到探索页。
-  // 分类是两级：分类下的歌单退回分类页，而不是直接跳回探索页。
-  if (path == '/gateway') return '/songs';
-  if (path == '/gateway/categories') return '/gateway';
-  if (path == '/gateway/category') return '/gateway/categories';
-  if (path.startsWith('/gateway/')) return '/gateway';
+  // 旧网关路径（重定向瞬间可能被问到）：一律回发现首页。
+  if (path.startsWith('/gateway')) return '/';
 
   // 设置分支。
   if (path == '/debug') return '/settings';

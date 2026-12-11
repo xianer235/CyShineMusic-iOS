@@ -1,320 +1,33 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
-import '../../core/api/music_api.dart';
-import '../../core/models/enums.dart';
-import '../../core/models/playlist_summary.dart';
 import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/car_display_layout.dart';
-import '../../theme/app_motion.dart';
 import '../shell/shell_bottom_area.dart';
-import 'discovery_controller.dart';
-import 'widgets/discovery_helpers.dart';
-import 'widgets/discovery_placeholders.dart';
-import 'widgets/discovery_source_selector.dart';
-import 'widgets/featured_category_menu.dart';
-import 'widgets/leaderboard_spotlight.dart';
-import 'widgets/masonry_playlist_grid.dart';
+import 'discovery_browse_page.dart';
 import 'widgets/new_library_strip.dart';
 import 'widgets/recent_playback_strip.dart';
 
-class DiscoveryContent extends ConsumerStatefulWidget {
+/// 发现首页：只放「跟我自己有关的内容」。
+///
+/// 这里曾经是「首页 + 浏览」的混合体：顶部音源切换、排行榜、精选歌单瀑布流
+/// 全堆在同一页，还各带一套自己的音源选择方式。拆开之后：
+///   - 首页（本文件）＝ 搜索 + 最近播放 + 最近添加 + 去逛逛
+///   - 浏览页（[DiscoveryBrowsePage]）＝ 音源切换 + 排行榜 / 精选 / 分类
+class DiscoveryContent extends ConsumerWidget {
   const DiscoveryContent({super.key});
 
   @override
-  ConsumerState<DiscoveryContent> createState() => _DiscoveryContentState();
-}
-
-class _DiscoveryContentState extends ConsumerState<DiscoveryContent> {
-  late final PageController _pageController;
-
-  /// 抑制 onPageChanged → provider → animateToPage 的回环。
-  bool _syncingFromPager = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final source = ref.read(selectedDiscoverySourceProvider);
-    final sources = ref.read(discoverySourcesProvider);
-    _pageController = PageController(
-      initialPage: math.max(0, sources.indexOf(source)),
-    );
-  }
-
-  @override
-  void dispose() {
-    _pageController.dispose();
-    super.dispose();
-  }
-
-  void _handlePageChanged(int index, List<MusicSource> sources) {
-    _syncingFromPager = true;
-    ref.read(selectedDiscoverySourceProvider.notifier).state = sources[index];
-    _syncingFromPager = false;
-  }
-
-  void _animateToSource(MusicSource source, List<MusicSource> sources) {
-    final index = sources.indexOf(source);
-    if (index < 0 || !_pageController.hasClients) return;
-    final current =
-        _pageController.page?.round() ?? _pageController.initialPage;
-    if (current == index) return;
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _pageController.jumpToPage(index);
-    } else {
-      _pageController.animateToPage(
-        index,
-        duration: AppMotion.medium,
-        curve: AppMotion.emphasized,
-      );
-    }
-  }
-
-  Widget _buildSourcePage(
-    BuildContext context,
-    int index,
-    List<MusicSource> sources,
-  ) {
-    final source = sources[index];
-    return Consumer(
-      builder: (context, ref, _) {
-        final categoryId = ref.watch(selectedDiscoveryCategoryProvider(source));
-        // 页面骨架常驻：切换歌单分类只让「精选歌单」区块进入加载态，
-        // 上方的官方排行榜不随之卸载重建。
-        return _DiscoveryList(
-          source: source,
-          featured: ref.watch(featuredPlaylistsProvider(source)),
-          onRefresh: () async {
-            ref.invalidate(featuredPlaylistsProvider(source));
-            ref.invalidate(leaderboardBoardsProvider(source));
-            await Future.wait([
-              ref.read(featuredPlaylistsProvider(source).future),
-              ref.read(leaderboardBoardsProvider(source).future),
-            ]);
-          },
-          onRetry: () => ref.invalidate(featuredPlaylistsProvider(source)),
-          onLoadMore: (page) => ref
-              .read(musicApiProvider)
-              .featuredPlaylists(
-                source: source,
-                page: page,
-                limit: discoveryPlaylistPageSize,
-                categoryId: categoryId,
-              ),
-        );
-      },
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final sources = ref.watch(discoverySourcesProvider);
-    // 点击音源标签等外部写入 provider 时，让 pager 跟着动画过去。
-    ref.listen<MusicSource>(selectedDiscoverySourceProvider, (previous, next) {
-      if (_syncingFromPager || previous == next) return;
-      _animateToSource(next, ref.read(discoverySourcesProvider));
-    });
-    return Column(
-      children: [
-        DiscoverySourceSelector(
-          sources: sources,
-          pageController: _pageController,
-        ),
-        const SizedBox(height: 6),
-        Expanded(
-          child: PageView.builder(
-            key: const PageStorageKey('discovery-source-pager'),
-            controller: _pageController,
-            physics: const BouncingScrollPhysics(),
-            onPageChanged: (index) => _handlePageChanged(index, sources),
-            itemCount: sources.length,
-            itemBuilder: (context, index) =>
-                _buildSourcePage(context, index, sources),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _DiscoveryList extends StatefulWidget {
-  const _DiscoveryList({
-    required this.source,
-    required this.featured,
-    required this.onRefresh,
-    required this.onRetry,
-    required this.onLoadMore,
-  });
-
-  final MusicSource source;
-
-  /// 当前分类的首页数据；loading / error 只影响歌单区块。
-  final AsyncValue<List<PlaylistSummary>> featured;
-  final Future<void> Function() onRefresh;
-  final VoidCallback onRetry;
-  final Future<List<PlaylistSummary>> Function(int page) onLoadMore;
-
-  @override
-  State<_DiscoveryList> createState() => _DiscoveryListState();
-}
-
-class _DiscoveryListState extends State<_DiscoveryList> {
-  final ScrollController _scrollController = ScrollController();
-  late List<PlaylistSummary> _items;
-  var _nextPage = 2;
-  var _loadingMore = false;
-  var _hasMore = true;
-  Object? _loadMoreError;
-
-  /// 只认已到达的数据；分类切换期间 provider 处于 loading，此时不分页。
-  List<PlaylistSummary>? get _loadedItems =>
-      widget.featured.isLoading ? null : widget.featured.asData?.value;
-
-  @override
-  void initState() {
-    super.initState();
-    _reset(_loadedItems);
-    _scrollController.addListener(_maybeLoadMore);
-    _scheduleFillViewport();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (TickerMode.valuesOf(context).enabled) _scheduleFillViewport();
-  }
-
-  @override
-  void didUpdateWidget(covariant _DiscoveryList oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final oldItems = oldWidget.featured.isLoading
-        ? null
-        : oldWidget.featured.asData?.value;
-    if (oldWidget.source != widget.source ||
-        !identical(oldItems, _loadedItems)) {
-      _reset(_loadedItems);
-      _scheduleFillViewport();
-    }
-  }
-
-  @override
-  void dispose() {
-    _scrollController
-      ..removeListener(_maybeLoadMore)
-      ..dispose();
-    super.dispose();
-  }
-
-  void _reset(List<PlaylistSummary>? items) {
-    _items = List<PlaylistSummary>.from(items ?? const <PlaylistSummary>[]);
-    _nextPage = 2;
-    _loadingMore = false;
-    _hasMore = items != null && items.isNotEmpty;
-    _loadMoreError = null;
-  }
-
-  void _scheduleFillViewport() {
-    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeLoadMore());
-  }
-
-  void _maybeLoadMore() {
-    if (!mounted ||
-        !TickerMode.valuesOf(context).enabled ||
-        !_scrollController.hasClients ||
-        _scrollController.position.extentAfter > 600) {
-      return;
-    }
-    _loadMore();
-  }
-
-  Future<void> _loadMore() async {
-    if (_loadingMore || !_hasMore) return;
-    setState(() {
-      _loadingMore = true;
-      _loadMoreError = null;
-    });
-    try {
-      final page = await widget.onLoadMore(_nextPage);
-      if (!mounted) return;
-      final seen = _items.map((item) => item.key).toSet();
-      final additions = [
-        for (final item in page)
-          if (seen.add(item.key)) item,
-      ];
-      setState(() {
-        _items.addAll(additions);
-        _nextPage++;
-        _hasMore = page.isNotEmpty && additions.isNotEmpty;
-      });
-      if (_hasMore) _scheduleFillViewport();
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _loadMoreError = error);
-    } finally {
-      if (mounted) setState(() => _loadingMore = false);
-    }
-  }
-
-  /// 「精选歌单」区块：加载 / 错误 / 空 / 网格。只有这一块随分类切换变化。
-  List<Widget> _buildFeaturedSection() {
-    final loaded = _loadedItems;
-    if (loaded == null) {
-      final error = widget.featured.error;
-      if (error != null && !widget.featured.isLoading) {
-        // 「这个音源没有歌单」和「加载失败」要分开：前者不是故障，
-        // 不该给重试按钮，也不该把整段接口异常摊给用户看。
-        return [
-          discoveryIsUnavailable(error)
-              ? DiscoverySectionUnavailable(
-                  message: discoveryFriendlyError(error),
-                )
-              : DiscoverySectionError(
-                  message: discoveryFriendlyError(error),
-                  onRetry: widget.onRetry,
-                ),
-        ];
-      }
-      return const [DiscoverySectionLoading()];
-    }
-    if (_items.isEmpty) return const [DiscoverySectionEmpty()];
-    return [
-      Center(
-        child: ConstrainedBox(
-          constraints: CarDisplayLayout.contentConstraints(
-            context,
-            maxWidth: 960,
-          ),
-          child: MasonryPlaylistGrid(items: _items),
-        ),
-      ),
-      if (_loadingMore)
-        const Padding(
-          padding: EdgeInsets.only(top: 18),
-          child: Center(child: CircularProgressIndicator()),
-        )
-      else if (_loadMoreError != null)
-        Padding(
-          padding: const EdgeInsets.only(top: 14),
-          child: Center(
-            child: IconButton.filledTonal(
-              tooltip: '重新加载',
-              onPressed: _loadMore,
-              icon: const Icon(Icons.refresh_rounded),
-            ),
-          ),
-        ),
-    ];
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return AppRefreshIndicator(
-      onRefresh: widget.onRefresh,
+      onRefresh: () async {
+        // 最近播放读本地历史（无需网络）；最近添加来自服务器库，重新拉一次。
+        ref.invalidate(newLibraryTracksProvider);
+        await ref.read(newLibraryTracksProvider.future);
+      },
       child: ListView(
-        key: PageStorageKey('discovery-${widget.source.code}-scroll'),
-        controller: _scrollController,
+        key: const PageStorageKey('discovery-home-scroll'),
         physics: const AlwaysScrollableScrollPhysics(
           parent: BouncingScrollPhysics(),
         ),
@@ -325,9 +38,8 @@ class _DiscoveryListState extends State<_DiscoveryList> {
           ShellBottomArea.contentPadding(context, 156),
         ),
         children: [
-          // 首屏顺序：接着听 → 找歌入口 → 榜单 → 精选。
-          // 最近播放放第一：回首页最常见的动作是继续上次那首；没有播放记录时
-          // 这个组件自己会隐藏，不会留一块空白。
+          // 回首页最常见的动作是继续上次那首；没有播放记录时组件自己隐藏，
+          // 不会留一块空白。
           Center(
             child: ConstrainedBox(
               constraints: CarDisplayLayout.contentConstraints(
@@ -337,11 +49,9 @@ class _DiscoveryListState extends State<_DiscoveryList> {
               child: const RecentPlaybackStrip(),
             ),
           ),
-          // 原来这里有两张卡：探索全网 / 存歌队列。前者和顶部搜索框是同一件事
-          // （搜索本来就打网关），后者属于「一首歌的操作」，已挪进曲目菜单。
           const SizedBox(height: 18),
-          // 接着听之后是「刚存进来的歌」：存 NAS 这个动作需要有回声，
-          // 否则用户只能去曲库翻。没有网关或库里还没有新歌时整块隐藏。
+          // 「刚存进来的歌」：存服务器库这个动作需要有回声，否则用户只能
+          // 去曲库翻。没有网关或库里没有新歌时整块隐藏。
           Center(
             child: ConstrainedBox(
               constraints: CarDisplayLayout.contentConstraints(
@@ -358,36 +68,11 @@ class _DiscoveryListState extends State<_DiscoveryList> {
                 context,
                 maxWidth: 960,
               ),
-              child: LeaderboardSpotlight(source: widget.source),
-            ),
-          ),
-          const SizedBox(height: 20),
-          Center(
-            child: ConstrainedBox(
-              constraints: CarDisplayLayout.contentConstraints(
-                context,
-                maxWidth: 960,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
-                child: Row(
-                  children: [
-                    Text(
-                      '精选歌单',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const Spacer(),
-                    // 分类选择从右下角悬浮按钮挪到这里：菜单和它控制的
-                    // 那块内容在同一行，不再挡内容、也不用先找那个圆钮。
-                    FeaturedCategoryMenu(source: widget.source),
-                  ],
-                ),
+              child: BrowseEntryCard(
+                onTap: () => context.go('/discover/browse'),
               ),
             ),
           ),
-          ..._buildFeaturedSection(),
         ],
       ),
     );

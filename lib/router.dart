@@ -2,14 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import 'features/debug/debug_log_page.dart';
+import 'features/discovery/discovery_browse_page.dart';
 import 'features/discovery/leaderboards_page.dart';
 import 'features/discovery/online_playlist_detail_page.dart';
-import 'features/downloads/download_history_page.dart';
+import 'features/downloads/download_center_page.dart';
 import 'features/equalizer/equalizer_page.dart';
 import 'features/gateway/gateway_categories_page.dart';
-import 'features/gateway/gateway_collection_page.dart';
-import 'features/gateway/gateway_downloads_page.dart';
-import 'features/gateway/gateway_explore_page.dart';
+import 'core/gateway/gateway_track_mapper.dart';
 import 'core/models/enums.dart';
 import 'core/models/leaderboard_info.dart';
 import 'core/models/online_collection_kind.dart';
@@ -86,19 +85,25 @@ GoRouter createAppRouter({
                       ),
                     ),
                   ),
-                  // 歌单分类：入口常驻「发现」标题栏，路由也放发现分支，
-                  // 否则一点分类底部高亮就跳到「歌曲」，看着像跑错了地方。
+                  // 浏览：排行榜 / 精选歌单 / 分类三合一，音源在页内切一次。
                   GoRoute(
-                    path: '/gateway/categories',
+                    path: '/discover/browse',
                     pageBuilder: (context, state) => NoTransitionPage(
                       child: _shellPageContent(
                         state,
-                        child: const GatewayCategoriesPage(),
+                        child: DiscoveryBrowsePage(
+                          initialTab:
+                              int.tryParse(
+                                state.uri.queryParameters['tab'] ?? '',
+                              ) ??
+                              0,
+                        ),
                       ),
                     ),
                   ),
+                  // 分类下的歌单列表。平台由浏览页带来，这一页不再选平台。
                   GoRoute(
-                    path: '/gateway/category',
+                    path: '/discover/category',
                     pageBuilder: (context, state) {
                       final query = state.uri.queryParameters;
                       return NoTransitionPage(
@@ -108,6 +113,42 @@ GoRouter createAppRouter({
                             source: query['source'] ?? '',
                             categoryId: query['id'] ?? '',
                             categoryName: query['name'] ?? '',
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  // 旧路径兼容：分类页原来是独立一页，现在并进浏览页。
+                  GoRoute(
+                    path: '/gateway/categories',
+                    redirect: (context, state) => '/discover/browse?tab=2',
+                  ),
+                  GoRoute(
+                    path: '/gateway/category',
+                    redirect: (context, state) => state.uri
+                        .replace(path: '/discover/category')
+                        .toString(),
+                  ),
+                  // 专辑详情：和歌单 / 榜单共用同一个详情页。
+                  GoRoute(
+                    path: '/discover/album/:source/:id',
+                    pageBuilder: (context, state) {
+                      final source = MusicSource.tryFromCode(
+                        state.pathParameters['source'] ?? '',
+                      );
+                      return _containerTransformPage(
+                        context,
+                        key: state.pageKey,
+                        location: state.matchedLocation,
+                        extra: state.extra,
+                        child: _shellPageContent(
+                          state,
+                          child: OnlinePlaylistDetailPage(
+                            source: source == null || source == MusicSource.all
+                                ? MusicSource.kw
+                                : source,
+                            playlistId: state.pathParameters['id'] ?? '',
+                            kind: OnlineCollectionKind.album,
                           ),
                         ),
                       );
@@ -210,7 +251,12 @@ GoRouter createAppRouter({
                     pageBuilder: (context, state) => NoTransitionPage(
                       child: _shellPageContent(
                         state,
-                        child: const DownloadHistoryPage(),
+                        child: DownloadCenterPage(
+                          initialTab:
+                              state.uri.queryParameters['tab'] == 'server'
+                              ? 1
+                              : 0,
+                        ),
                       ),
                     ),
                   ),
@@ -272,51 +318,30 @@ GoRouter createAppRouter({
                       ),
                     ),
                   ),
-                  // 探索全网：搜索/榜单都经网关查 music-dl，不需要 JS 音源。
+                  // 「探索全网」已删除：搜索在发现页、榜单与分类在浏览页、
+                  // 存歌队列在下载中心。旧链接与其子页面统一转新位置。
                   GoRoute(
                     path: '/gateway',
-                    pageBuilder: (context, state) => NoTransitionPage(
-                      child: _shellPageContent(
-                        state,
-                        child: const GatewayExplorePage(),
-                      ),
-                    ),
+                    redirect: (context, state) => '/',
                   ),
                   GoRoute(
                     path: '/gateway/downloads',
-                    pageBuilder: (context, state) => NoTransitionPage(
-                      child: _shellPageContent(
-                        state,
-                        child: const GatewayDownloadsPage(),
-                      ),
-                    ),
+                    redirect: (context, state) => '/downloads?tab=server',
                   ),
                   GoRoute(
                     path: '/gateway/album',
-                    pageBuilder: (context, state) => NoTransitionPage(
-                      child: _shellPageContent(
-                        state,
-                        child: _gatewayCollectionPage(state, 'album'),
-                      ),
-                    ),
+                    redirect: (context, state) =>
+                        _legacyCollectionRedirect(state, 'album'),
                   ),
                   GoRoute(
                     path: '/gateway/playlist',
-                    pageBuilder: (context, state) => NoTransitionPage(
-                      child: _shellPageContent(
-                        state,
-                        child: _gatewayCollectionPage(state, 'playlist'),
-                      ),
-                    ),
+                    redirect: (context, state) =>
+                        _legacyCollectionRedirect(state, 'playlist'),
                   ),
                   GoRoute(
                     path: '/gateway/toplist',
-                    pageBuilder: (context, state) => NoTransitionPage(
-                      child: _shellPageContent(
-                        state,
-                        child: _gatewayCollectionPage(state, 'toplist'),
-                      ),
-                    ),
+                    redirect: (context, state) =>
+                        _legacyCollectionRedirect(state, 'toplist'),
                   ),
                 ],
               ),
@@ -472,16 +497,22 @@ Widget _shellPageContent(GoRouterState state, {required Widget child}) {
   );
 }
 
-/// 歌单 / 榜单详情共用一页，参数走 query（歌单 id 里常带 `:` `/`，
-/// 放 query 比放 path 少一层转义，深链也更好手写）。
-Widget _gatewayCollectionPage(GoRouterState state, String kind) {
+/// 旧版网关详情链接（`?source=&id=`）转到统一详情页的路径形式。
+///
+/// 探索全网的搜索结果与分类卡片曾经直接给 `/gateway/playlist?id=…` 这类
+/// 地址，页面删掉之后这些深链仍可能从浏览器历史、收藏里回来；这里做一次
+/// 形态转换，而不是直接 404。
+String _legacyCollectionRedirect(GoRouterState state, String kind) {
   final query = state.uri.queryParameters;
-  return GatewayCollectionPage(
-    kind: kind,
-    source: query['source'] ?? '',
-    id: query['id'] ?? '',
-    name: query['name'] ?? '',
-  );
+  final source = musicSourceFromGateway(query['source'] ?? '');
+  final id = (query['id'] ?? '').trim();
+  if (source == null || id.isEmpty) return '/discover/browse';
+  final encodedId = Uri.encodeComponent(id);
+  return switch (kind) {
+    'album' => '/discover/album/${source.code}/$encodedId',
+    'toplist' => '/discover/leaderboards/${source.code}/$encodedId',
+    _ => '/discover/playlists/${source.code}/$encodedId',
+  };
 }
 
 class _PlayerRouteBackdrop extends StatelessWidget {

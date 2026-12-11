@@ -545,11 +545,6 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
             icon: Icons.collections_bookmark_outlined,
             onSelected: () => context.push('/nas/collections'),
           ),
-          LibraryMenuEntry(
-            label: '下载历史',
-            icon: Icons.history_rounded,
-            onSelected: () => context.go('/downloads'),
-          ),
         ],
       ),
     );

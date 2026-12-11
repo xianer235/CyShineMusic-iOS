@@ -150,6 +150,16 @@ class MusicApi implements MusicBackend {
     );
   }
 
+  // 专辑详情只有网关提供：各平台 SDK 没有这个能力，也没必要为它单独接一套。
+  @override
+  Future<PlaylistInfo> getAlbum({
+    required MusicSource source,
+    required String albumId,
+    int? maxTracks,
+  }) {
+    throw const MusicBackendException('专辑详情需要先在设置里连接音乐网关');
+  }
+
   // Local: direct call to the platform lyric API for each source.
   @override
   Future<LyricInfo> getLyric({required MusicInfo musicInfo}) {

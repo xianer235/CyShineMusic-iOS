@@ -7,6 +7,7 @@ import 'package:cy_shine_music/core/gateway/gateway_client.dart';
 import 'package:cy_shine_music/core/gateway/gateway_config.dart';
 import 'package:cy_shine_music/core/gateway/gateway_models.dart';
 import 'package:cy_shine_music/core/storage/settings_store.dart';
+import 'package:cy_shine_music/core/models/enums.dart';
 import 'package:cy_shine_music/features/gateway/gateway_categories_page.dart';
 
 const _config = GatewayConfig(baseUrl: 'https://gateway.test', token: 'token');
@@ -14,16 +15,15 @@ const _config = GatewayConfig(baseUrl: 'https://gateway.test', token: 'token');
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('分类页按当前平台拉分类，切平台会重新请求', (tester) async {
+  testWidgets('分类页按传入的平台拉分类，换平台会重新请求', (tester) async {
     final client = _FakeGatewayClient();
-    await _pumpPage(tester, client);
+    await _pumpPage(tester, client, source: MusicSource.wy);
 
     expect(find.text('摇滚'), findsOneWidget);
     expect(client.requests.single, ['netease']);
 
-    // 切到 QQ：分类按平台各一套，必须重新请求而不是复用网易云的结果。
-    await tester.tap(find.widgetWithText(ChoiceChip, 'QQ'));
-    await tester.pumpAndSettle();
+    // 平台由浏览页顶部统一切换，这里只负责「换 source 就重新拉」。
+    await _pumpPage(tester, client, source: MusicSource.tx);
 
     expect(client.requests.length, 2);
     expect(client.requests.last, ['qq']);
@@ -75,7 +75,11 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: const MaterialApp(
-          home: Scaffold(body: SafeArea(child: GatewayCategoriesPage())),
+          home: Scaffold(
+            body: SafeArea(
+              child: PlaylistCategoriesView(source: MusicSource.wy),
+            ),
+          ),
         ),
       ),
     );
@@ -85,7 +89,11 @@ void main() {
   });
 }
 
-Future<void> _pumpPage(WidgetTester tester, _FakeGatewayClient client) async {
+Future<void> _pumpPage(
+  WidgetTester tester,
+  _FakeGatewayClient client, {
+  MusicSource source = MusicSource.wy,
+}) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
   final container = ProviderContainer(
@@ -100,8 +108,12 @@ Future<void> _pumpPage(WidgetTester tester, _FakeGatewayClient client) async {
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
-      child: const MaterialApp(
-        home: Scaffold(body: SafeArea(child: GatewayCategoriesPage())),
+      child: MaterialApp(
+        home: Scaffold(
+          body: SafeArea(
+            child: PlaylistCategoriesView(source: source),
+          ),
+        ),
       ),
     ),
   );

@@ -22,26 +22,37 @@ class LeaderboardsPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final boards = ref.watch(leaderboardBoardsProvider(source));
-    final carPadModeEnabled = ref.watch(
-      settingsProvider.select((settings) => settings.carPadModeEnabled),
-    );
     return Scaffold(
       body: Column(
         children: [
           // 发现区页面自绘顶栏，AppShell 对发现区路由不占顶栏空间：这样
           // 打开榜单详情时导航器高度不变，容器变换展开期间列表不会跳动。
           const ShellSectionHeader(title: '排行榜'),
-          Expanded(
-            child: _buildBoards(
-              context,
-              ref,
-              boards,
-              carPadModeEnabled: carPadModeEnabled,
-            ),
-          ),
+          Expanded(child: LeaderboardsView(source: source)),
         ],
       ),
+    );
+  }
+}
+
+/// 某个音源的全部榜单（网格）。浏览页的「排行榜」页签直接复用它，
+/// 独立页 `LeaderboardsPage` 只是多画一条标题行。
+class LeaderboardsView extends ConsumerWidget {
+  const LeaderboardsView({super.key, required this.source});
+
+  final MusicSource source;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final boards = ref.watch(leaderboardBoardsProvider(source));
+    final carPadModeEnabled = ref.watch(
+      settingsProvider.select((settings) => settings.carPadModeEnabled),
+    );
+    return _buildBoards(
+      context,
+      ref,
+      boards,
+      carPadModeEnabled: carPadModeEnabled,
     );
   }
 

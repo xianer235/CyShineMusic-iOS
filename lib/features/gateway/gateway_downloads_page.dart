@@ -27,15 +27,18 @@ enum DownloadBucket { running, completed, failed }
 /// 队列在 NAS 上跑，关掉页面也在继续；所以页面开着时每 5 秒拉一次，
 /// 关掉就停，不做后台轮询。「已完成 / 失败」两个视图基本不会变，
 /// 轮询只留在「进行中」，其余靠手动刷新，省掉无意义的请求。
-class GatewayDownloadsPage extends ConsumerStatefulWidget {
-  const GatewayDownloadsPage({super.key});
+/// 「到服务器」：网关存歌队列（排队中 / 已完成 / 失败）。
+///
+/// 不自带 Scaffold——它是下载中心「到服务器」页签的内容。
+class ServerDownloadsView extends ConsumerStatefulWidget {
+  const ServerDownloadsView({super.key});
 
   @override
-  ConsumerState<GatewayDownloadsPage> createState() =>
-      _GatewayDownloadsPageState();
+  ConsumerState<ServerDownloadsView> createState() =>
+      _ServerDownloadsViewState();
 }
 
-class _GatewayDownloadsPageState extends ConsumerState<GatewayDownloadsPage> {
+class _ServerDownloadsViewState extends ConsumerState<ServerDownloadsView> {
   static const Duration _pollInterval = Duration(seconds: 5);
 
   final ScrollController _scrollController = ScrollController();

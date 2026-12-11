@@ -53,7 +53,9 @@ void main() {
     await tester.tap(find.byTooltip('更多歌曲操作'));
     await _pumpUi(tester);
     expect(find.text('搜索本地歌曲'), findsNothing);
-    expect(find.text('下载历史'), findsOneWidget);
+    // 下载历史已并入下载中心，入口是页头那个带角标的下载图标。
+    expect(find.text('下载历史'), findsNothing);
+    expect(find.byTooltip('下载中心'), findsOneWidget);
     await tester.tap(find.byTooltip('更多歌曲操作'));
     await _pumpUi(tester);
 

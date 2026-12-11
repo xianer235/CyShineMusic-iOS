@@ -331,12 +331,16 @@ class _OnlinePlaylistDetailPageState
     maxTracks: _trackLimit,
   );
 
-  String get _returnLocation => widget.kind == OnlineCollectionKind.leaderboard
-      ? '/discover/leaderboards/${widget.source.code}/${widget.playlistId}'
-      : '/discover/playlists/${widget.source.code}/${widget.playlistId}';
+  String get _returnLocation => switch (widget.kind) {
+    OnlineCollectionKind.playlist =>
+      '/discover/playlists/${widget.source.code}/${widget.playlistId}',
+    OnlineCollectionKind.leaderboard =>
+      '/discover/leaderboards/${widget.source.code}/${widget.playlistId}',
+    OnlineCollectionKind.album =>
+      '/discover/album/${widget.source.code}/${widget.playlistId}',
+  };
 
-  String get _detailLabel =>
-      widget.kind == OnlineCollectionKind.leaderboard ? '榜单详情' : '歌单详情';
+  String get _detailLabel => '${widget.kind.noun}详情';
 
   @override
   void initState() {
@@ -530,9 +534,13 @@ class _OnlinePlaylistDetailPageState
               saving: _saving,
               removingFavorite: _removingFavorite,
               saved: local != null,
-              favoriteLabel: widget.kind == OnlineCollectionKind.leaderboard
-                  ? (local != null ? '已收藏' : '收藏榜单')
-                  : null,
+              favoriteLabel: switch (widget.kind) {
+                OnlineCollectionKind.playlist => null,
+                OnlineCollectionKind.leaderboard => local != null
+                    ? '已收藏'
+                    : '收藏榜单',
+                OnlineCollectionKind.album => local != null ? '已收藏' : '收藏专辑',
+              },
               padding: padding,
             );
           }
@@ -556,9 +564,7 @@ class _OnlinePlaylistDetailPageState
                 hasScrollBody: false,
                 child: Center(
                   child: Text(
-                    widget.kind == OnlineCollectionKind.leaderboard
-                        ? '这个榜单暂时没有可用歌曲'
-                        : '这个歌单暂时没有可用歌曲',
+                    '这个${widget.kind.noun}暂时没有可用歌曲',
                   ),
                 ),
               )
@@ -852,16 +858,12 @@ class _OnlinePlaylistDetailPageState
     try {
       final notifier = ref.read(localPlaylistsProvider.notifier);
       if (savedPlaylist == null) {
-        final api = ref.read(musicApiProvider);
-        final loaded = widget.kind == OnlineCollectionKind.leaderboard
-            ? await api.getLeaderboard(
-                source: playlist.source,
-                boardId: playlist.id,
-              )
-            : await api.parsePlaylist(
-                input: playlist.id,
-                source: playlist.source,
-              );
+        final loaded = await loadOnlineCollection(
+          ref.read(musicApiProvider),
+          kind: widget.kind,
+          source: playlist.source,
+          id: playlist.id,
+        );
         final fullPlaylist = _withDiscoveryArtwork(loaded);
         await notifier.importOnline(fullPlaylist);
       } else {
@@ -1023,12 +1025,10 @@ class _DetailLoading extends StatelessWidget {
       context,
       carPadModeEnabled: carPadModeEnabled,
     );
-    final detailLabel = kind == OnlineCollectionKind.leaderboard
-        ? '榜单详情'
-        : '歌单详情';
+    final detailLabel = '${kind.noun}详情';
     final title = item?.name ?? detailLabel;
     final metadata = item == null
-        ? '正在读取${kind == OnlineCollectionKind.leaderboard ? '榜单' : '歌单'}信息'
+        ? '正在读取${kind.noun}信息'
         : _summaryMetadata(item);
     final descriptionLoading = item?.description?.trim().isEmpty ?? true;
     return PlaylistArtworkTheme(
@@ -1172,9 +1172,7 @@ class _DetailError extends StatelessWidget {
       context,
       carPadModeEnabled: carPadModeEnabled,
     );
-    final detailLabel = kind == OnlineCollectionKind.leaderboard
-        ? '榜单详情'
-        : '歌单详情';
+    final detailLabel = '${kind.noun}详情';
     final title = item?.name ?? detailLabel;
     final metadata = item == null ? source.label : _summaryMetadata(item);
     final errorContent = Center(
@@ -1537,12 +1535,12 @@ Future<void> _expandOnlinePlaylistQueue({
   required List<DownloadHistoryEntry> initialQueue,
 }) async {
   try {
-    final fullPlaylist = kind == OnlineCollectionKind.leaderboard
-        ? await api.getLeaderboard(
-            source: playlist.source,
-            boardId: playlist.id,
-          )
-        : await api.parsePlaylist(input: playlist.id, source: playlist.source);
+    final fullPlaylist = await loadOnlineCollection(
+      api,
+      kind: kind,
+      source: playlist.source,
+      id: playlist.id,
+    );
     final fullQueue = _onlinePlaylistQueue(fullPlaylist);
     player.expandPlaylistQueue(
       expectedQueue: initialQueue,

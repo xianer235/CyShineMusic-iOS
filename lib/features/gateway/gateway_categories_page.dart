@@ -12,31 +12,22 @@ import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/app_scrollbar.dart';
 import 'gateway_widgets.dart';
 
-/// 支持歌单分类的源。顺序按国内常用度排，网关允许任意 source，
-/// 但 App 只暴露有现成标签与映射的这五个，避免出现「英文代码」的选项。
-const List<MusicSource> _categorySources = [
-  MusicSource.wy,
-  MusicSource.tx,
-  MusicSource.kg,
-  MusicSource.kw,
-  MusicSource.mg,
-];
-
-/// 歌单分类：先选平台，再看这个平台的分类。
+/// 歌单分类：看某个平台的分类列表。
 ///
-/// 为什么单独一页而不是塞进探索页：分类是每个平台各自一套（同一个「摇滚」，
-/// 网易云和 QQ 的 id 也不同），混在一屏会变成一堆分不清来源的方块。
-/// 先选平台这一步省不掉。
-class GatewayCategoriesPage extends ConsumerStatefulWidget {
-  const GatewayCategoriesPage({super.key});
+/// 平台不再在这一页选：浏览页顶部有音源切换，三个页签（排行榜 / 精选 / 分类）
+/// 跟着同一个音源走。原来这一页自带一排平台 chips，等于同一个选择在两处各做
+/// 一次，用户切完发现页的音源进来还得再切一遍。
+class PlaylistCategoriesView extends ConsumerStatefulWidget {
+  const PlaylistCategoriesView({super.key, required this.source});
+
+  final MusicSource source;
 
   @override
-  ConsumerState<GatewayCategoriesPage> createState() =>
-      _GatewayCategoriesPageState();
+  ConsumerState<PlaylistCategoriesView> createState() =>
+      _PlaylistCategoriesViewState();
 }
 
-class _GatewayCategoriesPageState extends ConsumerState<GatewayCategoriesPage> {
-  MusicSource _source = _categorySources.first;
+class _PlaylistCategoriesViewState extends ConsumerState<PlaylistCategoriesView> {
   List<GatewayCollection> _categories = const [];
   bool _loading = true;
   String? _error;
@@ -47,6 +38,15 @@ class _GatewayCategoriesPageState extends ConsumerState<GatewayCategoriesPage> {
   void initState() {
     super.initState();
     unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(covariant PlaylistCategoriesView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.source != widget.source) {
+      _categories = const [];
+      unawaited(_load());
+    }
   }
 
   @override
@@ -71,7 +71,7 @@ class _GatewayCategoriesPageState extends ConsumerState<GatewayCategoriesPage> {
     });
     try {
       final items = await client.playlistCategories(
-        sources: [gatewaySourceCode(_source)],
+        sources: [gatewaySourceCode(widget.source)],
       );
       if (!mounted || request != _request) return;
       setState(() {
@@ -92,27 +92,19 @@ class _GatewayCategoriesPageState extends ConsumerState<GatewayCategoriesPage> {
     }
   }
 
-  void _selectSource(MusicSource source) {
-    if (source == _source) return;
-    setState(() {
-      _source = source;
-      _categories = const [];
-    });
-    unawaited(_load());
-  }
-
   void _openCategory(GatewayCollection category) {
     final uri = Uri(
-      path: '/gateway/category',
+      path: '/discover/category',
       queryParameters: {
         'source': category.source.isEmpty
-            ? gatewaySourceCode(_source)
+            ? gatewaySourceCode(widget.source)
             : category.source,
         'id': category.id,
         'name': category.name,
       },
     );
-    context.go(uri.toString());
+    // push：返回时回到浏览页的分类页签，而不是发现首页。
+    context.push(uri.toString());
   }
 
   @override
@@ -127,17 +119,7 @@ class _GatewayCategoriesPageState extends ConsumerState<GatewayCategoriesPage> {
         onAction: () => context.go('/settings/gateway'),
       );
     }
-
-    return Column(
-      children: [
-        _SourceChips(
-          sources: _categorySources,
-          selected: _source,
-          onSelected: _selectSource,
-        ),
-        Expanded(child: _buildBody(client)),
-      ],
-    );
+    return _buildBody(client);
   }
 
   Widget _buildBody(GatewayClient client) {
@@ -155,9 +137,7 @@ class _GatewayCategoriesPageState extends ConsumerState<GatewayCategoriesPage> {
       return GatewayNoticeCard(
         icon: Icons.category_outlined,
         title: '这个平台没有分类',
-        message: '换个平台看看，或者直接回探索页搜歌名。',
-        actionLabel: '回到探索',
-        onAction: () => context.go('/gateway'),
+        message: '顶栏换个音源试试，或者用发现页的搜索框直接搜歌名。',
       );
     }
 
@@ -186,42 +166,6 @@ class _GatewayCategoriesPageState extends ConsumerState<GatewayCategoriesPage> {
             );
           },
         ),
-      ),
-    );
-  }
-}
-
-class _SourceChips extends StatelessWidget {
-  const _SourceChips({
-    required this.sources,
-    required this.selected,
-    required this.onSelected,
-  });
-
-  final List<MusicSource> sources;
-  final MusicSource selected;
-  final ValueChanged<MusicSource> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 44,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        children: [
-          for (final source in sources)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: ChoiceChip(
-                label: Text(source.label),
-                selected: source == selected,
-                visualDensity: VisualDensity.compact,
-                labelStyle: Theme.of(context).textTheme.labelMedium,
-                onSelected: (_) => onSelected(source),
-              ),
-            ),
-        ],
       ),
     );
   }
@@ -342,15 +286,13 @@ class _GatewayCategoryPlaylistsPageState
   }
 
   void _openPlaylist(GatewayCollection item) {
-    final uri = Uri(
-      path: '/gateway/playlist',
-      queryParameters: {
-        'source': item.source,
-        'id': item.id,
-        'name': item.name,
-      },
+    final source =
+        musicSourceFromGateway(item.source) ??
+        musicSourceFromGateway(widget.source);
+    if (source == null) return;
+    context.push(
+      '/discover/playlists/${source.code}/${Uri.encodeComponent(item.id)}',
     );
-    context.go(uri.toString());
   }
 
   @override

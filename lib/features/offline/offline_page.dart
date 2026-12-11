@@ -168,11 +168,6 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
         onSearch: entries.isEmpty ? null : _toggleSearch,
         searchLabel: '搜索离线歌曲',
         menu: [
-          LibraryMenuEntry(
-            label: '下载历史',
-            icon: Icons.history_rounded,
-            onSelected: () => context.go('/downloads'),
-          ),
           if (entries.isNotEmpty)
             LibraryMenuEntry(
               label: '删除全部离线文件',

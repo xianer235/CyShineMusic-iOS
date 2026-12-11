@@ -22,6 +22,7 @@ bool isImmersivePlaylistDetailLocation(String location) {
       location.split('/').length > 4;
   return isPlaylistDetailLocation(location) ||
       location.startsWith('/discover/playlists/') ||
+      location.startsWith('/discover/album/') ||
       leaderboardDetail;
 }
 
@@ -40,9 +41,9 @@ enum ShellSection { discovery, library, playlists, player, settings }
 
 ShellSection shellSectionFor(String location) {
   if (isDiscoveryLocation(location)) return ShellSection.discovery;
-  // 歌单分类入口常驻「发现」标题栏，点它不该把高亮甩到「歌曲」。
-  // 这两条要放在通用 /gateway 判断之前。
-  if (location == '/gateway/categories' ||
+  // 旧网关路径仍在重定向的瞬间出现，兜底归发现区，避免闪烁一次「音乐库」。
+  if (location == '/gateway' ||
+      location.startsWith('/gateway/categories') ||
       location.startsWith('/gateway/category')) {
     return ShellSection.discovery;
   }
@@ -53,7 +54,7 @@ ShellSection shellSectionFor(String location) {
     return ShellSection.playlists;
   }
   if (isSongsLibraryLocation(location) ||
-      // 下载、NAS、探索全网、离线都是从「音乐库」的库范围点进去的。
+      // 下载中心、NAS、离线都是从「音乐库」的库范围点进去的。
       location == '/downloads' ||
       location == '/nas' ||
       location.startsWith('/nas/collections') ||
