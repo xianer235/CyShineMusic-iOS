@@ -625,6 +625,15 @@ class _AboutCard extends StatelessWidget {
             '登录态',
             info == null ? '未知' : (info.authValid ? '已登录' : '未登录'),
           ),
+          // 备份存不进去时，用户最先来这里看：网关是不是没配目录。
+          // 「网关版本偏旧」是 < v0.6.4 的情况，那段 storage 是后加的。
+          _row(
+            theme,
+            '备份存储',
+            info == null
+                ? '未知'
+                : (info.storage?.summary ?? '网关版本偏旧'),
+          ),
           if (info?.upstreamReason != null && info!.upstreamReason!.isNotEmpty)
             _row(theme, '原因', info.upstreamReason!),
           if (info?.authLastError != null && info!.authLastError!.isNotEmpty)

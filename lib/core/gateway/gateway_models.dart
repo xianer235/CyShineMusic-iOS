@@ -142,6 +142,49 @@ class NasPlayInfo {
 }
 
 /// `/healthz` 的返回，用于设置页的"测试连接"。
+/// 网关的备份存储状态（`/healthz` 的 `storage` 段）。
+///
+/// 备份失败时用户第一反应是去 NAS 上翻目录，却分不清「没配环境变量」和
+/// 「卷挂了但写不进」。网关把两种情况分开报，这里原样带出来给界面显示。
+class GatewayStorage {
+  const GatewayStorage({
+    required this.configured,
+    required this.writable,
+    required this.path,
+    required this.problem,
+  });
+
+  /// 设了 `GATEWAY_DATA_DIR`。
+  final bool configured;
+
+  /// 真的能建目录、能写文件（网关写过探针并删掉了）。
+  final bool writable;
+
+  /// 备份文件所在目录，例如 `/data/app-state`。
+  final String path;
+
+  /// 不可用时的原因（人话），可用时为空。
+  final String problem;
+
+  bool get ready => configured && writable;
+
+  /// 界面上的一行字。能写时带路径，用户想自己去看文件也知道去哪。
+  String get summary {
+    if (ready) return path.isEmpty ? '可用' : '可用 · $path';
+    if (!configured) return '没开启';
+    return problem.isEmpty ? '写不进去' : problem;
+  }
+
+  factory GatewayStorage.fromJson(Map<String, dynamic> json) {
+    return GatewayStorage(
+      configured: json['configured'] == true,
+      writable: json['writable'] == true,
+      path: (json['path'] as String?)?.trim() ?? '',
+      problem: (json['problem'] as String?)?.trim() ?? '',
+    );
+  }
+}
+
 class GatewayHealth {
   const GatewayHealth({
     required this.status,
@@ -152,6 +195,7 @@ class GatewayHealth {
     required this.authValid,
     required this.authLastError,
     required this.upstreamReason,
+    this.storage,
   });
 
   final String status;
@@ -165,6 +209,9 @@ class GatewayHealth {
   final bool authValid;
   final String? authLastError;
   final String? upstreamReason;
+
+  /// 歌单备份能不能存。网关 < v0.6.4 没有这一段，此时为 null（未知）。
+  final GatewayStorage? storage;
 
   bool get isHealthy => status == 'ok' && upstreamReachable && authValid;
 
@@ -188,6 +235,13 @@ class GatewayHealth {
       authValid: auth['valid'] == true,
       authLastError: (auth['lastError'] as String?)?.trim(),
       upstreamReason: (upstream['reason'] as String?)?.trim(),
+      storage: switch (json['storage']) {
+        final Map<String, dynamic> value => GatewayStorage.fromJson(value),
+        final Map value => GatewayStorage.fromJson(
+          Map<String, dynamic>.from(value),
+        ),
+        _ => null,
+      },
     );
   }
 }

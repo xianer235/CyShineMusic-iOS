@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/gateway/gateway_client.dart';
+import '../../core/gateway/gateway_models.dart';
 import '../../core/sync/playlist_backup_controller.dart';
 import '../../core/sync/playlist_mirror_controller.dart';
 import '../../core/ui/app_toast.dart';
@@ -12,8 +16,16 @@ import 'widgets/settings_action.dart';
 
 /// 设置 → 其他 → 歌单备份到服务器。
 ///
-/// 这里只解释「备份是什么、现在什么状态、要不要手动补一次」，
-/// 不做导入导出：歌单本来就在本地，备份的作用是换个设备还能找回来。
+/// 这一页有两件**完全不同**的事，原来的界面把它们并排放着、各自一句术语，
+/// 用户分不清「备份」和「同步到 music-dl」差在哪，也不知道备份失败该去哪改：
+///
+///   1. 备份：把歌单**清单**（歌名、来源、顺序）存到网关，换手机能捞回来。
+///      不含音频文件，整份只有几十 KB。
+///   2. 同步到电脑端：把歌单里**能在线播放**的歌写进 music-dl，
+///      电脑网页端按「集合」能看到。本地导入和离线副本没有在线来源，不参与。
+///
+/// 所以这一页按「先备份、后同步、最后告诉你备份存哪」三张卡排，
+/// 顶部先一句话说明两者的差别。
 class PlaylistBackupPage extends ConsumerStatefulWidget {
   const PlaylistBackupPage({super.key});
 
@@ -25,6 +37,52 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
   bool _manualBusy = false;
   bool _mirrorBusy = false;
 
+  /// 网关报告的备份存储状态；null 表示没读到（没配网关、旧版网关或请求失败）。
+  GatewayStorage? _storage;
+  bool _storageBusy = false;
+  String? _storageError;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadStorage());
+  }
+
+  /// 问一次网关「备份目录能不能用」。
+  ///
+  /// 备份失败时用户最想知道的是「为什么」和「去哪改」，光看一句
+  /// 「服务器没有开启数据目录」只能靠猜。healthz 里的 storage 段回答了它。
+  Future<void> _loadStorage() async {
+    final client = ref.read(gatewayClientProvider);
+    if (client == null) {
+      if (mounted) {
+        setState(() {
+          _storage = null;
+          _storageError = null;
+          _storageBusy = false;
+        });
+      }
+      return;
+    }
+    setState(() => _storageBusy = true);
+    try {
+      final health = await client.health();
+      if (!mounted) return;
+      setState(() {
+        _storage = health.storage;
+        _storageError = null;
+      });
+    } on GatewayException catch (error) {
+      if (!mounted) return;
+      setState(() => _storageError = error.displayMessage);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _storageError = '$error');
+    } finally {
+      if (mounted) setState(() => _storageBusy = false);
+    }
+  }
+
   Future<void> _mirrorNow() async {
     if (_mirrorBusy) return;
     setState(() => _mirrorBusy = true);
@@ -33,7 +91,11 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
           .read(playlistMirrorControllerProvider.notifier)
           .syncNow(silent: false);
       if (!mounted) return;
-      showAppToast(context, '在线曲目已同步到 music-dl', type: AppToastType.success);
+      showAppToast(
+        context,
+        '已同步到电脑端',
+        type: AppToastType.success,
+      );
     } on GatewayException catch (error) {
       if (!mounted) return;
       showAppToast(context, error.displayMessage, type: AppToastType.error);
@@ -52,9 +114,12 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
       await ref.read(playlistBackupControllerProvider.notifier).syncNow();
       if (!mounted) return;
       showAppToast(context, '歌单已备份', type: AppToastType.success);
+      // 备份成功后顺手刷新一次存储状态：目录刚被建出来时这里会有变化。
+      unawaited(_loadStorage());
     } on GatewayException catch (error) {
       if (!mounted) return;
       showAppToast(context, error.displayMessage, type: AppToastType.error);
+      unawaited(_loadStorage());
     } catch (error) {
       if (!mounted) return;
       showAppToast(context, '$error', type: AppToastType.error);
@@ -68,10 +133,10 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
     final scheme = Theme.of(context).colorScheme;
     final value = ref.watch(playlistBackupControllerProvider);
     final backup = value.valueOrNull;
-    final errorMessage = _friendlyError(backup?.errorMessage);
     final mirror = ref.watch(playlistMirrorControllerProvider).valueOrNull;
     final gatewayReady = ref.watch(gatewayClientProvider) != null;
     final busy = _manualBusy || (backup?.busy ?? false);
+    final backupError = _friendlyError(backup?.errorMessage);
 
     return Scaffold(
       body: CustomScrollView(
@@ -97,22 +162,24 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      const _DifferenceCard(),
+                      const SizedBox(height: 16),
                       SettingsCard(
-                        title: '自动备份',
+                        title: '备份（换手机用）',
                         children: [
                           SettingsSwitchAction(
                             key: const ValueKey('playlist-backup-toggle'),
                             icon: Icons.backup_outlined,
-                            title: '歌单备份到服务器',
+                            title: '自动备份',
                             subtitle: gatewayReady
-                                ? (_autoSubtitle(backup) ?? '改完歌单几秒后自动上传一份')
-                                : '先在「音乐网关」里填好地址和令牌',
+                                ? _backupSubtitle(backup)
+                                : '先在上面的「音乐网关」里填地址和令牌',
                             value: backup?.enabled ?? false,
                             onChanged: (next) {
                               if (next && !gatewayReady) {
                                 showAppToast(
                                   context,
-                                  '先在「音乐网关」里填好地址和令牌',
+                                  '先在上面的「音乐网关」里填地址和令牌',
                                   type: AppToastType.error,
                                 );
                                 return;
@@ -124,27 +191,52 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
                                   .setEnabled(next);
                             },
                           ),
+                          SettingsAction(
+                            key: const ValueKey('playlist-backup-sync-now'),
+                            icon: Icons.upload_rounded,
+                            title: busy ? '正在备份…' : '现在备份一次',
+                            subtitle: '手机和服务器上各留一份，都有的歌单取新的那版',
+                            trailing: Symbols.upload,
+                            onTap: () {
+                              if (busy) return;
+                              if (!gatewayReady) {
+                                showAppToast(
+                                  context,
+                                  '先在上面的「音乐网关」里填地址和令牌',
+                                  type: AppToastType.error,
+                                );
+                                return;
+                              }
+                              _syncNow();
+                            },
+                          ),
+                          if (backupError.isNotEmpty)
+                            _ProblemAction(
+                              key: const ValueKey('playlist-backup-error'),
+                              title: '上次备份没成功',
+                              detail: backupError,
+                            ),
                         ],
                       ),
                       const SizedBox(height: 16),
                       SettingsCard(
-                        title: '同步到 music-dl',
+                        title: '同步到电脑端（music-dl）',
                         children: [
                           SettingsSwitchAction(
                             key: const ValueKey('playlist-mirror-toggle'),
-                            icon: Icons.cloud_sync_outlined,
-                            title: '在线曲目同步到电脑端',
+                            icon: Icons.desktop_windows_outlined,
+                            title: '把歌单也放到电脑上',
                             subtitle: !gatewayReady
-                                ? '先在「音乐网关」里填好地址和令牌'
+                                ? '先在上面的「音乐网关」里填地址和令牌'
                                 : mirror?.needsGatewayUpgrade == true
-                                ? '网关镜像过旧，请升级到支持歌单写入的版本'
+                                ? '网关版本偏旧，升级到 v0.6.0 以上才能写歌单'
                                 : _mirrorSubtitle(mirror),
                             value: mirror?.enabled ?? false,
                             onChanged: (next) {
                               if (next && !gatewayReady) {
                                 showAppToast(
                                   context,
-                                  '先在「音乐网关」里填好地址和令牌',
+                                  '先在上面的「音乐网关」里填地址和令牌',
                                   type: AppToastType.error,
                                 );
                                 return;
@@ -161,8 +253,8 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
                             icon: Icons.sync_rounded,
                             title: _mirrorBusy || (mirror?.busy ?? false)
                                 ? '正在同步…'
-                                : '立即同步一次',
-                            subtitle: '只同步有在线音源的歌；本地导入和离线副本仍在手机',
+                                : '现在同步一次',
+                            subtitle: '只放能在线播放的歌；手机里的本地文件不跟着走',
                             trailing: Symbols.sync,
                             onTap: () {
                               if (_mirrorBusy || mirror?.busy == true) return;
@@ -170,8 +262,8 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
                                 showAppToast(
                                   context,
                                   !gatewayReady
-                                      ? '先在「音乐网关」里填好地址和令牌'
-                                      : '先打开「在线曲目同步到电脑端」',
+                                      ? '先在上面的「音乐网关」里填地址和令牌'
+                                      : '先打开「把歌单也放到电脑上」',
                                   type: AppToastType.error,
                                 );
                                 return;
@@ -180,71 +272,42 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
                             },
                           ),
                           if (mirror?.errorMessage != null)
-                            SettingsAction(
+                            _ProblemAction(
                               key: const ValueKey('playlist-mirror-error'),
-                              icon: Icons.error_outline_rounded,
                               title: '上次同步没成功',
-                              subtitle: _friendlyError(mirror?.errorMessage),
-                              trailing: Icons.info_outline_rounded,
-                              onTap: () => showAppToast(
-                                context,
-                                _friendlyError(mirror?.errorMessage),
-                                type: AppToastType.error,
-                              ),
+                              detail: _friendlyError(mirror?.errorMessage),
                             ),
                         ],
                       ),
                       const SizedBox(height: 16),
                       SettingsCard(
-                        title: '现在',
+                        title: '备份存在哪',
                         children: [
                           SettingsAction(
-                            key: const ValueKey('playlist-backup-sync-now'),
-                            icon: Icons.sync_rounded,
-                            title: busy ? '正在备份…' : '立即备份一次',
-                            subtitle:
-                                '把手机上的歌单和服务器上的合并后各存一份；'
-                                '两边都有的歌单按更新时间取新的',
-                            trailing: Symbols.sync,
+                            key: const ValueKey('playlist-backup-storage'),
+                            icon: _storageIcon,
+                            title: _storageTitle(gatewayReady),
+                            subtitle: _storageSubtitle(gatewayReady),
+                            trailing: Icons.info_outline_rounded,
                             onTap: () {
-                              if (busy) return;
                               if (!gatewayReady) {
                                 showAppToast(
                                   context,
-                                  '先在「音乐网关」里填好地址和令牌',
+                                  '先在上面的「音乐网关」里填地址和令牌',
                                   type: AppToastType.error,
                                 );
                                 return;
                               }
-                              _syncNow();
+                              unawaited(_showStorageHelp());
                             },
                           ),
-                          if (errorMessage.isNotEmpty)
-                            SettingsAction(
-                              key: const ValueKey('playlist-backup-error'),
-                              icon: Icons.error_outline_rounded,
-                              title: '上次备份没成功',
-                              subtitle: errorMessage,
-                              trailing: Icons.info_outline_rounded,
-                              onTap: () => showAppToast(
-                                context,
-                                errorMessage,
-                                type: AppToastType.error,
-                              ),
-                            ),
                         ],
                       ),
                       const SizedBox(height: 16),
                       Text(
                         '歌单里存的是「哪首歌、来自哪个源」，不含音频文件，'
-                        '整份备份通常只有几十 KB。手机丢了、换新机、重装 App，'
-                        '在新手机上打开这个开关，歌单会自己回来；'
-                        '手机上自己导入的本地音乐不会跟着走，那部分本来就不在服务器上。\n\n'
-                        '「同步到 music-dl」是另一回事：它把歌单里有在线来源的歌'
-                        '写进 music-dl，电脑网页端按「集合」就能看到；'
-                        '本地导入和离线副本没有在线来源，只留在手机。'
-                        '它按「新建 / 改名 / 加歌 / 删歌」增量写入，'
-                        '同名歌单会续用，不会每同步一次就多一张。',
+                        '整份通常只有几十 KB。手机丢了、换新机、重装 App，'
+                        '在新手机上打开「自动备份」，歌单会自己回来。',
                         style: TextStyle(
                           color: scheme.onSurfaceVariant,
                           fontSize: 12,
@@ -262,39 +325,370 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
     );
   }
 
+  IconData get _storageIcon {
+    if (_storageBusy) return Icons.hourglass_empty_rounded;
+    if (_storage?.ready == true) return Icons.folder_shared_outlined;
+    return Icons.folder_off_outlined;
+  }
+
+  String _storageTitle(bool gatewayReady) {
+    if (!gatewayReady) return '还没连接网关';
+    if (_storageBusy) return '正在读取…';
+    if (_storageError != null) return '读不到备份位置';
+    if (_storage == null) return '网关没有报告备份位置';
+    if (_storage!.ready) return '备份位置可用';
+    return _storage!.configured ? '备份位置写不进去' : '网关没有开备份位置';
+  }
+
+  String _storageSubtitle(bool gatewayReady) {
+    if (!gatewayReady) return '填好网关地址和令牌后，这里会显示备份文件存在哪';
+    if (_storageBusy) return '问一下网关就知道了';
+    if (_storageError != null) return _storageError!;
+    final storage = _storage;
+    if (storage == null) {
+      // 网关 ≥ v0.6.4 才有这一段；旧版只能提示升级。
+      return '这台网关版本偏旧，升级后这里会显示具体目录';
+    }
+    if (storage.ready) {
+      return storage.path.isEmpty ? '点一下看具体位置' : storage.path;
+    }
+    if (!storage.configured) {
+      return '备份存不进去。点一下看怎么改（一行 compose）';
+    }
+    return '${storage.problem}。点一下看怎么改';
+  }
+
+  /// 打不开备份位置时的说明：给可直接粘贴的 compose 片段。
+  Future<void> _showStorageHelp() async {
+    final storage = _storage;
+    final needsDataDir = storage == null || !storage.configured;
+    final lines = needsDataDir
+        ? const [
+            '网关默认不存任何东西，要在 NAS 的 compose 里给它一个目录。',
+            '打开你的 compose 文件，在 gateway 服务下加两行：',
+          ]
+        : const [
+            '目录是有的，但容器里的网关用户（uid 10001）写不进去。',
+            '如果你用的是 bind mount（宿主机上的普通文件夹），把这个文件夹交给它：',
+          ];
+    const code = '''services:
+  gateway:
+    environment:
+      GATEWAY_DATA_DIR: /data      # 备份存到这个目录
+    volumes:
+      - gateway-state:/data        # 用命名卷，权限自动对
+
+volumes:
+  gateway-state:''';
+    const chown = 'sudo chown -R 10001:10001 ./你的数据目录';
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final scheme = Theme.of(sheetContext).colorScheme;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  needsDataDir ? '开一个备份位置' : '修一下目录权限',
+                  style: Theme.of(
+                    sheetContext,
+                  ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 14),
+                for (final line in lines)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      line,
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.45,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                _CodeBlock(
+                  code: needsDataDir ? code : chown,
+                  label: needsDataDir ? 'compose 片段' : '命令',
+                ),
+                if (needsDataDir) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    '改完执行 docker compose up -d，网关会换成新版镜像，'
+                    '这个页面重新打开即可看到「备份位置可用」。',
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.45,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () async {
+                          await Clipboard.setData(
+                            ClipboardData(text: needsDataDir ? code : chown),
+                          );
+                          if (!sheetContext.mounted) return;
+                          Navigator.of(sheetContext).pop();
+                          if (!mounted) return;
+                          showAppToast(
+                            context,
+                            '已复制',
+                            type: AppToastType.success,
+                          );
+                        },
+                        icon: const Icon(Icons.copy_rounded, size: 18),
+                        label: const Text('复制'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.of(sheetContext).pop(),
+                        child: const Text('知道了'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   /// 把服务端的错误翻译成「下一步该在哪改」。
   ///
-  /// 「服务器没有开启数据目录」是网关侧没配 `GATEWAY_DATA_DIR` 时的原文，
-  /// 用户看不出这是要改 compose，只会以为歌单同步坏了。
+  /// 网关 ≥ v0.6.4 已经把两种失败分开报（没配目录 / 目录写不进），
+  /// 这里只兜住旧版网关那句笼统的「没有开启数据目录」。
   String _friendlyError(String? raw) {
     final text = raw ?? '';
-    if (text.contains('数据目录') || text.contains('storage_unavailable')) {
-      return '网关没开数据目录。在 NAS 的 compose 里给 gateway 服务加 '
-          'GATEWAY_DATA_DIR: /data 和 volumes 里的 gateway-state:/data，'
+    if (text.contains('GATEWAY_DATA_DIR') || text.contains('数据目录')) {
+      return '网关没开备份位置。在 NAS 的 compose 里给 gateway 加 '
+          'GATEWAY_DATA_DIR: /data 和 gateway-state:/data，'
           '再 docker compose up -d。\n'
-          '只想让电脑端看到歌单的话，用下面「同步到 music-dl」，'
-          '那条路不依赖数据目录。';
+          '只想让电脑端看到歌单的话，打开下面的「同步到电脑端」就行，'
+          '那条路不需要这个目录。';
+    }
+    if (text.contains('10001') || text.contains('权限')) {
+      return '$text\n\n'
+          '容器里的网关以 uid 10001 运行。bind mount 的目录要先 '
+          'chown 10001:10001，或者改用命名卷 gateway-state。';
     }
     return text;
   }
 
-  String _mirrorSubtitle(PlaylistMirrorState? mirror) {
-    if (mirror == null) return '准备中…';
-    if (!mirror.enabled) return '关闭后只在手机上用这些歌单';
-    if (mirror.lastSyncedAt == null) return '已开启，还没有同步过';
-    final last = mirror.lastSyncedAt!.toLocal();
-    String two(int value) => value.toString().padLeft(2, '0');
-    return '已开启 · 上次同步 ${last.month}-${two(last.day)} '
-        '${two(last.hour)}:${two(last.minute)} · ${mirror.mirroredCount} 张在线歌单';
-  }
-
-  String? _autoSubtitle(PlaylistBackupState? backup) {
-    if (backup == null) return null;
-    if (!backup.enabled) return '关闭后歌单只存在这台手机上';
+  String _backupSubtitle(PlaylistBackupState? backup) {
+    if (backup == null) return '准备中…';
+    if (!backup.enabled) return '关闭中：歌单只在这台手机上';
     final last = backup.lastSyncedAt?.toLocal();
     if (last == null) return '已开启，还没有传过';
-    String two(int value) => value.toString().padLeft(2, '0');
-    return '已开启 · 上次备份 '
-        '${last.month}-${two(last.day)} ${two(last.hour)}:${two(last.minute)}';
+    return '已开启 · 上次备份 ${_stamp(last)}';
+  }
+
+  String _mirrorSubtitle(PlaylistMirrorState? mirror) {
+    if (mirror == null) return '准备中…';
+    if (!mirror.enabled) return '关闭中：电脑上只看得到 music-dl 自己的歌单';
+    if (mirror.lastSyncedAt == null) return '已开启，还没有同步过';
+    final last = mirror.lastSyncedAt!.toLocal();
+    return '已开启 · 上次同步 ${_stamp(last)} · ${mirror.mirroredCount} 张歌单';
+  }
+
+  String _stamp(DateTime value) {
+    String two(int number) => number.toString().padLeft(2, '0');
+    return '${value.month}-${two(value.day)} '
+        '${two(value.hour)}:${two(value.minute)}';
+  }
+}
+
+/// 顶部那张卡：一句话讲清「备份」和「同步」不是一回事。
+class _DifferenceCard extends StatelessWidget {
+  const _DifferenceCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(24),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '两件不同的事',
+            style: TextStyle(
+              color: scheme.outline,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 1.2,
+            ),
+          ),
+          const SizedBox(height: 12),
+          _row(
+            scheme,
+            '备份',
+            '换手机、重装 App 后把歌单捞回来。只存歌单清单，不含音频文件。',
+          ),
+          const SizedBox(height: 10),
+          _row(
+            scheme,
+            '同步',
+            '把歌单里能在线播放的歌放进 music-dl，电脑网页端「集合」能看到。',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(ColorScheme scheme, String label, String text) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 40,
+          child: Text(
+            label,
+            style: TextStyle(
+              color: scheme.primary,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              height: 1.4,
+            ),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(
+              color: scheme.onSurfaceVariant,
+              fontSize: 13,
+              height: 1.4,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 失败项：只显示第一句，点开看完整说明。
+///
+/// 服务端的 hint 有时三行，直接铺在列表里会把整张卡拉长，
+/// 而且用户平时不需要看它，失败时才需要。
+class _ProblemAction extends StatelessWidget {
+  const _ProblemAction({
+    super.key,
+    required this.title,
+    required this.detail,
+  });
+
+  final String title;
+  final String detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final firstLine = detail.split('\n').first;
+    return SettingsAction(
+      icon: Icons.error_outline_rounded,
+      title: title,
+      subtitle: firstLine,
+      trailing: Icons.info_outline_rounded,
+      onTap: () => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (sheetContext) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  title,
+                  style: Theme.of(sheetContext).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 12),
+                SelectableText(
+                  detail,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.5,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                OutlinedButton(
+                  onPressed: () => Navigator.of(sheetContext).pop(),
+                  child: const Text('知道了'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 等宽代码块 + 一键复制。
+class _CodeBlock extends StatelessWidget {
+  const _CodeBlock({required this.code, required this.label});
+
+  final String code;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              color: scheme.outline,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 1,
+            ),
+          ),
+          const SizedBox(height: 8),
+          SelectableText(
+            code,
+            style: TextStyle(
+              fontFamily: 'Menlo',
+              fontSize: 12,
+              height: 1.55,
+              color: scheme.onSurface,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
