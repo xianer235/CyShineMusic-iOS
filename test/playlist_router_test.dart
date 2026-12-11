@@ -8,10 +8,6 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:cy_shine_music/core/storage/settings_store.dart';
-import 'package:cy_shine_music/core/api/music_api.dart';
-import 'package:cy_shine_music/core/models/enums.dart';
-import 'package:cy_shine_music/core/models/music_info.dart';
-import 'package:cy_shine_music/core/models/playlist_info.dart';
 import 'package:cy_shine_music/features/player/player_audio_handler.dart';
 import 'package:cy_shine_music/features/player/lyric_parser.dart';
 import 'package:cy_shine_music/features/player/player_controller.dart';
@@ -678,38 +674,4 @@ LocalPlaylist _playlist({
     originPlaylistId: originPlaylistId,
     originSourceCode: originSourceCode,
   );
-}
-
-MusicInfo _playlistMusic(String id, String name) {
-  return MusicInfo.fromJson({
-    'id': id,
-    'name': name,
-    'singer': '在线歌手',
-    'source': MusicSource.wy.code,
-    'interval': '03:30',
-    'meta': {
-      'songId': id,
-      'albumName': '在线专辑',
-      'qualitys': [
-        {'type': Quality.k320.code, 'size': '1024'},
-      ],
-    },
-  });
-}
-
-class _PlaylistRefreshMusicApi extends MusicApi {
-  _PlaylistRefreshMusicApi(this.result);
-
-  final PlaylistInfo result;
-  final List<String> inputs = <String>[];
-
-  @override
-  Future<PlaylistInfo> parsePlaylist({
-    required String input,
-    MusicSource source = MusicSource.all,
-    int? maxTracks,
-  }) async {
-    inputs.add(input);
-    return result;
-  }
 }

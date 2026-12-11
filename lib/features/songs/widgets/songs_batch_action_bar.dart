@@ -9,6 +9,8 @@ class SongsBatchActionBar extends StatelessWidget {
     required this.onDelete,
     required this.onAddToPlaylist,
     required this.onPlaySelected,
+    this.onEnqueue,
+    this.onFavorite,
     this.playlistMode = false,
   });
 
@@ -16,6 +18,10 @@ class SongsBatchActionBar extends StatelessWidget {
   final VoidCallback? onDelete;
   final VoidCallback? onAddToPlaylist;
   final VoidCallback? onPlaySelected;
+
+  /// 接在队尾（不打断当前播放）与批量收藏。
+  final VoidCallback? onEnqueue;
+  final VoidCallback? onFavorite;
   final bool playlistMode;
 
   @override
@@ -52,6 +58,22 @@ class SongsBatchActionBar extends StatelessWidget {
                     icon: Icons.playlist_add_rounded,
                     label: '加入歌单',
                     onPressed: onAddToPlaylist,
+                  ),
+                ),
+              if (onEnqueue != null)
+                Expanded(
+                  child: _SongsBatchAction(
+                    icon: Icons.queue_music_rounded,
+                    label: '加队列',
+                    onPressed: onEnqueue,
+                  ),
+                ),
+              if (onFavorite != null)
+                Expanded(
+                  child: _SongsBatchAction(
+                    icon: Icons.favorite_border_rounded,
+                    label: '收藏',
+                    onPressed: onFavorite,
                   ),
                 ),
               Expanded(

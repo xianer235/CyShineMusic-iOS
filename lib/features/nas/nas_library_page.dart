@@ -11,22 +11,27 @@ import '../../core/gateway/gateway_config.dart';
 import '../../core/gateway/gateway_models.dart';
 import '../../core/gateway/gateway_track_mapper.dart';
 import '../../core/models/enums.dart';
+import '../../core/models/music_info.dart';
+import '../../core/storage/favorite_store.dart';
 import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/cover_placeholder.dart';
 import '../../core/ui/track_row.dart';
+import '../favorites/favorite_adapters.dart';
 import '../gateway/gateway_widgets.dart';
 import '../offline/offline_downloader.dart';
 import '../offline/offline_models.dart';
 import '../offline/offline_store.dart';
 import '../player/player_controller.dart';
 import '../player/queue_item.dart';
+import '../playlists/playlist_browser_sheet.dart';
+import '../playlists/playlist_store.dart';
 import '../shell/shell_navigation.dart';
 import '../songs/widgets/library_action_strip.dart';
 import '../songs/widgets/library_chrome.dart';
 import '../songs/widgets/library_scope_switch.dart';
-import 'widgets/nas_track_actions_sheet.dart';
+import '../songs/widgets/song_actions_sheet.dart';
 
 /// 与 [PlayerTrack.fromMusic] 生成的 id 保持一致（`来源:曲目:remote`）。
 String _playerTrackId(String trackId) =>
@@ -342,6 +347,59 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
     );
   }
 
+  /// 多选后接在队尾，不打断当前播放。
+  Future<void> _enqueueSelectedToQueue() async {
+    final tracks = _selectedTracks;
+    if (tracks.isEmpty) return;
+    final player = ref.read(playerControllerProvider.notifier);
+    var added = 0;
+    for (final track in tracks) {
+      final item = QueueItem.fromMusic(nasTrackToMusicInfo(track));
+      if (item == null) continue;
+      await player.enqueueLastItem(item);
+      added++;
+    }
+    if (!mounted) return;
+    _setSelectionMode(false);
+    showAppToast(
+      context,
+      added == 0 ? '这些歌暂时无法加入队列' : '已加入播放队列 $added 首',
+      type: added == 0 ? AppToastType.warning : AppToastType.success,
+    );
+  }
+
+  /// 批量收藏：选中的还有没收藏的就统一收藏，全都收藏了才批量取消。
+  /// 这样点一下不会出现「一部分收藏、一部分取消」的意外结果。
+  Future<void> _favoriteSelected() async {
+    final favorites = <FavoriteTrack>[];
+    for (final track in _selectedTracks) {
+      final favorite = favoriteFromMusic(nasTrackToMusicInfo(track));
+      if (favorite != null) favorites.add(favorite);
+    }
+    if (favorites.isEmpty) {
+      showAppToast(context, '这些歌缺少收藏所需的信息', type: AppToastType.warning);
+      return;
+    }
+    final ids = ref.read(favoriteIdsProvider);
+    final missing = [
+      for (final favorite in favorites)
+        if (!ids.contains(favorite.id)) favorite,
+    ];
+    final adding = missing.isNotEmpty;
+    final targets = adding ? missing : favorites;
+    final notifier = ref.read(favoritesProvider.notifier);
+    for (final favorite in targets) {
+      await notifier.toggle(favorite);
+    }
+    if (!mounted) return;
+    _setSelectionMode(false);
+    showAppToast(
+      context,
+      adding ? '已收藏 ${targets.length} 首' : '已取消收藏 ${targets.length} 首',
+      type: AppToastType.success,
+    );
+  }
+
   /// 整库对比：只补手机上还没有的那部分。
   Future<void> _openLibrarySync() async {
     final started = await showDialog<int>(
@@ -579,6 +637,8 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
                     ),
                     onCancel: () => _setSelectionMode(false),
                     onDownload: _enqueueSelected,
+                    onEnqueue: () => unawaited(_enqueueSelectedToQueue()),
+                    onFavorite: () => unawaited(_favoriteSelected()),
                   )
                 : LibraryActionStrip(
                     count: _tracks.length,
@@ -751,6 +811,10 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
               selectionMode: _selectionMode,
               selected: _selectedIds.contains(track.id),
               onToggleSelected: () => _toggleSelection(track),
+              onEnterSelection: () {
+                _setSelectionMode(true);
+                _toggleSelection(track);
+              },
               onTap: () =>
                   _selectionMode ? _toggleSelection(track) : _play(track),
               onDeleted: () => unawaited(_load(reset: true)),
@@ -919,6 +983,7 @@ class _NasTrackRow extends ConsumerWidget {
     this.selectionMode = false,
     this.selected = false,
     this.onToggleSelected,
+    this.onEnterSelection,
   });
 
   final NasTrack track;
@@ -934,6 +999,9 @@ class _NasTrackRow extends ConsumerWidget {
   final bool selected;
   final VoidCallback? onToggleSelected;
 
+  /// 面板里的「多选」：交给页面把整页切成多选态。
+  final VoidCallback? onEnterSelection;
+
   Future<void> _download(BuildContext context, WidgetRef ref) async {
     final accepted = await ref.read(offlineDownloaderProvider).enqueue([track]);
     if (!context.mounted) return;
@@ -944,10 +1012,8 @@ class _NasTrackRow extends ConsumerWidget {
     );
   }
 
-  /// 长按：播放 / 存到手机 / 从 NAS 删除。
-  ///
-  /// 删除放在这里而不是常驻行尾：它是低频且不可逆的动作，
-  /// 摆在外面会让每行都长一个红色按钮，也和「点一下就是播」冲突。
+  /// 长按：与其他曲目列表同一个面板（播放 / 队列 / 歌单 / 收藏 / 下载 / 多选），
+  /// 只有危险项的文案换成「从服务器库删除」，因为这里删的是服务器磁盘上的文件。
   Future<void> _showActions(BuildContext context, WidgetRef ref) async {
     final subtitle = [
       track.displayArtist,
@@ -956,15 +1022,68 @@ class _NasTrackRow extends ConsumerWidget {
     final saved = ref
         .read(offlineStoreProvider)
         .any((e) => e.key == offlineKey('nas', track.id));
+    final music = nasTrackToMusicInfo(track);
+    final favorite = favoriteFromMusic(music);
+    final favorited =
+        favorite != null && ref.read(favoriteIdsProvider).contains(favorite.id);
+    final player = ref.read(playerControllerProvider.notifier);
 
-    await showNasTrackActionsSheet(
+    await showSongActionsSheet(
       context,
-      title: track.title,
-      subtitle: subtitle,
-      savedOffline: saved,
+      title: track.title.isEmpty ? '(无标题)' : track.title,
+      subtitle: subtitle.isEmpty ? '服务器库' : '$subtitle · 服务器库',
+      playlistMode: false,
+      downloadedToPhone: saved,
+      favorited: favorited,
       onPlay: onTap,
-      onDownload: () => unawaited(_download(context, ref)),
-      onDelete: () => unawaited(_deleteFromNas(context, ref)),
+      onAddNext: () {
+        final item = QueueItem.fromMusic(music);
+        if (item == null) return;
+        player.enqueueNextItem(item);
+        showAppToast(context, '已添加到下一首播放', type: AppToastType.success);
+      },
+      onAddToQueue: () {
+        final item = QueueItem.fromMusic(music);
+        if (item == null) return;
+        unawaited(player.enqueueLastItem(item));
+        showAppToast(context, '已加入播放队列', type: AppToastType.success);
+      },
+      onAddToPlaylist: () => unawaited(_addToPlaylist(context, ref, music)),
+      onFavorite: favorite == null
+          ? null
+          : () => unawaited(
+              ref.read(favoritesProvider.notifier).toggle(favorite),
+            ),
+      onDownloadToPhone: () => unawaited(_download(context, ref)),
+      onSelectMultiple: onEnterSelection,
+      removeLabel: '从服务器库删除',
+      removeHint: '删除磁盘上的文件，不可恢复',
+      onRemove: () => unawaited(_deleteFromNas(context, ref)),
+    );
+  }
+
+  Future<void> _addToPlaylist(
+    BuildContext context,
+    WidgetRef ref,
+    MusicInfo music,
+  ) async {
+    final destination = await showPlaylistBrowserSheet(
+      context,
+      mode: PlaylistBrowserMode.addSongs,
+    );
+    if (destination == null) return;
+    const prefix = '/playlists/';
+    if (!destination.startsWith(prefix)) return;
+    final playlistId = destination.substring(prefix.length);
+    final store = ref.read(localPlaylistsProvider.notifier);
+    final target = store.byId(playlistId);
+    if (target == null) return;
+    final count = await store.addMusic(playlistId, music);
+    if (!context.mounted) return;
+    showAppToast(
+      context,
+      count > 0 ? '已添加到「${target.name}」' : '这首歌已经在「${target.name}」里',
+      type: count > 0 ? AppToastType.success : AppToastType.info,
     );
   }
 
@@ -1163,12 +1282,16 @@ class _NasSelectionBar extends StatelessWidget {
     required this.bytes,
     required this.onCancel,
     required this.onDownload,
+    required this.onEnqueue,
+    required this.onFavorite,
   });
 
   final int count;
   final int bytes;
   final VoidCallback onCancel;
   final VoidCallback onDownload;
+  final VoidCallback onEnqueue;
+  final VoidCallback onFavorite;
 
   @override
   Widget build(BuildContext context) {
@@ -1197,6 +1320,20 @@ class _NasSelectionBar extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
+          IconButton(
+            key: const ValueKey('nas-selection-enqueue'),
+            tooltip: '加入播放队列',
+            visualDensity: VisualDensity.compact,
+            onPressed: count == 0 ? null : onEnqueue,
+            icon: const Icon(Icons.queue_music_rounded, size: 20),
+          ),
+          IconButton(
+            key: const ValueKey('nas-selection-favorite'),
+            tooltip: '收藏',
+            visualDensity: VisualDensity.compact,
+            onPressed: count == 0 ? null : onFavorite,
+            icon: const Icon(Icons.favorite_border_rounded, size: 20),
+          ),
           FilledButton.icon(
             key: const ValueKey('nas-selection-download'),
             onPressed: count == 0 ? null : onDownload,

@@ -41,13 +41,6 @@ class _FeaturedPlaylistsViewState extends ConsumerState<FeaturedPlaylistsView> {
   List<PlaylistSummary>? _adopted;
   Object? _loadMoreError;
 
-  /// 只认已到达的数据；分类切换期间 provider 处于 loading，此时不分页。
-  List<PlaylistSummary>? get _loadedItems =>
-      _featured.isLoading ? null : _featured.asData?.value;
-
-  AsyncValue<List<PlaylistSummary>> get _featured =>
-      ref.watch(featuredPlaylistsProvider(widget.source));
-
   @override
   void initState() {
     super.initState();
@@ -147,14 +140,12 @@ class _FeaturedPlaylistsViewState extends ConsumerState<FeaturedPlaylistsView> {
   }
 
   /// 首屏数据（或切分类后的新一页）到达时，把本地分页列表重置成它。
+  ///
+  /// 判等用的是**引用**而不是长度：分页加载会把 `_items` 加长，而 provider
+  /// 手里一直是同一份首屏列表，靠长度判等会在下一页加载后被反复打回 30 条。
   void _adoptFirstPage(List<PlaylistSummary>? loaded) {
-    if (loaded == null) return;
-    final sameLength = loaded.length == _items.length;
-    final sameHead =
-        loaded.isEmpty ||
-        _items.isEmpty ||
-        loaded.first.key == _items.first.key;
-    if (sameLength && sameHead) return;
+    if (loaded == null || identical(loaded, _adopted)) return;
+    _adopted = loaded;
     setState(() => _reset(loaded));
     if (_hasMore) _scheduleFillViewport();
   }

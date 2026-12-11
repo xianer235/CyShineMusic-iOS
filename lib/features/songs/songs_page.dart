@@ -11,12 +11,14 @@ import 'package:path_provider/path_provider.dart';
 import '../../core/models/enums.dart';
 import '../../core/services/embedded_artwork_cache.dart';
 import '../../core/services/tagger.dart';
+import '../../core/storage/favorite_store.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/app_refresh_indicator.dart';
 import '../../theme/app_motion.dart';
 import '../downloads/download_history_store.dart';
+import '../favorites/favorite_adapters.dart';
 import '../music_sources/music_source_action_guard.dart';
 import '../offline/offline_store.dart';
 import '../player/player_controller.dart';
@@ -668,6 +670,104 @@ class _SongsPageState extends ConsumerState<SongsPage> {
     showAppToast(context, '已加入播放队列', type: AppToastType.success);
   }
 
+  /// 本地曲目的收藏表示：有本地文件就按本地项存，文件丢了退回远程引用。
+  /// 走 [QueueItem] 算 id，红心才能和播放页、队列里亮同一处。
+  FavoriteTrack? _favoriteFor(DownloadHistoryEntry entry) {
+    final item = QueueItem.fromHistory(entry, trustSavedPath: true);
+    return item == null ? null : favoriteFromQueueItem(item);
+  }
+
+  Future<void> _toggleFavorite(DownloadHistoryEntry entry) async {
+    final favorite = _favoriteFor(entry);
+    if (favorite == null) {
+      showAppToast(context, '这首歌缺少收藏所需的信息', type: AppToastType.warning);
+      return;
+    }
+    final added = await ref.read(favoritesProvider.notifier).toggle(favorite);
+    if (!mounted) return;
+    showAppToast(
+      context,
+      added ? '已收藏' : '已取消收藏',
+      type: added ? AppToastType.success : AppToastType.info,
+    );
+  }
+
+  /// 面板里的「多选」：以这首歌为起点切到多选态。
+  void _enterBatchWith(DownloadHistoryEntry entry) {
+    setState(() {
+      _batchMode = true;
+      _selectedIds
+        ..clear()
+        ..add(entry.id);
+    });
+  }
+
+  /// 多选后接在队尾，不打断当前播放。
+  Future<void> _enqueueSelected(List<DownloadHistoryEntry> songs) async {
+    final selected = songs
+        .where((entry) => _selectedIds.contains(entry.id))
+        .toList(growable: false);
+    if (selected.isEmpty) {
+      showAppToast(context, '请先选择歌曲', type: AppToastType.warning);
+      return;
+    }
+    final player = ref.read(playerControllerProvider.notifier);
+    var added = 0;
+    for (final entry in selected) {
+      final path = entry.savedPath;
+      final hasLocalFile =
+          path != null && path.isNotEmpty && File(path).existsSync();
+      if (!hasLocalFile && entry.musicInfo == null) continue;
+      await player.enqueueLast(entry);
+      added++;
+    }
+    if (!mounted) return;
+    if (added == 0) {
+      showAppToast(context, '所选歌曲暂时无法加入队列', type: AppToastType.warning);
+      return;
+    }
+    setState(() {
+      _selectedIds.clear();
+      _batchMode = false;
+    });
+    showAppToast(context, '已加入播放队列 $added 首', type: AppToastType.success);
+  }
+
+  /// 批量收藏：还有没收藏的就统一收藏，全都收藏了才批量取消。
+  Future<void> _favoriteSelected(List<DownloadHistoryEntry> songs) async {
+    final selected = songs
+        .where((entry) => _selectedIds.contains(entry.id))
+        .toList(growable: false);
+    final favorites = [
+      for (final entry in selected) ?_favoriteFor(entry),
+    ];
+    if (favorites.isEmpty) {
+      showAppToast(context, '所选歌曲缺少收藏所需的信息', type: AppToastType.warning);
+      return;
+    }
+    final ids = ref.read(favoriteIdsProvider);
+    final missing = [
+      for (final favorite in favorites)
+        if (!ids.contains(favorite.id)) favorite,
+    ];
+    final adding = missing.isNotEmpty;
+    final targets = adding ? missing : favorites;
+    final notifier = ref.read(favoritesProvider.notifier);
+    for (final favorite in targets) {
+      await notifier.toggle(favorite);
+    }
+    if (!mounted) return;
+    setState(() {
+      _selectedIds.clear();
+      _batchMode = false;
+    });
+    showAppToast(
+      context,
+      adding ? '已收藏 ${targets.length} 首' : '已取消收藏 ${targets.length} 首',
+      type: AppToastType.success,
+    );
+  }
+
   Future<void> _addSongToPlaylist(
     DownloadHistoryEntry entry,
     LocalPlaylist playlist,
@@ -1202,6 +1302,8 @@ class _SongsPageState extends ConsumerState<SongsPage> {
     final selectedCount = songs
         .where((entry) => _selectedIds.contains(entry.id))
         .length;
+    // 收藏状态：曲目面板里的红心要显示「已收藏」，所以整页跟着收藏变化刷新。
+    final favoriteIds = ref.watch(favoriteIdsProvider);
     _visibleSongs = songs;
     _syncToolbarState(
       libraryTitle: selectedPlaylist?.name ?? '歌曲',
@@ -1335,11 +1437,20 @@ class _SongsPageState extends ConsumerState<SongsPage> {
                           title: entry.name,
                           subtitle: SongRow.subtitleFor(entry),
                           playlistMode: playlistMode,
+                          favorited:
+                              switch (_favoriteFor(entry)) {
+                                final favorite? => favoriteIds.contains(
+                                  favorite.id,
+                                ),
+                                _ => false,
+                              },
                           onPlay: () => _play(entry, songs),
                           onAddNext: () => _addNext(entry),
                           onAddToQueue: () => unawaited(_addToQueue(entry)),
                           onAddToPlaylist: () =>
                               unawaited(_selectPlaylistForSong(entry)),
+                          onFavorite: () => unawaited(_toggleFavorite(entry)),
+                          onSelectMultiple: () => _enterBatchWith(entry),
                           onRemove: playlistMode
                               ? () {
                                   final track =
@@ -1394,6 +1505,12 @@ class _SongsPageState extends ConsumerState<SongsPage> {
               onAddToPlaylist: playlistMode || selectedCount == 0
                   ? null
                   : () => unawaited(_addSelectedToPlaylist(songs)),
+              onEnqueue: selectedCount == 0
+                  ? null
+                  : () => unawaited(_enqueueSelected(songs)),
+              onFavorite: selectedCount == 0
+                  ? null
+                  : () => unawaited(_favoriteSelected(songs)),
               onPlaySelected: selectedCount == 0
                   ? null
                   : () => unawaited(_playSelected(songs)),

@@ -81,8 +81,55 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('long press on a song row opens the actions menu', (tester) async {
-    final entry = DownloadHistoryEntry(
+  testWidgets('server library overrides the destructive wording', (
+    tester,
+  ) async {
+    var removed = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: ElevatedButton(
+                onPressed: () => showSongActionsSheet(
+                  context,
+                  title: '七里香',
+                  subtitle: '周杰伦 · 服务器库',
+                  playlistMode: false,
+                  downloadedToPhone: true,
+                  onPlay: () {},
+                  onAddNext: () {},
+                  onAddToQueue: () {},
+                  onDownloadToPhone: () {},
+                  removeLabel: '从服务器库删除',
+                  removeHint: '删除磁盘上的文件，不可恢复',
+                  onRemove: () => removed++,
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    // 服务器库删的是磁盘上的原文件，必须写明后果，不能沿用「删除歌曲」。
+    expect(find.text('从服务器库删除'), findsOneWidget);
+    expect(find.text('删除磁盘上的文件，不可恢复'), findsOneWidget);
+    expect(find.text('删除歌曲'), findsNothing);
+    // 已下载过就不要继续暗示「点了才开始下载」。
+    expect(find.text('已下载到手机'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('song-action-remove')));
+    await tester.pumpAndSettle();
+    expect(removed, 1);
+  });
+
+  testWidgets('long press on a song row opens the actions menu', (tester) async {    final entry = DownloadHistoryEntry(
       id: 'song-1',
       musicId: 'local-1',
       name: '七里香',

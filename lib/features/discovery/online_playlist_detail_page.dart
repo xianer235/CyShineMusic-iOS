@@ -20,6 +20,7 @@ import '../../core/models/playlist_summary.dart';
 import '../../core/models/track_key.dart';
 import '../../core/services/app_logger.dart';
 import '../../core/services/download_service.dart';
+import '../../core/storage/favorite_store.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/app_refresh_indicator.dart';
@@ -31,8 +32,12 @@ import '../downloads/download_progress.dart';
 import '../downloads/track_download_target_sheet.dart';
 import '../music_sources/music_source_action_guard.dart';
 import '../player/player_controller.dart';
+import '../favorites/favorite_adapters.dart';
+import '../playlists/playlist_browser_sheet.dart';
 import '../playlists/playlist_models.dart';
 import '../playlists/playlist_store.dart';
+import '../player/queue_item.dart';
+import '../songs/widgets/song_actions_sheet.dart';
 import '../playlists/widgets/immersive_playlist_chrome.dart';
 import '../playlists/widgets/playlist_detail_actions.dart';
 import '../playlists/widgets/playlist_wide_layout.dart';
@@ -598,7 +603,8 @@ class _OnlinePlaylistDetailPageState
                           selectionMode: _selectionMode,
                           selected: _selected.contains(_selectionKey(music)),
                           onToggleSelection: () => _toggleSelection(music),
-                          onLongPress: () => _enterSelection(music),
+                          onLongPress: () =>
+                              unawaited(_showTrackActions(music, playlist)),
                           unplayable:
                               probes[remoteTrackKey(
                                     music.source.code,
@@ -811,6 +817,119 @@ class _OnlinePlaylistDetailPageState
         ),
       ),
     );
+  }
+
+  /// 长按曲目：打开与其他列表一致的完整操作面板。
+  ///
+  /// 以前长按等于「进入多选」，想收藏一首或下一首播放都无处可点；现在
+  /// 长按给全集，多选作为面板里的一项。
+  Future<void> _showTrackActions(MusicInfo music, PlaylistInfo playlist) async {
+    final queue = _onlinePlaylistQueue(playlist);
+    final entry = queue
+        .where(
+          (item) =>
+              item.sourceCode == music.source.code && item.musicId == music.id,
+        )
+        .firstOrNull;
+    final favorites = ref.read(favoritesProvider).valueOrNull ?? const [];
+    final favorited = favorites.any((item) => item.id == music.id);
+    final playing = ref.read(playerControllerProvider.notifier);
+
+    await showSongActionsSheet(
+      context,
+      title: music.name,
+      subtitle: [
+        if (music.singer.trim().isNotEmpty) music.singer.trim(),
+        if (music.meta.albumName.trim().isNotEmpty) music.meta.albumName.trim(),
+      ].join(' · '),
+      playlistMode: false,
+      favorited: favorited,
+      onPlay: () {
+        if (entry != null) unawaited(_playQueue(playlist, entry));
+      },
+      onAddNext: () {
+        final item = QueueItem.fromMusic(music);
+        if (item == null) return;
+        playing.enqueueNextItem(item);
+        showAppToast(context, '已添加到下一首播放', type: AppToastType.success);
+      },
+      onAddToQueue: () {
+        final item = QueueItem.fromMusic(music);
+        if (item == null) return;
+        unawaited(playing.enqueueLastItem(item));
+        showAppToast(context, '已加入播放队列', type: AppToastType.success);
+      },
+      onFavorite: () {
+        final favorite = favoriteFromMusic(music);
+        if (favorite == null) return;
+        unawaited(() async {
+          final now = await ref
+              .read(favoritesProvider.notifier)
+              .toggle(favorite);
+          if (!mounted) return;
+          showAppToast(
+            context,
+            now ? '已收藏' : '已取消收藏',
+            type: AppToastType.success,
+          );
+        }());
+      },
+      onAddToPlaylist: () => unawaited(_addTrackToPlaylist(music)),
+      onSaveToServer: () => unawaited(_enqueueToNas([music])),
+      onDownloadToPhone: () => unawaited(_downloadTrackToPhone(music)),
+      onSelectMultiple: () => _enterSelection(music),
+    );
+  }
+
+  Future<void> _addTrackToPlaylist(MusicInfo music) async {
+    final destination = await showPlaylistBrowserSheet(
+      context,
+      mode: PlaylistBrowserMode.addSongs,
+    );
+    if (!mounted || destination == null) return;
+    const prefix = '/playlists/';
+    if (!destination.startsWith(prefix)) return;
+    final playlistId = destination.substring(prefix.length);
+    final store = ref.read(localPlaylistsProvider.notifier);
+    final target = store.byId(playlistId);
+    if (target == null) {
+      showAppToast(context, '歌单不存在或已被删除', type: AppToastType.warning);
+      return;
+    }
+    try {
+      final added = await store.addMusic(playlistId, music);
+      if (!mounted) return;
+      showAppToast(
+        context,
+        added == 0 ? '歌曲已在「${target.name}」中' : '已添加到「${target.name}」',
+        type: added == 0 ? AppToastType.info : AppToastType.success,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      showAppToast(context, '添加到歌单失败：$error', type: AppToastType.error);
+    }
+  }
+
+  Future<void> _downloadTrackToPhone(MusicInfo music) async {
+    try {
+      final results = await ref
+          .read(downloadServiceProvider)
+          .downloadMany(
+            musics: [music],
+            embed: const EmbedRequest.richest(),
+            qualityPreference: ref.read(settingsProvider).batchDownloadQuality,
+          );
+      if (!mounted) return;
+      final ok = results.isNotEmpty && results.first.success;
+      showAppToast(
+        context,
+        ok ? '已下载到手机' : '下载失败',
+        type: ok ? AppToastType.success : AppToastType.warning,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      showAppToast(context, '下载失败：$error', type: AppToastType.error);
+    }
   }
 
   Future<void> _playQueue(
