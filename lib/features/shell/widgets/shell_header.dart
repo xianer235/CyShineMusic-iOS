@@ -30,7 +30,9 @@ class ShellHeader extends ConsumerWidget {
         location.startsWith('/discover/leaderboards/') &&
         location.split('/').length > 4;
     final onlineCollectionDetail =
-        location.startsWith('/discover/playlists/') || leaderboardDetail;
+        location.startsWith('/discover/playlists/') ||
+        location.startsWith('/discover/album/') ||
+        leaderboardDetail;
     final compact =
         location == '/' ||
         isSongsLibraryLocation(location) ||
