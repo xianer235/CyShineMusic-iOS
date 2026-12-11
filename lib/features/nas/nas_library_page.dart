@@ -697,9 +697,9 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
       return GatewayNoticeCard(
         icon: Icons.library_music_outlined,
         title: '还没有可聚合的曲目',
-        message: '服务器库还是空的。先在「探索全网」里存几首歌，再回来按歌手或专辑看。',
-        actionLabel: '去探索全网',
-        onAction: () => context.go('/gateway'),
+        message: '服务器库还是空的。先在「浏览」里找到喜欢的歌，点右侧下载存几首，再回来按歌手或专辑看。',
+        actionLabel: '去浏览',
+        onAction: () => context.go('/discover/browse'),
       );
     }
 
@@ -767,12 +767,12 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
         message: filtered
             ? '网关的搜索是模糊匹配，可能这条记录刚被重新扫描移除，返回分组列表再看看。'
             : (_query.isEmpty
-                  ? '在「探索全网」里搜到喜欢的歌，点右侧的下载图标就会存到服务器库，存好后出现在这里。'
+                  ? '在「浏览」里搜到喜欢的歌，点右侧的下载图标就会存到服务器库，存好后出现在这里。'
                   : '换个关键词试试，比如只填歌名或只填歌手。'),
-        actionLabel: filtered ? '返回分组列表' : (_query.isEmpty ? '去探索全网' : null),
+        actionLabel: filtered ? '返回分组列表' : (_query.isEmpty ? '去浏览' : null),
         onAction: filtered
             ? _exitGroup
-            : (_query.isEmpty ? () => context.go('/gateway') : null),
+            : (_query.isEmpty ? () => context.go('/discover/browse') : null),
       );
     }
 
