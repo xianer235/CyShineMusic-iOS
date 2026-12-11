@@ -22,20 +22,20 @@ String? shellBackLocationFor(
     return null;
   }
 
-  // 发现区。浏览页是发现首页的下一层，详情再下一层；
-  // 正常进入都是 push（pop 会原路退回），这里的表只作深链兜底。
+  // 发现区。排行榜 / 精选 / 分类已是首页的页签（2026-12-12 并进首页），
+  // 详情页退回去时带上对应页签，否则会落在「最近」上、看起来像丢了内容。
   if (path == '/discover/browse') return '/';
-  if (path == '/discover/category') return '/discover/browse?tab=2';
+  if (path == '/discover/category') return '/?tab=3';
   if (path.startsWith('/discover/playlists/') ||
       path.startsWith('/discover/album/')) {
-    return '/discover/browse';
+    return '/?tab=2';
   }
   if (path.startsWith('/discover/leaderboards/')) {
     final segments = path.split('/');
     if (segments.length > 4) {
       return '/discover/leaderboards/${segments[3]}';
     }
-    return '/discover/browse';
+    return '/?tab=1';
   }
 
   // 本地歌单：详情页跟随打开它时记录的来源（歌单栏）。

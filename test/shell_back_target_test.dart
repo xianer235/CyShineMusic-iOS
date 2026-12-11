@@ -12,10 +12,10 @@ void main() {
       '/settings': null,
       // 发现区：浏览页是首页的下一层，详情再下一层。
       '/discover/browse': '/',
-      '/discover/category?source=netease&id=1': '/discover/browse?tab=2',
-      '/discover/playlists/kw/123': '/discover/browse',
-      '/discover/album/kw/123': '/discover/browse',
-      '/discover/leaderboards/kw': '/discover/browse',
+      '/discover/category?source=netease&id=1': '/?tab=3',
+      '/discover/playlists/kw/123': '/?tab=2',
+      '/discover/album/kw/123': '/?tab=2',
+      '/discover/leaderboards/kw': '/?tab=1',
       '/discover/leaderboards/kw/456': '/discover/leaderboards/kw',
       // 歌单：详情跟随打开它的那一栏（默认参数是歌曲页）。
       '/playlists/night': '/songs',

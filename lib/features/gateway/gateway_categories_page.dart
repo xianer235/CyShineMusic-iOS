@@ -10,6 +10,8 @@ import '../../core/gateway/gateway_track_mapper.dart';
 import '../../core/models/enums.dart';
 import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/app_scrollbar.dart';
+import '../shell/shell_back_target.dart';
+import '../shell/widgets/shell_header.dart';
 import 'gateway_widgets.dart';
 
 /// 歌单分类：看某个平台的分类列表。
@@ -298,6 +300,27 @@ class _GatewayCategoryPlaylistsPageState
   @override
   Widget build(BuildContext context) {
     final client = ref.watch(gatewayClientProvider);
+    return Column(
+      children: [
+        // 发现区的路由由 AppShell 让出顶栏空间（详情页容器变换需要导航器
+        // 高度不变），所以这一页必须自己画标题行。原来漏了这一步：整页没有
+        // 标题，也没有返回箭头，只能靠 iOS 边缘手势退出去。
+        ShellSectionHeader(
+          title: widget.categoryName.isEmpty ? '分类歌单' : widget.categoryName,
+          compact: true,
+          fontSize: 22,
+          onBack: () => shellDismissPage(
+            context,
+            location: '/discover/category',
+            playlistBackLocation: '/songs',
+          ),
+        ),
+        Expanded(child: _buildBody(client)),
+      ],
+    );
+  }
+
+  Widget _buildBody(GatewayClient? client) {
     if (client == null) {
       return GatewayNoticeCard(
         icon: Icons.lan_outlined,
@@ -321,7 +344,7 @@ class _GatewayCategoryPlaylistsPageState
       return const GatewayNoticeCard(
         icon: Icons.playlist_remove_rounded,
         title: '这个分类下没有歌单',
-        message: '换个分类，或者回探索页直接搜歌名。',
+        message: '换个分类，或者回发现页直接搜歌名。',
       );
     }
 

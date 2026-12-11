@@ -68,7 +68,7 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
     final scheme = Theme.of(context).colorScheme;
     final value = ref.watch(playlistBackupControllerProvider);
     final backup = value.valueOrNull;
-    final errorMessage = backup?.errorMessage;
+    final errorMessage = _friendlyError(backup?.errorMessage);
     final mirror = ref.watch(playlistMirrorControllerProvider).valueOrNull;
     final gatewayReady = ref.watch(gatewayClientProvider) != null;
     final busy = _manualBusy || (backup?.busy ?? false);
@@ -184,11 +184,11 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
                               key: const ValueKey('playlist-mirror-error'),
                               icon: Icons.error_outline_rounded,
                               title: '上次同步没成功',
-                              subtitle: mirror?.errorMessage ?? '',
+                              subtitle: _friendlyError(mirror?.errorMessage),
                               trailing: Icons.info_outline_rounded,
                               onTap: () => showAppToast(
                                 context,
-                                mirror?.errorMessage ?? '',
+                                _friendlyError(mirror?.errorMessage),
                                 type: AppToastType.error,
                               ),
                             ),
@@ -219,7 +219,7 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
                               _syncNow();
                             },
                           ),
-                          if (errorMessage != null)
+                          if (errorMessage.isNotEmpty)
                             SettingsAction(
                               key: const ValueKey('playlist-backup-error'),
                               icon: Icons.error_outline_rounded,
@@ -242,7 +242,9 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
                         '手机上自己导入的本地音乐不会跟着走，那部分本来就不在服务器上。\n\n'
                         '「同步到 music-dl」是另一回事：它把歌单里有在线来源的歌'
                         '写进 music-dl，电脑网页端按「集合」就能看到；'
-                        '本地导入和离线副本没有在线来源，只留在手机。',
+                        '本地导入和离线副本没有在线来源，只留在手机。'
+                        '它按「新建 / 改名 / 加歌 / 删歌」增量写入，'
+                        '同名歌单会续用，不会每同步一次就多一张。',
                         style: TextStyle(
                           color: scheme.onSurfaceVariant,
                           fontSize: 12,
@@ -258,6 +260,22 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
         ],
       ),
     );
+  }
+
+  /// 把服务端的错误翻译成「下一步该在哪改」。
+  ///
+  /// 「服务器没有开启数据目录」是网关侧没配 `GATEWAY_DATA_DIR` 时的原文，
+  /// 用户看不出这是要改 compose，只会以为歌单同步坏了。
+  String _friendlyError(String? raw) {
+    final text = raw ?? '';
+    if (text.contains('数据目录') || text.contains('storage_unavailable')) {
+      return '网关没开数据目录。在 NAS 的 compose 里给 gateway 服务加 '
+          'GATEWAY_DATA_DIR: /data 和 volumes 里的 gateway-state:/data，'
+          '再 docker compose up -d。\n'
+          '只想让电脑端看到歌单的话，用下面「同步到 music-dl」，'
+          '那条路不依赖数据目录。';
+    }
+    return text;
   }
 
   String _mirrorSubtitle(PlaylistMirrorState? mirror) {

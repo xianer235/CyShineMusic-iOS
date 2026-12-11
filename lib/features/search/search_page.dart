@@ -40,7 +40,11 @@ import 'widgets/source_filter_chips.dart';
 import '../shell/shell_navigation.dart';
 
 class SearchPage extends ConsumerStatefulWidget {
-  const SearchPage({super.key});
+  const SearchPage({super.key, this.initialTab = 0});
+
+  /// 发现页默认打开哪个页签：0 最近 / 1 排行榜 / 2 精选歌单 / 3 分类。
+  /// 旧链接 `/discover/browse?tab=` 会换算成这里的值再重定向到 `/`。
+  final int initialTab;
 
   @override
   ConsumerState<SearchPage> createState() => _SearchPageState();
@@ -221,14 +225,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           children: [
             // 首页自绘「发现」标题（AppShell 对发现区路由不占顶栏空间），
             // 打开歌单/榜单详情时导航器高度不变，容器变换才不会跳动。
-            ShellSectionHeader(
-              title: '发现',
-              compact: true,
-              fontSize: 22,
-              // 歌单分类页此前只躲在「探索全网」里，用户根本找不到。
-              // 放在常驻标题行右侧，切歌单分类或不搜索都一眼可见。
-              trailing: const _BrowseShortcut(),
-            ),
+            // 首页自绘「发现」标题（AppShell 对发现区路由不占顶栏空间），
+            // 打开歌单/榜单详情时导航器高度不变，容器变换才不会跳动。
+            // 标题右侧不再放「浏览」：排行榜 / 精选 / 分类已经是首页的页签。
+            const ShellSectionHeader(title: '发现', compact: true, fontSize: 22),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 2, 12, 4),
               child: _NativeSearchField(
@@ -271,7 +271,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 child: GestureDetector(
                   behavior: HitTestBehavior.translucent,
                   onTap: _searchFocus.unfocus,
-                  child: const DiscoveryContent(),
+                  child: DiscoveryContent(initialTab: widget.initialTab),
                 ),
               ),
           ],
@@ -448,56 +448,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     return state.source == MusicSource.all || !enabled.contains(state.source)
         ? MusicSource.all
         : state.source;
-  }
-}
-
-/// 发现页标题右侧的「浏览」入口：排行榜 / 精选歌单 / 分类都在那一页。
-///
-/// 它替换了原来的「分类」按钮——分类只是浏览页的一个页签，单独给一个
-/// 入口会让另外两件事看起来没有地方可去。
-class _BrowseShortcut extends StatelessWidget {
-  const _BrowseShortcut();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Semantics(
-      button: true,
-      label: '浏览排行榜、精选歌单与分类',
-      child: Material(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          key: const ValueKey('discovery-browse-shortcut'),
-          onTap: () => context.go('/discover/browse'),
-          borderRadius: BorderRadius.circular(10),
-          // 控制在 24px 高，别把标题行撑高、挤掉搜索结果的一行。
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.travel_explore_rounded,
-                  size: 14,
-                  color: scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 3),
-                Text(
-                  '浏览',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.onSurface,
-                    height: 1,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }
 

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import 'features/debug/debug_log_page.dart';
-import 'features/discovery/discovery_browse_page.dart';
 import 'features/discovery/leaderboards_page.dart';
 import 'features/discovery/online_playlist_detail_page.dart';
 import 'features/downloads/download_center_page.dart';
@@ -82,17 +81,7 @@ GoRouter createAppRouter({
                     pageBuilder: (context, state) => NoTransitionPage(
                       child: _shellPageContent(
                         state,
-                        child: const SearchPage(),
-                      ),
-                    ),
-                  ),
-                  // 浏览：排行榜 / 精选歌单 / 分类三合一，音源在页内切一次。
-                  GoRoute(
-                    path: '/discover/browse',
-                    pageBuilder: (context, state) => NoTransitionPage(
-                      child: _shellPageContent(
-                        state,
-                        child: DiscoveryBrowsePage(
+                        child: SearchPage(
                           initialTab:
                               int.tryParse(
                                 state.uri.queryParameters['tab'] ?? '',
@@ -101,6 +90,18 @@ GoRouter createAppRouter({
                         ),
                       ),
                     ),
+                  ),
+                  // 「浏览」页已并进首页：排行榜 / 精选 / 分类现在是首页页签，
+                  // 不再有单独的二级页。旧链接按原页签顺延一位换算过去
+                  // （旧 0/1/2 = 排行榜/精选/分类 → 新 1/2/3）。
+                  GoRoute(
+                    path: '/discover/browse',
+                    redirect: (context, state) {
+                      final old =
+                          int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                          0;
+                      return '/?tab=${(old + 1).clamp(1, 3)}';
+                    },
                   ),
                   // 分类下的歌单列表。平台由浏览页带来，这一页不再选平台。
                   GoRoute(
@@ -122,7 +123,7 @@ GoRouter createAppRouter({
                   // 旧路径兼容：分类页原来是独立一页，现在并进浏览页。
                   GoRoute(
                     path: '/gateway/categories',
-                    redirect: (context, state) => '/discover/browse?tab=2',
+                    redirect: (context, state) => '/?tab=3',
                   ),
                   GoRoute(
                     path: '/gateway/category',
@@ -516,7 +517,7 @@ String _legacyCollectionRedirect(GoRouterState state, String kind) {
   final query = state.uri.queryParameters;
   final source = musicSourceFromGateway(query['source'] ?? '');
   final id = (query['id'] ?? '').trim();
-  if (source == null || id.isEmpty) return '/discover/browse';
+  if (source == null || id.isEmpty) return '/?tab=2';
   final encodedId = Uri.encodeComponent(id);
   return switch (kind) {
     'album' => '/discover/album/${source.code}/$encodedId',

@@ -25,7 +25,6 @@ import 'package:cy_shine_music/core/storage/settings_store.dart';
 import 'package:cy_shine_music/core/ui/app_toast.dart';
 import 'package:cy_shine_music/core/ui/container_transform.dart';
 import 'package:cy_shine_music/core/ui/cover_placeholder.dart';
-import 'package:cy_shine_music/features/discovery/discovery_browse_page.dart';
 import 'package:cy_shine_music/features/discovery/widgets/featured_playlists_view.dart';
 import 'package:cy_shine_music/features/discovery/widgets/featured_category_menu.dart';
 import 'package:cy_shine_music/features/discovery/discovery_controller.dart';
@@ -322,22 +321,13 @@ void main() {
       findsOneWidget,
     );
 
-    // 浏览页同样是自绘标题，进去后顶栏高度不变。
-    await tester.tap(find.byKey(const ValueKey('discovery-browse-shortcut')));
-    await tester.pumpAndSettle();
+    // 排行榜 / 精选歌单 / 分类是首页的页签，不再是另一页：
+    // 切页签时顶栏高度不变，也没有从别处「跳进来」的一层。
+    await tester.tap(find.widgetWithText(Tab, '排行榜'));
+    for (var frame = 0; frame < 10; frame++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     expect(find.byType(ShellHeader), findsNothing);
-    expect(find.text('浏览'), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byType(DiscoveryBrowsePage),
-        matching: find.text('排行榜'),
-      ),
-      findsOneWidget,
-    );
-
-    expect(await tester.binding.handlePopRoute(), isTrue);
-    await tester.pumpAndSettle();
-    expect(find.byType(DiscoveryBrowsePage), findsNothing);
     expect(
       find.descendant(of: find.byType(SearchPage), matching: find.text('发现')),
       findsOneWidget,
@@ -468,7 +458,8 @@ void main() {
     final prefs = await _freshPreferences();
     final fake = _FakeDiscoveryApi();
     final audioHandler = PlayerAudioHandler();
-    final router = createAppRouter(initialLocation: '/discover/browse');
+    // 排行榜 / 精选 / 分类已是首页页签，音源 chip 直接就在首页顶上。
+    final router = createAppRouter(initialLocation: '/?tab=1');
     final container = ProviderContainer(
       overrides: [
         discoverySourcesProvider.overrideWithValue(_testDiscoverySources),
@@ -673,15 +664,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(container.read(searchControllerProvider).source, MusicSource.kw);
 
-    // 在浏览页切到 QQ，再回发现首页搜同一首歌：搜索跟着用 QQ。
+    // 在发现页切到 QQ，再搜同一首歌：搜索跟着用 QQ。
     await tester.tap(find.byKey(const ValueKey('discovery-source-tx')));
     await tester.pumpAndSettle();
     expect(container.read(selectedDiscoverySourceProvider), MusicSource.tx);
 
+    // 首页页签里有加载中的进度指示（无限动画），这里只推固定帧，
+    // 否则 pumpAndSettle 会一直等不到「没有帧被调度」。
     router.go('/');
-    await tester.pumpAndSettle();
+    for (var frame = 0; frame < 12; frame++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     await tester.tap(find.byKey(const ValueKey('discovery-search-field')));
-    await tester.pumpAndSettle();
+    for (var frame = 0; frame < 8; frame++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     await tester.enterText(find.byType(EditableText).last, '周杰伦');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pump(const Duration(milliseconds: 400));
@@ -831,12 +828,17 @@ void main() {
       await tester.pumpWidget(_appWithContainer(container, const SearchPage()));
       await tester.pumpAndSettle();
 
-      // 未搜索时就必须可见：排行榜、精选、分类都在这一页后面。
+      // 未搜索时就必须可见：排行榜、精选、分类都是首页的页签，
+      // 不再有「先去浏览页」和「去逛逛」两个多余入口。
+      expect(find.widgetWithText(Tab, '最近'), findsOneWidget);
+      expect(find.widgetWithText(Tab, '排行榜'), findsOneWidget);
+      expect(find.widgetWithText(Tab, '精选歌单'), findsOneWidget);
+      expect(find.widgetWithText(Tab, '分类'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('discovery-browse-shortcut')),
-        findsOneWidget,
+        findsNothing,
       );
-      expect(find.byKey(const ValueKey('discovery-browse-entry')), findsOneWidget);
+      expect(find.byKey(const ValueKey('discovery-browse-entry')), findsNothing);
     },
   );
 
@@ -907,10 +909,7 @@ void main() {
       expect(cancelButton, findsOneWidget);
       await tester.tap(cancelButton);
       await tester.pump(const Duration(milliseconds: 400));
-      expect(
-        find.byKey(const ValueKey('discovery-browse-entry')),
-        findsOneWidget,
-      );
+      expect(find.widgetWithText(Tab, '最近'), findsOneWidget);
       expect(container.read(searchControllerProvider).isSearchActive, isFalse);
 
       fake.completeSearch();
