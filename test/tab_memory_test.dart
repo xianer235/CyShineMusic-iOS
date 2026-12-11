@@ -56,12 +56,8 @@ void main() {
     await _usePhoneViewport(tester);
     final router = await _pumpApp(tester, initialLocation: '/songs');
 
-    // 经歌单管理进入详情，路由带 ?from=manage。入口在顶栏的 ⋮ 里。
-    await tester.tap(find.byTooltip('更多歌曲操作'));
-    await _pumpUi(tester);
-    await tester.tap(find.text('我的歌单'));
-    await _pumpUi(tester);
-    await tester.tap(find.text('歌单管理'));
+    // 经歌单栏进入详情，路由带 ?from=manage。
+    await tester.tap(find.byTooltip('歌单'));
     await _pumpUi(tester);
     await tester.tap(find.text('夜晚循环'));
     await _pumpUi(tester);
@@ -85,7 +81,7 @@ void main() {
     await _usePhoneViewport(tester);
     final router = await _pumpApp(tester, initialLocation: '/songs');
 
-    for (final label in <String>['发现', '歌曲', '歌单', '设置']) {
+    for (final label in <String>['发现', '音乐库', '歌单', '设置']) {
       expect(find.byTooltip(label), findsOneWidget, reason: '$label tab 不见了');
     }
 

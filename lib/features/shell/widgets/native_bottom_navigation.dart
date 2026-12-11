@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../theme/app_motion.dart';
 import '../player_transition.dart';
 import '../shell_navigation.dart';
+import '../shell_route_utils.dart';
 import 'floating_player_bar.dart';
 import 'toolbar_metrics.dart';
 
@@ -52,10 +53,13 @@ class NativeBottomNavigation extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final transition = PlayerTransitionScope.maybeOf(context);
-    final selectedIndex = switch (toolbarIndexFor(location)) {
-      0 => 0,
-      1 => 1,
-      _ => 2,
+    // 四栏与胶囊导航保持一致：发现 / 音乐库 / 歌单 / 设置。
+    // 播放页是浮层，导航已被迷你播放条替换，这里仍按「发现」高亮。
+    final selectedIndex = switch (shellSectionFor(location)) {
+      ShellSection.discovery || ShellSection.player => 0,
+      ShellSection.library => 1,
+      ShellSection.playlists => 2,
+      ShellSection.settings => 3,
     };
     final controls = Column(
       mainAxisSize: MainAxisSize.min,
@@ -109,7 +113,7 @@ class NativeBottomNavigation extends ConsumerWidget {
                 ref,
                 location,
                 routeLocation,
-                const ['/', '/songs', '/settings'][index],
+                const ['/', '/songs', '/playlists', '/settings'][index],
               ),
               destinations: const [
                 NavigationDestination(
@@ -120,7 +124,12 @@ class NativeBottomNavigation extends ConsumerWidget {
                 NavigationDestination(
                   icon: Icon(Icons.library_music_outlined),
                   selectedIcon: Icon(Icons.library_music_rounded),
-                  label: '歌曲',
+                  label: '音乐库',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.queue_music_outlined),
+                  selectedIcon: Icon(Icons.queue_music_rounded),
+                  label: '歌单',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.settings_outlined),

@@ -259,10 +259,11 @@ void main() {
 
     await tester.pumpWidget(_testApp(prefs, const PlaylistManagementPage()));
     await tester.pumpAndSettle();
-    expect(find.text('新建歌单'), findsOneWidget);
-    expect(find.text('在线导入'), findsOneWidget);
-    expect(find.text('洛雪导入'), findsOneWidget);
+    expect(find.text('我的收藏'), findsOneWidget);
     expect(find.text('夜晚循环'), findsOneWidget);
+    // 三个平铺按钮收进右上角「+」：首屏只留列表，菜单里才有导入入口。
+    expect(find.byTooltip('新建歌单'), findsOneWidget);
+    expect(find.text('新建歌单'), findsNothing);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(_testApp(prefs, const OnlinePlaylistImportPage()));
@@ -323,7 +324,9 @@ void main() {
       _testAppWithContainer(container, const PlaylistManagementPage()),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('洛雪导入'));
+    await tester.tap(find.byTooltip('新建歌单'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('导入洛雪歌单'));
     await tester.pump();
     await tester.pump();
 
@@ -346,7 +349,8 @@ void main() {
       playlists.single.tracks.single.musicInfo?.meta.picUrl,
       'https://img.test/imported-cover.jpg',
     );
-    expect(find.text('我的收藏'), findsOneWidget);
+    // 歌单栏第一项固定叫「我的收藏」，导入的歌单同名时列表里会有两处。
+    expect(find.text('我的收藏'), findsWidgets);
     expect(tester.takeException(), isNull);
     await tester.pump(const Duration(seconds: 6));
   });

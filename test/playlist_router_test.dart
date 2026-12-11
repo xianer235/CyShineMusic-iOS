@@ -61,16 +61,9 @@ void main() {
       await _pumpUi(tester);
 
       expect(router.routeInformationProvider.value.uri.path, '/songs');
-      // 歌单入口从顶栏图标挪进了 ⋮：同一个页面不该有两个「歌单」按钮。
-      await tester.tap(find.byTooltip('更多歌曲操作'));
+      // 歌单入口统一到「歌单」栏，本机视图的 ⋮ 不再重复一份。
+      await tester.tap(find.byTooltip('歌单').last);
       await _pumpUi(tester);
-      await tester.tap(find.text('我的歌单'));
-      await _pumpUi(tester);
-      expect(find.text('歌单管理'), findsOneWidget);
-
-      await tester.tap(find.text('歌单管理'));
-      await _pumpUi(tester);
-      expect(find.byType(DraggableScrollableSheet), findsNothing);
       expect(router.routeInformationProvider.value.uri.path, '/playlists');
       expect(find.text('夜晚循环'), findsOneWidget);
       // 歌单列表现在是顶层 tab 的一页，没有「上一页」可回。
@@ -198,8 +191,9 @@ void main() {
       await tester.tap(find.byTooltip('更多歌曲操作'));
       await _pumpUi(tester);
       expect(router.routeInformationProvider.value.uri.path, '/songs');
-      // 歌单视图下这条入口照旧在（打开面板的完整链路由上一个用例覆盖）。
-      expect(find.text('我的歌单'), findsOneWidget);
+      // 歌单入口已统一到「歌单」栏，⋮ 里不再重复，但本视图自己的操作照旧。
+      expect(find.text('我的歌单'), findsNothing);
+      expect(find.text('下载历史'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -633,8 +627,8 @@ void main() {
     );
     await _pumpUi(tester);
 
-    // Dock 只有三个入口；播放键位于上方的播放条里，一并检查可点面积。
-    for (final tooltip in ['发现', '歌曲', '设置']) {
+    // Dock 四个入口；播放键位于上方的播放条里，一并检查可点面积。
+    for (final tooltip in ['发现', '音乐库', '歌单', '设置']) {
       final size = tester.getSize(find.byTooltip(tooltip));
       expect(size.width, greaterThanOrEqualTo(48));
       expect(size.height, greaterThanOrEqualTo(48));

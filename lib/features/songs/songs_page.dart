@@ -804,10 +804,6 @@ class _SongsPageState extends ConsumerState<SongsPage> {
     context.go('/downloads');
   }
 
-  void _openFavorites() {
-    context.go('/favorites');
-  }
-
   /// 操作条右侧的说明文字。搜索态只说「找到几首」，常态给总数——
   /// 搜索时再报总数会让人以为筛选没生效。
   String _stripMeta(int visible, int total, {required bool playlistMode}) {
@@ -1104,19 +1100,9 @@ class _SongsPageState extends ConsumerState<SongsPage> {
               onSelected: () => unawaited(_scanLocalMusicFolder()),
             ),
           LibraryMenuEntry(
-            label: '我的歌单',
-            icon: Icons.queue_music_rounded,
-            onSelected: _openPlaylists,
-          ),
-          LibraryMenuEntry(
             label: '下载历史',
             icon: Icons.history_rounded,
             onSelected: _openHistory,
-          ),
-          LibraryMenuEntry(
-            label: '我的收藏',
-            icon: Icons.favorite_border_rounded,
-            onSelected: _openFavorites,
           ),
         ],
       ),

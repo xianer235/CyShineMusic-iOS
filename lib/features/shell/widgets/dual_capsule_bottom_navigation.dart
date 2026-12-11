@@ -256,8 +256,8 @@ class _DualCapsuleNavBar extends ConsumerWidget {
                           ),
                           Expanded(
                             child: ToolbarAction(
-                              tooltip: '歌曲',
-                              label: '歌曲',
+                              tooltip: '音乐库',
+                              label: '音乐库',
                               icon: Icons.library_music_rounded,
                               selected: selectedIndex == 1,
                               width: actionWidth,

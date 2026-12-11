@@ -318,16 +318,6 @@ GoRouter createAppRouter({
                       ),
                     ),
                   ),
-                  // 我的收藏：纯本地数据，与上游账号无关。
-                  GoRoute(
-                    path: '/favorites',
-                    pageBuilder: (context, state) => NoTransitionPage(
-                      child: _shellPageContent(
-                        state,
-                        child: const FavoritesPage(),
-                      ),
-                    ),
-                  ),
                 ],
               ),
               // 歌单：独立一栏。「歌曲」管位置（本机 / 离线 / 服务器库），
@@ -341,6 +331,16 @@ GoRouter createAppRouter({
                       child: _shellPageContent(
                         state,
                         child: const PlaylistManagementPage(),
+                      ),
+                    ),
+                  ),
+                  // 我的收藏：固定在歌单栏第一项，纯本地数据，与上游账号无关。
+                  GoRoute(
+                    path: '/favorites',
+                    pageBuilder: (context, state) => NoTransitionPage(
+                      child: _shellPageContent(
+                        state,
+                        child: const FavoritesPage(),
                       ),
                     ),
                   ),

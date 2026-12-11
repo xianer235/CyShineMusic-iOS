@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/models/enums.dart';
+import '../../core/storage/favorite_store.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/car_display_layout.dart';
@@ -41,6 +42,7 @@ class _PlaylistManagementPageState
   @override
   Widget build(BuildContext context) {
     final playlists = ref.watch(localPlaylistsProvider);
+    final favoriteCount = ref.watch(favoritesProvider).valueOrNull?.length ?? 0;
     return Scaffold(
       body: AppScrollbar(
         controller: _scrollController,
@@ -62,12 +64,27 @@ class _PlaylistManagementPageState
                     ),
                     child: _ManagementActions(
                       count: playlists.length,
+                      favoriteCount: favoriteCount,
                       onCreate: () => _createPlaylist(context, ref),
                       onImport: () => context.go('/playlists/import'),
                       onImportLx: _importLxPlaylist,
                       importingLx: _importingLx,
                       lxImportProgress: _lxImportProgress,
                     ),
+                  ),
+                ),
+              ),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+              sliver: SliverToBoxAdapter(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: CarDisplayLayout.contentConstraints(
+                      context,
+                      maxWidth: 760,
+                    ),
+                    child: _FavoritesEntryTile(count: favoriteCount),
                   ),
                 ),
               ),
@@ -81,7 +98,7 @@ class _PlaylistManagementPageState
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(
                   16,
-                  12,
+                  10,
                   16,
                   ShellBottomArea.contentPadding(context, 116),
                 ),
@@ -291,6 +308,7 @@ class _PlaylistManagementPageState
 class _ManagementActions extends StatelessWidget {
   const _ManagementActions({
     required this.count,
+    required this.favoriteCount,
     required this.onCreate,
     required this.onImport,
     required this.onImportLx,
@@ -299,6 +317,7 @@ class _ManagementActions extends StatelessWidget {
   });
 
   final int count;
+  final int favoriteCount;
   final VoidCallback onCreate;
   final VoidCallback onImport;
   final VoidCallback onImportLx;
@@ -309,7 +328,7 @@ class _ManagementActions extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
       decoration: BoxDecoration(
         color: scheme.surfaceContainer,
         borderRadius: BorderRadius.circular(24),
@@ -317,12 +336,9 @@ class _ManagementActions extends StatelessWidget {
           color: scheme.outlineVariant.withValues(alpha: 0.22),
         ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Row(
-            children: [
-              Container(
+          Container(
                 width: 48,
                 height: 48,
                 decoration: BoxDecoration(
@@ -341,16 +357,22 @@ class _ManagementActions extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '整理你的音乐收藏',
+                      '歌单',
                       style: TextStyle(
                         color: scheme.onSurface,
-                        fontSize: 17,
+                        fontSize: 18,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      '$count 个本地歌单',
+                      importingLx
+                          ? (lxImportProgress ?? '正在导入洛雪歌单')
+                          : favoriteCount > 0
+                          ? '$count 个歌单 · 收藏 $favoriteCount 首'
+                          : '$count 个歌单',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: scheme.onSurfaceVariant,
                         fontSize: 12.5,
@@ -360,72 +382,179 @@ class _ManagementActions extends StatelessWidget {
                   ],
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 15),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final useVerticalLayout =
-                  constraints.maxWidth < 340 ||
-                  MediaQuery.textScalerOf(context).scale(1) > 1.3;
-              final createButton = FilledButton.icon(
-                style: const ButtonStyle(
-                  minimumSize: WidgetStatePropertyAll(Size(72, 48)),
-                ),
-                onPressed: onCreate,
-                icon: const Icon(Icons.add_rounded),
-                label: const Text('新建歌单'),
-              );
-              final importButton = FilledButton.tonalIcon(
-                style: const ButtonStyle(
-                  minimumSize: WidgetStatePropertyAll(Size(72, 48)),
-                ),
-                onPressed: onImport,
-                icon: const Icon(Icons.cloud_download_outlined),
-                label: const Text('在线导入'),
-              );
-              final lxImportButton = FilledButton.tonalIcon(
-                style: const ButtonStyle(
-                  minimumSize: WidgetStatePropertyAll(Size(72, 48)),
-                ),
-                onPressed: importingLx ? null : onImportLx,
-                icon: importingLx
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.upload_file_rounded),
-                label: Text(importingLx ? lxImportProgress ?? '正在导入' : '洛雪导入'),
-              );
-              if (useVerticalLayout) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    createButton,
-                    const SizedBox(height: 8),
-                    importButton,
-                    const SizedBox(height: 8),
-                    lxImportButton,
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(child: createButton),
-                      const SizedBox(width: 10),
-                      Expanded(child: importButton),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  lxImportButton,
-                ],
-              );
-            },
+          _CreateMenuButton(
+            onCreate: onCreate,
+            onImport: onImport,
+            onImportLx: onImportLx,
+            importingLx: importingLx,
+            lxImportProgress: lxImportProgress,
           ),
         ],
+      ),
+    );
+  }
+}
+
+enum _CreateMenuAction { create, importOnline, importLx }
+
+/// 歌单页右上角的「+」。新建、在线导入、洛雪导入收进一个菜单，
+/// 首屏不再被三个平铺按钮占掉。
+class _CreateMenuButton extends StatelessWidget {
+  const _CreateMenuButton({
+    required this.onCreate,
+    required this.onImport,
+    required this.onImportLx,
+    required this.importingLx,
+    required this.lxImportProgress,
+  });
+
+  final VoidCallback onCreate;
+  final VoidCallback onImport;
+  final VoidCallback onImportLx;
+  final bool importingLx;
+  final String? lxImportProgress;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return PopupMenuButton<_CreateMenuAction>(
+      tooltip: '新建歌单',
+      onSelected: (action) {
+        switch (action) {
+          case _CreateMenuAction.create:
+            onCreate();
+          case _CreateMenuAction.importOnline:
+            onImport();
+          case _CreateMenuAction.importLx:
+            onImportLx();
+        }
+      },
+      itemBuilder: (_) => [
+        const PopupMenuItem(
+          value: _CreateMenuAction.create,
+          child: ListTile(
+            leading: Icon(Icons.add_rounded),
+            title: Text('新建歌单'),
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
+        const PopupMenuItem(
+          value: _CreateMenuAction.importOnline,
+          child: ListTile(
+            leading: Icon(Icons.cloud_download_outlined),
+            title: Text('导入在线歌单'),
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
+        PopupMenuItem(
+          value: _CreateMenuAction.importLx,
+          enabled: !importingLx,
+          child: ListTile(
+            leading: importingLx
+                ? const SizedBox.square(
+                    dimension: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2.2),
+                  )
+                : const Icon(Icons.upload_file_rounded),
+            title: Text(importingLx ? lxImportProgress ?? '正在导入' : '导入洛雪歌单'),
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
+      ],
+      child: Container(
+        width: 40,
+        height: 40,
+        margin: const EdgeInsets.only(right: 8),
+        decoration: BoxDecoration(
+          color: scheme.primaryContainer,
+          shape: BoxShape.circle,
+        ),
+        alignment: Alignment.center,
+        child: Icon(Icons.add_rounded, color: scheme.onPrimaryContainer),
+      ),
+    );
+  }
+}
+
+/// 收藏固定为歌单栏第一项：它本来就是「一组歌」，只是不能改名、不能删除。
+class _FavoritesEntryTile extends StatelessWidget {
+  const _FavoritesEntryTile({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: scheme.outlineVariant.withValues(alpha: 0.22),
+        ),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(20),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => context.go('/favorites'),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 10, 14, 10),
+            child: Row(
+              children: [
+                Container(
+                  width: 58,
+                  height: 58,
+                  decoration: BoxDecoration(
+                    color: scheme.tertiaryContainer,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.favorite_rounded,
+                    color: scheme.onTertiaryContainer,
+                    size: 26,
+                  ),
+                ),
+                const SizedBox(width: 13),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '我的收藏',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: scheme.onSurface,
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        count > 0 ? '$count 首歌曲 · 固定' : '固定 · 不能删除',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: scheme.onSurfaceVariant,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  color: scheme.onSurfaceVariant,
+                  size: 20,
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

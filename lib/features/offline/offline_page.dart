@@ -164,7 +164,7 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
       ref,
       LibraryChromeActions(
         scope: LibraryScope.offline,
-        title: '歌曲',
+        title: '音乐库',
         onSearch: entries.isEmpty ? null : _toggleSearch,
         searchLabel: '搜索离线歌曲',
         menu: [
@@ -172,11 +172,6 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
             label: '下载历史',
             icon: Icons.history_rounded,
             onSelected: () => context.go('/downloads'),
-          ),
-          LibraryMenuEntry(
-            label: '我的收藏',
-            icon: Icons.favorite_border_rounded,
-            onSelected: () => context.go('/favorites'),
           ),
           if (entries.isNotEmpty)
             LibraryMenuEntry(

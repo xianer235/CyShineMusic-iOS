@@ -37,7 +37,8 @@ String? shellBackLocationFor(
 
   // 歌曲分支下的二级页。
   if (path == '/songs/search') return '/songs';
-  if (path == '/favorites') return '/songs';
+  // 收藏固定在歌单栏第一项，返回也回歌单栏，不要甩回音乐库。
+  if (path == '/favorites') return '/playlists';
   if (path == '/downloads' || path == '/history') return '/songs';
   if (path == '/offline') return '/songs';
 

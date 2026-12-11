@@ -525,7 +525,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
       ref,
       LibraryChromeActions(
         scope: LibraryScope.nas,
-        title: '歌曲',
+        title: '音乐库',
         onSearch: _toggleSearch,
         searchLabel: '搜索服务器库',
         menu: [
@@ -545,22 +545,10 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
             icon: Icons.collections_bookmark_outlined,
             onSelected: () => context.push('/nas/collections'),
           ),
-          // 探索全网原来只在「服务器库为空」的提示卡里出现，库里有歌之后
-          // 就再也进不去，歌单分类页（在探索页平台筛选行右侧）也就找不到。
-          LibraryMenuEntry(
-            label: '探索全网',
-            icon: Icons.explore_outlined,
-            onSelected: () => context.go('/gateway'),
-          ),
           LibraryMenuEntry(
             label: '下载历史',
             icon: Icons.history_rounded,
             onSelected: () => context.go('/downloads'),
-          ),
-          LibraryMenuEntry(
-            label: '我的收藏',
-            icon: Icons.favorite_border_rounded,
-            onSelected: () => context.go('/favorites'),
           ),
         ],
       ),

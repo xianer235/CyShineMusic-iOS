@@ -46,16 +46,18 @@ ShellSection shellSectionFor(String location) {
       location.startsWith('/gateway/category')) {
     return ShellSection.discovery;
   }
-  // 歌单是独立一栏：「歌曲」回答「按位置找歌」（本机 / 离线 / 服务器库），
+  // 歌单是独立一栏：「音乐库」回答「按位置找歌」（本机 / 离线 / 服务器库），
   // 歌单回答「按用途找歌」。详情页也算歌单，因为用户看到的就是一张歌单。
-  if (isPlaylistLocation(location)) return ShellSection.playlists;
+  // 收藏固定在歌单栏第一项，所以它也归这一栏。
+  if (isPlaylistLocation(location) || location == '/favorites') {
+    return ShellSection.playlists;
+  }
   if (isSongsLibraryLocation(location) ||
-      // 下载、NAS、探索全网、收藏、离线都是从「歌曲」的库范围点进去的。
+      // 下载、NAS、探索全网、离线都是从「音乐库」的库范围点进去的。
       location == '/downloads' ||
       location == '/nas' ||
       location.startsWith('/nas/collections') ||
       location.startsWith('/gateway') ||
-      location == '/favorites' ||
       location == '/offline') {
     return ShellSection.library;
   }

@@ -178,7 +178,7 @@ void main() {
       expect(find.byType(DualCapsuleBottomNavigation), findsOneWidget);
       expect(_miniPlayer.hitTestable(), findsOneWidget);
       expect(find.text('发现'), findsOneWidget);
-      expect(find.text('歌曲'), findsOneWidget);
+      expect(find.text('音乐库'), findsOneWidget);
       expect(
         find.descendant(
           of: find.byType(DualCapsuleBottomNavigation),
@@ -221,7 +221,7 @@ void main() {
     'native player is visible for tracks and loading, including pause',
     (tester) async {
       final harness = await _pumpApp(tester, initialState: const PlayerState());
-      expect(find.byType(NavigationDestination), findsNWidgets(3));
+      expect(find.byType(NavigationDestination), findsNWidgets(4));
       expect(find.byTooltip('播放页'), findsNothing);
       expect(_miniPlayer, findsNothing);
 
@@ -322,9 +322,9 @@ void main() {
       );
       expect(
         tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-        2,
+        3,
       );
-      await _tapTab(tester, '歌曲');
+      await _tapTab(tester, '音乐库');
       expect(harness.location, '/songs');
       expect(
         tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
@@ -486,7 +486,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(NavigationBar),
-          matching: find.text('歌曲'),
+          matching: find.text('音乐库'),
         ),
       );
       await tester.pump();

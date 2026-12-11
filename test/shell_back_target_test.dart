@@ -19,7 +19,7 @@ void main() {
       '/playlists/import': '/songs',
       // 歌曲分支。
       '/songs/search': '/songs',
-      '/favorites': '/songs',
+      '/favorites': '/playlists',
       '/downloads': '/songs',
       '/history': '/songs',
       '/offline': '/songs',

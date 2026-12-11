@@ -34,7 +34,7 @@ void main() {
   ) async {
     for (final location in <String>['/songs', '/nas', '/offline']) {
       await _pumpHeader(tester, location);
-      expect(find.text('歌曲'), findsOneWidget, reason: location);
+      expect(find.text('音乐库'), findsOneWidget, reason: location);
       expect(
         find.byKey(const ValueKey('library-scope-switch')),
         findsOneWidget,
@@ -97,7 +97,7 @@ void main() {
   });
 
   // 回归：这几条路由曾经漏在"歌曲"tab的清单外，进页面时高亮掉到"发现"。
-  test('library-area routes all resolve to the songs section', () {
+  test('library-area routes all resolve to the music library section', () {
     for (final location in [
       '/songs',
       '/songs/search',
@@ -107,13 +107,12 @@ void main() {
       '/nas/collections/abc',
       '/gateway',
       '/gateway/search',
-      '/favorites',
       '/offline',
     ]) {
       expect(
         shellSectionFor(location),
         ShellSection.library,
-        reason: '$location 应归属歌曲区',
+        reason: '$location 应归属音乐库区',
       );
       expect(toolbarIndexFor(location), 1, reason: '$location 的高亮下标应为 1');
     }
@@ -123,6 +122,7 @@ void main() {
       '/playlists',
       '/playlists/example',
       '/playlists/import',
+      '/favorites',
     ]) {
       expect(
         shellSectionFor(location),

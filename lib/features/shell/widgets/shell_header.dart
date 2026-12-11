@@ -134,7 +134,7 @@ class ShellHeader extends ConsumerWidget {
       case '/downloads':
         return '下载';
       case '/songs':
-        return '歌曲';
+        return '音乐库';
       case '/player':
         return '播放';
       case '/settings':
@@ -271,7 +271,7 @@ class _LibraryTitle extends StatelessWidget {
     return Align(
       alignment: Alignment.centerLeft,
       child: Text(
-        chrome?.title ?? '歌曲',
+        chrome?.title ?? '音乐库',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: Theme.of(context).textTheme.headlineSmall?.copyWith(
