@@ -26,7 +26,6 @@ import '../offline/offline_page.dart' show formatBytes;
 import '../offline/offline_store.dart';
 import '../../core/ui/car_display_layout.dart';
 import '../../theme/dynamic_color_status.dart';
-import '../discovery/discovery_controller.dart';
 import '../equalizer/equalizer_store.dart';
 import '../player/sleep_timer_controller.dart';
 import '../player/widgets/player_sleep_timer_sheet.dart';
@@ -38,7 +37,6 @@ import 'widgets/color_picker_sheet.dart';
 import 'widgets/app_icon_sheet.dart';
 import 'widgets/color_style_row.dart';
 import 'widgets/custom_theme_sheet.dart';
-import 'widgets/discovery_source_order_sheet.dart';
 import 'widgets/player_interface_settings_sheet.dart';
 import 'widgets/settings_action.dart';
 import 'widgets/settings_menu.dart';
@@ -198,63 +196,13 @@ class SettingsPage extends ConsumerWidget {
                               trailing: Symbols.chevron_right,
                               onTap: () => context.go('/settings/sources'),
                             ),
-                            if (ref.watch(gatewayClientProvider) == null)
-                              SettingsSwitchAction(
-                                key: const ValueKey(
-                                  'source-file-picker-setting',
-                                ),
-                                icon: Icons.snippet_folder_outlined,
-                                title: '音源内置文件选择器',
-                                subtitle: '系统无法选择 JS 时开启，支持内部存储和 U 盘',
-                                value: settings.useBuiltInSourceFilePicker,
-                                onChanged: (value) => ref
-                                    .read(settingsProvider.notifier)
-                                    .setUseBuiltInSourceFilePicker(value),
-                              ),
-                            SettingsMenuAction(
-                              key: const ValueKey('search-source-menu'),
-                              menuId: 'search-source-menu',
-                              icon: Icons.manage_search_rounded,
-                              title: '搜索源管理',
-                              subtitle: ref.watch(gatewayClientProvider) != null
-                                  ? '让网关去抓：${settings.enabledSearchSources.map((source) => source.label).join('、')}'
-                                  : '已启用 ${settings.enabledSearchSources.map((source) => source.label).join('、')}',
-                              multiSelect: true,
-                              options: [
-                                for (final source in kManageableSearchSources)
-                                  SettingsMenuOption(
-                                    id: source.code,
-                                    label: source.label,
-                                    selected: settings.enabledSearchSources
-                                        .contains(source),
-                                    enabled:
-                                        settings.enabledSearchSources.length !=
-                                            1 ||
-                                        !settings.enabledSearchSources.contains(
-                                          source,
-                                        ),
-                                    onSelected: () => _setSearchSourceEnabled(
-                                      context,
-                                      ref,
-                                      source,
-                                      !settings.enabledSearchSources.contains(
-                                        source,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
                             SettingsAction(
-                              key: const ValueKey('discovery-source-order'),
-                              icon: Icons.explore_outlined,
-                              title: '发现页平台顺序',
-                              subtitle: settings.discoverySourceOrder
-                                  .map((source) => source.label)
-                                  .join('、'),
-                              trailing: Icons.chevron_right_rounded,
-                              onTap: () => unawaited(
-                                _showDiscoverySourceOrderSheet(context, ref),
-                              ),
+                              key: const ValueKey('advanced-setting'),
+                              icon: Icons.tune_rounded,
+                              title: '高级',
+                              subtitle: '搜索源、音源脚本选择方式、发现页平台顺序、调试日志',
+                              trailing: Symbols.chevron_right,
+                              onTap: () => context.go('/settings/advanced'),
                             ),
                           ],
                         ),
@@ -797,28 +745,6 @@ class SettingsPage extends ConsumerWidget {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 30),
-                        SettingsCard(
-                          title: '调试',
-                          children: [
-                            DebugModeRow(
-                              value: settings.debugMode,
-                              onChanged: (value) => ref
-                                  .read(settingsProvider.notifier)
-                                  .setDebugMode(value),
-                            ),
-                            if (settings.debugMode) ...[
-                              const SizedBox(height: 12),
-                              SettingsAction(
-                                icon: Icons.terminal_rounded,
-                                title: '日志控制台',
-                                subtitle: '实时查看播放、缓冲、音源和网络错误',
-                                trailing: Symbols.chevron_right,
-                                onTap: () => context.go('/debug'),
-                              ),
-                            ],
-                          ],
-                        ),
                         const SizedBox(height: 72),
                         Text(
                           versionLabel,
@@ -1100,30 +1026,6 @@ class SettingsPage extends ConsumerWidget {
     }
   }
 
-  Future<void> _showDiscoverySourceOrderSheet(
-    BuildContext context,
-    WidgetRef ref,
-  ) async {
-    final toolbar = ref.read(shellToolbarVisibleProvider.notifier);
-    final wasToolbarVisible = ref.read(shellToolbarVisibleProvider);
-    toolbar.state = false;
-    try {
-      await showDiscoverySourceOrderSheet(
-        context,
-        order: ref.read(settingsProvider).discoverySourceOrder,
-        onChanged: (order) async {
-          await ref
-              .read(settingsProvider.notifier)
-              .setDiscoverySourceOrder(order);
-          ref.read(selectedDiscoverySourceProvider.notifier).state =
-              order.first;
-        },
-      );
-    } finally {
-      if (toolbar.mounted) toolbar.state = wasToolbarVisible;
-    }
-  }
-
   Future<bool> _validateWritableDirectory(
     BuildContext context,
     String path,
@@ -1189,21 +1091,6 @@ class SettingsPage extends ConsumerWidget {
       '导航模式已切换为 ${selected.label}',
       type: AppToastType.success,
     );
-  }
-
-  Future<void> _setSearchSourceEnabled(
-    BuildContext context,
-    WidgetRef ref,
-    MusicSource source,
-    bool? enabled,
-  ) async {
-    if (enabled == null) return;
-    final changed = await ref
-        .read(settingsProvider.notifier)
-        .setSearchSourceEnabled(source, enabled);
-    if (!changed && context.mounted) {
-      showAppToast(context, '至少保留一个搜索源', type: AppToastType.warning);
-    }
   }
 
   Future<void> _setOnlinePlaybackQuality(

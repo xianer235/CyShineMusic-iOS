@@ -9,6 +9,7 @@ import 'package:cy_shine_music/core/models/music_info.dart';
 import 'package:cy_shine_music/core/storage/settings_store.dart';
 import 'package:cy_shine_music/features/search/widgets/source_filter_chips.dart';
 import 'package:cy_shine_music/features/settings/settings_page.dart';
+import 'package:cy_shine_music/features/settings/advanced_settings_page.dart';
 import 'package:cy_shine_music/features/settings/widgets/settings_action.dart';
 import 'package:cy_shine_music/features/settings/widgets/settings_style.dart';
 import 'package:cy_shine_music/theme/app_theme.dart';
@@ -396,14 +397,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('音源脚本'), findsOneWidget);
-    final pickerSetting = find.byKey(
-      const ValueKey('source-file-picker-setting'),
-    );
-    await tester.tap(
-      find.descendant(of: pickerSetting, matching: find.byType(Switch)),
-    );
-    await tester.pumpAndSettle();
-    expect(container.read(settingsProvider).useBuiltInSourceFilePicker, isTrue);
+    // 进阶项收进「高级」二级页，主设置页只留入口。
+    expect(find.text('高级'), findsOneWidget);
+    expect(find.byKey(const ValueKey('source-file-picker-setting')), findsNothing);
+    expect(find.byKey(const ValueKey('search-source-menu')), findsNothing);
     expect(find.text('WebDAV 同步'), findsOneWidget);
     expect(find.text('允许与其他 APP 共同播放'), findsOneWidget);
     expect(find.text('批量下载音质'), findsOneWidget);
@@ -413,6 +410,41 @@ void main() {
     expect(find.byIcon(Icons.folder_outlined), findsOneWidget);
     expect(find.text('URL 解析服务器'), findsNothing);
     expect(find.text('解析服务器健康检查'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('advanced settings hosts picker, search sources and debug log', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(430, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final prefs = await SharedPreferences.getInstance();
+    final container = _settingsContainer(prefs);
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const AdvancedSettingsPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('音源内置文件选择器'), findsOneWidget);
+    expect(find.text('搜索源管理'), findsOneWidget);
+    expect(find.text('发现页平台顺序'), findsOneWidget);
+    // 日志控制台原来跟着调试开关走，现在一并收进「高级」。
+    expect(find.text('日志控制台'), findsNothing);
+    final pickerSetting = find.byKey(
+      const ValueKey('source-file-picker-setting'),
+    );
+    await tester.tap(
+      find.descendant(of: pickerSetting, matching: find.byType(Switch)),
+    );
+    await tester.pumpAndSettle();
+    expect(container.read(settingsProvider).useBuiltInSourceFilePicker, isTrue);
     expect(tester.takeException(), isNull);
   });
 
@@ -628,10 +660,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.cable_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.manage_search_rounded), findsOneWidget);
+      // 搜索源管理已经收进「高级」，主设置页只剩一个入口。
+      expect(find.byIcon(Icons.tune_rounded), findsOneWidget);
       expect(find.byIcon(Icons.high_quality_rounded), findsOneWidget);
       expect(Icons.cable_rounded.fontFamily, 'MaterialIcons');
-      expect(Icons.manage_search_rounded.fontFamily, 'MaterialIcons');
       expect(Icons.high_quality_rounded.fontFamily, 'MaterialIcons');
 
       final anchor = find.byKey(const ValueKey('network-adapter-menu-anchor'));
@@ -773,7 +805,10 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(theme: AppTheme.light(), home: const SettingsPage()),
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const AdvancedSettingsPage(),
+        ),
       ),
     );
     await tester.pumpAndSettle();

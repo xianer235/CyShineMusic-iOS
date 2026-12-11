@@ -138,6 +138,7 @@ class ShellHeader extends ConsumerWidget {
     if (location == '/settings/gateway') return '音乐库网关';
     if (location == '/settings/webdav') return 'WebDAV 同步';
     if (location == '/settings/equalizer') return '均衡器';
+    if (location == '/settings/advanced') return '高级';
     switch (location) {
       case '/history':
       case '/downloads':

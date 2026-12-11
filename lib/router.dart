@@ -21,6 +21,7 @@ import 'features/favorites/favorites_page.dart';
 import 'features/playlists/playlist_management_page.dart';
 import 'features/search/search_page.dart';
 import 'features/settings/settings_page.dart';
+import 'features/settings/advanced_settings_page.dart';
 import 'features/settings/cache_management_page.dart';
 import 'features/settings/playlist_backup_page.dart';
 import 'features/settings/webdav_sync_page.dart';
@@ -446,6 +447,15 @@ GoRouter createAppRouter({
                       child: _shellPageContent(
                         state,
                         child: const WebDavSyncPage(),
+                      ),
+                    ),
+                  ),
+                  GoRoute(
+                    path: '/settings/advanced',
+                    pageBuilder: (context, state) => NoTransitionPage(
+                      child: _shellPageContent(
+                        state,
+                        child: const AdvancedSettingsPage(),
                       ),
                     ),
                   ),
