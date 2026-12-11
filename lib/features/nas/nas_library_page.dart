@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/gateway/gateway_client.dart';
+import '../../core/gateway/gateway_cover.dart';
 import '../../core/gateway/gateway_config.dart';
 import '../../core/gateway/gateway_models.dart';
 import '../../core/gateway/gateway_track_mapper.dart';
@@ -805,7 +806,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
             final track = _tracks[index];
             return _NasTrackRow(
               track: track,
-              coverUrl: client?.coverUrl(track.coverPath),
+              coverUrl: signedCoverUrl(client, track.coverPath),
               coverHeaders: client?.imageHeaders,
               playing: currentId == _playerTrackId(track.id),
               selectionMode: _selectionMode,

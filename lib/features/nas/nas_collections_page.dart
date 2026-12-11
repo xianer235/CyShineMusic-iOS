@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/gateway/gateway_client.dart';
+import '../../core/gateway/gateway_cover.dart';
 import '../../core/gateway/gateway_config.dart';
 import '../../core/gateway/gateway_models.dart';
 import '../../core/ui/app_refresh_indicator.dart';
@@ -120,7 +121,7 @@ class _NasCollectionsPageState extends ConsumerState<NasCollectionsPage> {
               vertical: 4,
             ),
             leading: GatewayCover(
-              url: client.coverUrl(collection.coverPath),
+              url: signedCoverUrl(client, collection.coverPath),
               headers: client.imageHeaders,
               size: 48,
               radius: 10,
@@ -253,7 +254,9 @@ class _NasCollectionSongsPageState
           .playQueue(
             items,
             startIndex: startIndex,
-            origin: widget.title.isEmpty ? '服务器库 · 集合' : '服务器库 · ${widget.title}',
+            origin: widget.title.isEmpty
+                ? '服务器库 · 集合'
+                : '服务器库 · ${widget.title}',
           );
     } on Object catch (error) {
       if (!mounted) return;
@@ -343,7 +346,7 @@ class _NasCollectionSongsPageState
                 currentId == '${source.code}:${track.id}:remote';
             return _CollectionSongRow(
               track: track,
-              coverUrl: client?.coverUrl(track.coverPath),
+              coverUrl: signedCoverUrl(client, track.coverPath),
               coverHeaders: client?.imageHeaders,
               playing: playing,
               onTap: () => _play(track),
@@ -392,9 +395,7 @@ class _CollectionSongRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       trailing: Text(
         track.intervalLabel ?? '',
-        style: Theme.of(
-          context,
-        ).textTheme.labelSmall?.copyWith(
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
           color: Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),

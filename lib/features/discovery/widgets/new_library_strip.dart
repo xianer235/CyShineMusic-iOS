@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/gateway/gateway_client.dart';
+import '../../../core/gateway/gateway_cover.dart';
 import '../../../core/gateway/gateway_models.dart';
 import '../../../core/gateway/gateway_track_mapper.dart';
 import '../../../core/ui/app_toast.dart';
@@ -88,7 +89,7 @@ class NewLibraryStrip extends ConsumerWidget {
                 width: 118,
                 child: GatewayCollectionCard(
                   name: track.title.trim().isEmpty ? '未知歌曲' : track.title,
-                  coverUrl: client?.coverUrl(track.coverPath),
+                  coverUrl: signedCoverUrl(client, track.coverPath),
                   coverHeaders: client?.imageHeaders,
                   subtitle: track.displayArtist,
                   onTap: () => _play(context, ref, tracks, index),

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/gateway/gateway_client.dart';
+import '../../core/gateway/gateway_cover.dart';
 import '../../core/gateway/gateway_models.dart';
 import '../../core/gateway/gateway_track_mapper.dart';
 import '../../core/models/enums.dart';
@@ -29,7 +30,8 @@ class PlaylistCategoriesView extends ConsumerStatefulWidget {
       _PlaylistCategoriesViewState();
 }
 
-class _PlaylistCategoriesViewState extends ConsumerState<PlaylistCategoriesView> {
+class _PlaylistCategoriesViewState
+    extends ConsumerState<PlaylistCategoriesView> {
   List<GatewayCollection> _categories = const [];
   bool _loading = true;
   String? _error;
@@ -369,7 +371,11 @@ class _GatewayCategoryPlaylistsPageState
             final item = _playlists[index];
             return GatewayCollectionCard(
               name: item.name,
-              coverUrl: client.coverUrl(item.coverPath),
+              // 必须用签名地址：GatewayCover 对绝对地址不发 Authorization
+              // 头（防止把令牌泄露给第三方图床），而 /api/cover 需要鉴权。
+              // 这里以前用的是未签名的 client.coverUrl，绝对地址又带不了头，
+              // 结果全部 401，分类歌单一张封面都出不来。
+              coverUrl: signedCoverUrl(client, item.coverPath),
               coverHeaders: client.imageHeaders,
               subtitle: _subtitle(item),
               onTap: () => _openPlaylist(item),

@@ -74,14 +74,13 @@ class GatewayClient {
 
   /// 把网关返回的相对封面路径拼成可请求的绝对地址。
   ///
-  /// 封面接口要求 Bearer 令牌，`Image.network` 带不了请求头，
-  /// 所以调用方必须用 [imageHeaders]，否则只会拿到 401。
-  String? coverUrl(String? path) {
-    if (path == null || path.isEmpty) return null;
-    if (path.startsWith('http://') || path.startsWith('https://')) return path;
-    return '$baseUrl$path';
-  }
-
+  /// 以前列表页用它直接喂给 `GatewayCover`，结果是**所有封面 401**：
+  /// 拼出来是绝对地址，而 `GatewayCover` 为了不把令牌泄露给第三方图床，
+  /// 对绝对地址一律不发 `Authorization`；`/api/cover` 又没有签名参数。
+  ///
+  /// 现在统一走 `signedCoverUrl()`（`core/gateway/gateway_cover.dart`）：
+  /// 它会把 `tk` 签名拼进地址，不带请求头也能取图，播放页和系统锁屏卡片
+  /// 同样能用。这个未签名的方法已删除，别再手写 `'$baseUrl$path'`。
   Map<String, String> get imageHeaders => {
     'Authorization': 'Bearer ${config.token}',
   };
@@ -593,7 +592,10 @@ class GatewayClient {
     return id;
   }
 
-  Future<void> renameLibraryCollection(String id, {required String name}) async {
+  Future<void> renameLibraryCollection(
+    String id, {
+    required String name,
+  }) async {
     await _putJson(
       '/api/library/collections/${Uri.encodeComponent(id)}',
       body: <String, dynamic>{'name': name},

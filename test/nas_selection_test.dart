@@ -123,9 +123,6 @@ class _FakeClient implements GatewayClient {
       throw UnsupportedError('测试里没有实现 ${invocation.memberName}');
 
   @override
-  String? coverUrl(String? path) => null;
-
-  @override
   Map<String, String> get imageHeaders => const <String, String>{};
 
   @override

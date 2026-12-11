@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../../core/gateway/gateway_client.dart';
+import '../../core/gateway/gateway_cover.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/empty_state.dart';
 import '../../core/ui/track_row.dart';
@@ -90,7 +91,7 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
     album: entry.album,
     sourceLabel: '离线',
     qualityCode: entry.ext.toUpperCase(),
-    coverUrl: ref.read(gatewayClientProvider)?.coverUrl(entry.coverPath),
+    coverUrl: signedCoverUrl(ref.read(gatewayClientProvider), entry.coverPath),
     localPath: file.path,
   );
 
@@ -430,7 +431,7 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
         final entry = visible[index];
         return _OfflineRow(
           entry: entry,
-          coverUrl: client?.coverUrl(entry.coverPath),
+          coverUrl: signedCoverUrl(client, entry.coverPath),
           coverHeaders: client?.imageHeaders,
           selectionMode: _selectionMode,
           selected: _selected.contains(entry.key),

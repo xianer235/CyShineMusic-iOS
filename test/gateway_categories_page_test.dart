@@ -110,9 +110,7 @@ Future<void> _pumpPage(
       container: container,
       child: MaterialApp(
         home: Scaffold(
-          body: SafeArea(
-            child: PlaylistCategoriesView(source: source),
-          ),
+          body: SafeArea(child: PlaylistCategoriesView(source: source)),
         ),
       ),
     ),
@@ -138,9 +136,6 @@ class _FakeGatewayClient implements GatewayClient {
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('测试里没有实现 ${invocation.memberName}');
-
-  @override
-  String? coverUrl(String? path) => null;
 
   @override
   Map<String, String> get imageHeaders => const <String, String>{};
