@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # 一键发版：改版本号 → 提交 → 打 tag → 推送。编译、出 IPA、发 GitHub Release
 # 全部交给 CI（见 .github/workflows/ios-build.yml 末尾的 release 任务）。
-# 同一个 tag 还会并行构建安卓 APK（版本号取 tool/android_version.txt），
-# 两个包挂在同一个 Release 上。
+# 同一个 tag 还会并行构建安卓 APK，两个包挂在同一个 Release 上。
+#
+# 两端版本号**强制相同**：本脚本会把 tool/ios_version.txt 与
+# tool/android_version.txt 一起写成同一个号。以前两个文件各改各的，安卓那份
+# 从 2.0.20 起就没人动，一路发到 2.0.25 时 Release 里的 APK 还叫 2.0.19，
+# 手机上看版本号像回退了。CI 里另有一道校验（tag ≠ android_version 直接失败）。
 #
 # 用法：
 #   bash tool/release-ios.sh 2.0.11        # 改成 2.0.11 并发版
@@ -81,10 +85,9 @@ fi
 # 4) 确认
 printf '\n'
 printf '%s即将：%s\n' "$BOLD" "$RESET"
-if [ "$TAG_ONLY" = "0" ]; then
-  printf '  1. 把 tool/ios_version.txt 从 %s 改成 %s 并提交\n' "$CURRENT" "$VERSION"
-else
-  printf '  1. 版本号已是 %s，不提交新改动\n' "$VERSION"
+printf '  1. 把 tool/ios_version.txt 与 tool/android_version.txt 都写成 %s\n' "$VERSION"
+if [ "$TAG_ONLY" = "1" ]; then
+  printf '     （版本号已是 %s 且两文件一致时不产生新提交）\n' "$VERSION"
 fi
 printf '  2. 打 tag %s\n' "$TAG"
 printf '  3. 推送 ios 分支与这个 tag\n'
@@ -101,11 +104,23 @@ if [ "$ASSUME_YES" != "1" ]; then
 fi
 
 # 5) 落地
-if [ "$TAG_ONLY" = "0" ]; then
-  printf '%s\n' "$VERSION" > tool/ios_version.txt
-  git add tool/ios_version.txt
-  git commit -q -m "chore(ios): 版本号 $VERSION"
+#
+# 两个版本文件一起写：安卓版本号曾经与 iOS 分开编号，结果从 2.0.20 起就没人
+# 跟着改，Release 里挂着 2.0.19 的 APK。写同一个号之后物理上不可能再脱节。
+# --tag-only 的情况也走这里：文件已经一致就不会产生 diff，也就不会多一个提交。
+printf '%s\n' "$VERSION" > tool/ios_version.txt
+ANDROID_CURRENT="$(tr -d '[:space:]' < tool/android_version.txt 2>/dev/null || true)"
+printf '%s\n' "$VERSION" > tool/android_version.txt
+if [ "$ANDROID_CURRENT" != "$VERSION" ]; then
+  printf '%s安卓版本号从 %s 同步为 %s%s\n' "$DIM" "${ANDROID_CURRENT:-空}" "$VERSION" "$RESET"
+fi
+
+if ! git diff --quiet -- tool/ios_version.txt tool/android_version.txt; then
+  git add tool/ios_version.txt tool/android_version.txt
+  git commit -q -m "chore(release): 版本号 $VERSION（iOS 与安卓一致）"
   printf '已提交版本号改动：%s\n' "$(git log --oneline -1)"
+else
+  printf '%s版本号文件已是 %s，没有新提交%s\n' "$DIM" "$VERSION" "$RESET"
 fi
 
 git tag -a "$TAG" -m "栖弦 iOS $VERSION"

@@ -3,7 +3,8 @@
 #
 # 前置：先跑一次 tool/make-android-keystore.sh 生成签名（只需一次）。
 #
-# 版本号取 tool/android_version.txt（安卓与 iOS 分开编号，互不影响）；
+# 版本号取 tool/android_version.txt，**必须与 tool/ios_version.txt 相同**
+# （发版脚本 tool/release-ios.sh 会把两份一起写，CI 也会校验）；
 # versionCode 用 yymmddHHMM，既是递增整数（int32 放得下），也能看出出包时间。
 #
 # 用法：

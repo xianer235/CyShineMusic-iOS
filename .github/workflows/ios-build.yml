@@ -312,7 +312,8 @@ jobs:
           retention-days: 7
 
   # 安卓包：与 iOS 并行构建，让同一个 tag 的 Release 里 IPA 和 APK 一起出现。
-  # 安卓的版本号来自 tool/android_version.txt（与 iOS 分开编号），构建要求也不同
+  # 安卓的版本号来自 tool/android_version.txt，**内容必须与 iOS 版本相同**
+  # （发版脚本会自动同步两份文件，下面还有一道 tag 校验）；构建要求也不同
   # （Gradle 9.3.1 起要求 Flutter 3.50+），所以这里单独写版本，不继承顶层。
   build-android:
     name: Build Android APK
@@ -337,6 +338,15 @@ jobs:
           VERSION="$(tr -d '[:space:]' < tool/android_version.txt)"
           if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$'; then
             echo "::error::tool/android_version.txt 内容 '$VERSION' 不是 x.y.z 形式"
+            exit 1
+          fi
+          # 安卓与 iOS 必须是同一个号：Release 里一个 2.0.25 的 IPA 配一个 2.0.19
+          # 的 APK，手机上看着就像装回了旧版（实际内容是新的）。发版脚本会自动
+          # 同步这两个文件，这里只拦「绕过脚本手工打 tag」的情况。
+          TAG_VERSION="${GITHUB_REF#refs/tags/ios-v}"
+          if [ "$TAG_VERSION" != "$GITHUB_REF" ] && [ "$TAG_VERSION" != "$VERSION" ]; then
+            echo "::error::tag ios-v$TAG_VERSION 与 tool/android_version.txt（$VERSION）不一致"
+            echo "::error::把 android_version.txt 也写成 $TAG_VERSION 再提交，重新打 tag"
             exit 1
           fi
           echo "name=$VERSION" >> "$GITHUB_OUTPUT"
@@ -558,7 +568,7 @@ jobs:
             printf '| 平台 | 附件 | 安装方式 |\n|---|---|---|\n'
             printf '| iPhone / iPad | %s | 未签名，用 SideStore / AltStore 自签 |\n' "$ASSET_FILE"
             if [ -n "${APK_ASSET:-}" ]; then
-              printf '| Android | %s | 已签名，传到手机直接装（版本 %s，与 iOS 分开编号） |\n' \
+              printf '| Android | %s | 已签名，传到手机直接装（版本 %s，与 iOS 同号） |\n' \
                 "$(basename "$APK_ASSET")" "$ANDROID_VERSION"
             else
               printf '| Android | 本次未构建成功 | 见 Actions 里 Build Android APK 的日志 |\n'
