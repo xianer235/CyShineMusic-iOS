@@ -547,7 +547,11 @@ final class CyShineLiveActivityBridge: NSObject {
         state.artworkPath = relative
         Self.lastState = state
         Task { @MainActor in
-          await activity.update(ActivityContent(state: state, staleDate: nil))
+          // staleDate 必须跟着状态走：传 nil 等于「永不过期」，
+          // 封面补完就把发起时设的过期时刻清掉了，App 被杀后灵动岛会一直挂着。
+          await activity.update(
+            ActivityContent(state: state, staleDate: Self.staleDate(for: state))
+          )
         }
         self.writeSharedState(args: args, artworkPath: relative)
       }

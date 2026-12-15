@@ -23,41 +23,41 @@ struct CyShineLiveActivityWidget: Widget {
         ActivityConfiguration(for: CyShineActivityAttributes.self) { context in
             // 锁屏 / 通知中心上的卡片
             CyShineLockScreenView(context: context)
-                .activityBackgroundTint(Color.black.opacity(0.55))
+                .activityBackgroundTint(Color(red: 0.08, green: 0.08, blue: 0.09))
                 .activitySystemActionForegroundColor(.white)
                 .widgetURL(openPlayerURL)
         } dynamicIsland: { context in
+            // ★ 展开态布局的三条硬约束（2026-12-15 重写，别再改回去）：
+            //   ① **只用 leading + trailing + bottom**。同时声明 `.center` 会和
+            //      leading/trailing 抢宽度，iOS 会把中间区域压成 0 宽；一旦某个
+            //      区域算不出高度，整个展开区就塌成一条黑带（现象：点开变宽了、
+            //      高度不涨、纯黑没内容）。
+            //   ② **区域里不许写 `.frame(maxWidth: .infinity)`**。展开区的宽度
+            //      由系统给定，请求无限宽会让布局求解失败，同样塌成 0 高。
+            //   ③ 前景色一律显式给白色系，不依赖系统继承 —— 一旦继承到黑色，
+            //      黑底黑字看起来就是「没有内容」。
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    CyShineArtwork(context: context, size: 52, corner: 12)
-                        .padding(.leading, 4)
+                    CyShineArtwork(context: context, size: 46, corner: 11)
+                        .padding(.leading, 2)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    CyShineTransportButtons(
-                        playing: context.state.playing,
-                        tint: .white,
-                        iconSize: 20
-                    )
-                    .padding(.trailing, 4)
-                }
-                DynamicIslandExpandedRegion(.center) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(context.state.title.isEmpty ? "未在播放" : context.state.title)
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                        Text(context.state.artist)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    CyShineTrackText(context: context)
+                        .padding(.trailing, 2)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    if context.state.durationMs > 0 {
-                        CyShineProgressBar(context: context)
-                            .padding(.horizontal, 4)
-                            .padding(.top, 2)
+                    VStack(spacing: 7) {
+                        if context.state.durationMs > 0 {
+                            CyShineProgressBar(context: context, live: false)
+                        }
+                        CyShineTransportButtons(
+                            playing: context.state.playing,
+                            tint: .white,
+                            iconSize: 22
+                        )
                     }
+                    .padding(.horizontal, 6)
+                    .padding(.top, 2)
                 }
             } compactLeading: {
                 // 紧凑态左侧：小封面（拿不到就显示音符占位）
@@ -66,7 +66,7 @@ struct CyShineLiveActivityWidget: Widget {
                 // 紧凑态右侧：播放中的波形 / 暂停图标
                 Image(systemName: context.state.playing ? "waveform" : "pause.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(context.state.playing ? Color.green : Color.secondary)
+                    .foregroundStyle(context.state.playing ? Color.green : Color.white.opacity(0.7))
                     .frame(width: 20)
             } minimal: {
                 // 最小态：只放一个音符，避免和别的活动挤在一起时太乱
@@ -100,7 +100,7 @@ private struct CyShineLockScreenView: View {
                     .lineLimit(1)
                 if context.state.durationMs > 0 {
                     HStack(spacing: 6) {
-                        CyShineProgressBar(context: context)
+                        CyShineProgressBar(context: context, live: true)
                         Text(context.state.remainingText(at: Date()))
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -159,20 +159,54 @@ private struct CyShineArtwork: View {
     }
 }
 
-/// 进度条。
+/// 展开态右上角的歌名 / 歌手。
 ///
-/// 播放中用 `ProgressView(timerInterval:)` —— 系统会自己推进，主 App 不需要
-/// 每秒推更新；暂停时退化成静态的 `ProgressView(value:)`。
+/// 刻意**不加 `.frame(maxWidth:)`**：展开区宽度由系统给定，请求无限宽会让
+/// 整个展开区塌成 0 高（现象是「点开只变宽、高度不涨、一片黑」）。
+/// 宽度交给 trailing 区域自己分配即可。
 @available(iOS 16.2, *)
-private struct CyShineProgressBar: View {
+private struct CyShineTrackText: View {
     let context: ActivityViewContext<CyShineActivityAttributes>
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(context.state.title.isEmpty ? "未在播放" : context.state.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            if !context.state.artist.isEmpty {
+                Text(context.state.artist)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.65))
+                    .lineLimit(1)
+            }
+        }
+        .multilineTextAlignment(.leading)
+    }
+}
+
+/// 进度条。
+///
+/// [live] 为 true 时用 `ProgressView(timerInterval:)` —— 系统自己推进，
+/// 主 App 不需要每秒推更新（锁屏卡片用这一种）。
+/// 灵动岛展开区用 false（静态值），因为展开区的尺寸求解比锁屏严格，
+/// 定时进度条一旦算不出区间就会把整块布局带崩。Dart 侧本来就按 5 秒量化
+/// 推送位置，静态值看着也是准的。
+@available(iOS 16.2, *)
+private struct CyShineProgressBar: View {
+    let context: ActivityViewContext<CyShineActivityAttributes>
+    var live: Bool = true
+
+    var body: some View {
         Group {
-            if context.state.playing {
+            if live, context.state.playing {
+                // ★ 两个端点必须用**同一个** now 算，否则 start/end 会各自
+                //   取一次 Date()，极小概率拼出 upperBound < lowerBound 的区间，
+                //   `ClosedRange` 构造会直接崩溃（扩展进程一崩，展开区就是黑的）。
+                let now = Date()
                 ProgressView(
-                    timerInterval: context.state.playbackStart(at: Date())
-                        ... context.state.playbackEnd(at: Date()),
+                    timerInterval: context.state.playbackStart(at: now)
+                        ... context.state.playbackEnd(at: now),
                     countsDown: false
                 )
             } else {
