@@ -14,6 +14,7 @@ import '../../core/gateway/gateway_track_mapper.dart';
 import '../../core/models/enums.dart';
 import '../../core/models/music_info.dart';
 import '../../core/storage/favorite_store.dart';
+import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
@@ -32,6 +33,7 @@ import '../shell/shell_navigation.dart';
 import '../songs/widgets/library_action_strip.dart';
 import '../songs/widgets/library_chrome.dart';
 import '../songs/widgets/library_scope_switch.dart';
+import '../songs/widgets/library_sort_sheet.dart';
 import '../songs/widgets/song_actions_sheet.dart';
 
 /// 与 [PlayerTrack.fromMusic] 生成的 id 保持一致（`来源:曲目:remote`）。
@@ -86,13 +88,13 @@ List<_NasGroup> _groupTracks(List<NasTrack> tracks, _NasGroupKind kind) {
   return groups;
 }
 
-/// NAS 音乐库（网关 `/api/library/tracks`）。
+/// 音乐库（网关 `/api/library/tracks`）。
 ///
-/// 与 SongsPage 的分工：那边扫本机文件（`dart:io`），这边读 music-dl 里
-/// 已经存进 NAS 的曲目，列表和音频都走 HTTP。
+/// 与 SongsPage 的分工：那边扫本机文件（`dart:io`），这边读 NAS 上的曲目，
+/// 列表和音频都走 HTTP。
 ///
-/// 数据量按上千首设计：分页加载，搜索交给网关做全库过滤
-/// （不受"已加载几页"限制）。
+/// 曲库量级不大（几千到两万首），进入页面就翻页读完整个列表，搜索与排序
+/// 都在本地做，不再只先给 100 首让用户滚动加载。
 class NasLibraryPage extends ConsumerStatefulWidget {
   const NasLibraryPage({super.key});
 
@@ -101,8 +103,20 @@ class NasLibraryPage extends ConsumerStatefulWidget {
 }
 
 class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
-  static const int _pageSize = 100;
+  /// 网关单页上限 500；整库读完要靠循环翻页。
+  static const int _pageSize = 500;
   static const Duration _searchDebounce = Duration(milliseconds: 350);
+  static const String _sortFieldKey = 'nas_library_sort_field_v1';
+  static const String _sortAscendingKey = 'nas_library_sort_ascending_v1';
+
+  /// 服务器库可选排序：网关曲目不带「添加/修改时间」，所以不提供按时间排。
+  static const List<LibrarySortField> _sortFields = [
+    LibrarySortField.title,
+    LibrarySortField.artist,
+    LibrarySortField.album,
+    LibrarySortField.duration,
+    LibrarySortField.size,
+  ];
 
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
@@ -110,11 +124,15 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
 
   Timer? _debounceTimer;
   int _total = 0;
-  bool _hasMore = false;
   bool _loading = false;
-  bool _loadingMore = false;
   String? _error;
   String _query = '';
+
+  /// 每次重新加载自增，晚到的旧请求直接丢弃（搜索防抖 / 删除后刷新 / 下拉刷新）。
+  int _loadRequest = 0;
+
+  LibrarySortField _sortField = LibrarySortField.title;
+  bool _sortAscending = true;
 
   _NasView _view = _NasView.all;
 
@@ -147,7 +165,16 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
   @override
   void initState() {
     super.initState();
-    _scrollController.addListener(_handleScroll);
+    final prefs = ref.read(sharedPreferencesProvider);
+    final savedField = LibrarySortField.fromCode(
+      prefs.getString(_sortFieldKey),
+      fallback: LibrarySortField.title,
+    );
+    _sortField = _sortFields.contains(savedField)
+        ? savedField
+        : LibrarySortField.title;
+    _sortAscending =
+        prefs.getBool(_sortAscendingKey) ?? _sortField.defaultAscending;
     unawaited(_bootstrap());
   }
 
@@ -165,7 +192,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
     _debounceTimer?.cancel();
     if (_query.isEmpty) return;
     setState(() => _query = '');
-    unawaited(_load(reset: true));
+    unawaited(_load());
   }
 
   void _toggleSearch() {
@@ -185,21 +212,13 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
       _query = '';
       _groupFilter = null;
     });
-    unawaited(_load(reset: true));
+    unawaited(_load());
   }
 
   Future<void> _bootstrap() async {
     final config = await ref.read(gatewayConfigProvider.future);
     if (!mounted || !config.isConfigured) return;
-    await _load(reset: true);
-  }
-
-  void _handleScroll() {
-    if (!_scrollController.hasClients) return;
-    final position = _scrollController.position;
-    if (position.pixels >= position.maxScrollExtent - 320) {
-      unawaited(_load(reset: false));
-    }
+    await _load();
   }
 
   void _handleQueryChanged(String value) {
@@ -212,7 +231,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
       final next = value.trim();
       if (next == _query) return;
       _query = next;
-      unawaited(_load(reset: true));
+      unawaited(_load());
     });
   }
 
@@ -226,7 +245,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
       _groupFilter = null;
     });
     if (view == _NasView.all) {
-      unawaited(_load(reset: true));
+      unawaited(_load());
     } else {
       unawaited(_loadGroups());
     }
@@ -287,7 +306,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
 
   void _openGroup(_NasGroup group) {
     setState(() => _groupFilter = group);
-    unawaited(_load(reset: true));
+    unawaited(_load());
   }
 
   void _exitGroup() {
@@ -436,43 +455,187 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
     }
   }
 
-  Future<void> _load({required bool reset}) async {
+  /// 拉全库：网关单页最多 500 首，循环翻页直到 `hasMore` 为 false。
+  ///
+  /// 曲库量级在几千到两万首，整库读完比滚动加载少很多「到底了没」的疑惑；
+  /// 每读到一页就刷新列表，等待时已经可以浏览前面的歌。
+  Future<void> _load() async {
     final client = ref.read(gatewayClientProvider);
     if (client == null) return;
-    if (!reset && (_loadingMore || _loading || !_hasMore)) return;
+    final request = ++_loadRequest;
+    final query = _effectiveQuery;
+    final previousTotal = _total;
 
     setState(() {
-      if (reset) {
-        _loading = true;
-        _error = null;
-      } else {
-        _loadingMore = true;
-      }
+      _loading = true;
+      _error = null;
+      _total = 0;
     });
 
+    final collected = <NasTrack>[];
+    var total = 0;
     try {
-      final page = await client.libraryTracks(
-        offset: reset ? 0 : _tracks.length,
-        limit: _pageSize,
-        query: _effectiveQuery.isEmpty ? null : _effectiveQuery,
-      );
-      if (!mounted) return;
+      var offset = 0;
+      while (true) {
+        final page = await client.libraryTracks(
+          offset: offset,
+          limit: _pageSize,
+          query: query.isEmpty ? null : query,
+        );
+        if (!mounted || request != _loadRequest) return;
+        collected.addAll(page.tracks);
+        total = page.total;
+        offset += page.tracks.length;
+        setState(() {
+          _tracks
+            ..clear()
+            ..addAll(_sortedTracks(collected));
+          _total = total;
+        });
+        if (!page.hasMore || page.tracks.isEmpty) break;
+      }
+      if (!mounted || request != _loadRequest) return;
       setState(() {
-        if (reset) _tracks.clear();
-        _tracks.addAll(page.tracks);
-        _total = page.total;
-        _hasMore = page.hasMore;
         _loading = false;
-        _loadingMore = false;
+        _error = null;
       });
     } on GatewayException catch (error) {
-      if (!mounted) return;
+      if (!mounted || request != _loadRequest) return;
+      final hasVisible = collected.isNotEmpty || _tracks.isNotEmpty;
       setState(() {
         _loading = false;
-        _loadingMore = false;
-        _error = error.displayMessage;
+        if (collected.isEmpty) {
+          _error = error.displayMessage;
+          _total = previousTotal;
+        }
       });
+      if (hasVisible) {
+        showAppToast(context, error.displayMessage, type: AppToastType.error);
+      }
     }
+  }
+
+  /// 服务器库可选字段与方向都由本地排（网关的 `sort` 每个字段方向固定，
+  /// 不能同时支持升序 / 降序两种切法）。
+  List<NasTrack> _sortedTracks(Iterable<NasTrack> tracks) {
+    final out = tracks.toList();
+    out.sort((a, b) {
+      final primary = _compareTracks(a, b);
+      if (primary != 0) return primary;
+      final byTitle = a.title.toLowerCase().compareTo(b.title.toLowerCase());
+      if (byTitle != 0) return byTitle;
+      return a.id.compareTo(b.id);
+    });
+    return out;
+  }
+
+  int _compareTracks(NasTrack a, NasTrack b) {
+    final result = switch (_sortField) {
+      LibrarySortField.title => a.title.toLowerCase().compareTo(
+        b.title.toLowerCase(),
+      ),
+      LibrarySortField.artist => a.displayArtist.toLowerCase().compareTo(
+        b.displayArtist.toLowerCase(),
+      ),
+      LibrarySortField.album => a.album.toLowerCase().compareTo(
+        b.album.toLowerCase(),
+      ),
+      LibrarySortField.duration => a.duration.compareTo(b.duration),
+      LibrarySortField.size => (a.size ?? 0).compareTo(b.size ?? 0),
+      LibrarySortField.added => 0,
+    };
+    return _sortAscending ? result : -result;
+  }
+
+  void _setSort(LibrarySortField field, bool ascending) {
+    if (!mounted || (_sortField == field && _sortAscending == ascending))
+      return;
+    setState(() {
+      _sortField = field;
+      _sortAscending = ascending;
+      final sorted = _sortedTracks(_tracks);
+      _tracks
+        ..clear()
+        ..addAll(sorted);
+    });
+    final prefs = ref.read(sharedPreferencesProvider);
+    unawaited(prefs.setString(_sortFieldKey, field.code));
+    unawaited(prefs.setBool(_sortAscendingKey, ascending));
+  }
+
+  Future<void> _openSortSheet() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    await showLibrarySortSheet(
+      context: context,
+      fields: _sortFields,
+      initialField: _sortField,
+      initialAscending: _sortAscending,
+      onChanged: _setSort,
+    );
+  }
+
+  bool _isNasPlayerTrackId(String? id) =>
+      id != null &&
+      id.startsWith('${MusicSource.nas.code}:') &&
+      id.endsWith(':remote');
+
+  /// 顶栏菜单入口：在「按歌手 / 按专辑」分组页也能用，先切回全部列表再定位。
+  Future<void> _locateFromMenu() async {
+    if (_view != _NasView.all && _groupFilter == null) {
+      setState(() {
+        _view = _NasView.all;
+        _groupFilter = null;
+      });
+      await _load();
+      if (!mounted) return;
+    }
+    _locatePlaying();
+  }
+
+  void _locatePlaying() {
+    final currentId = ref.read(playerControllerProvider).track?.id;
+    if (currentId == null) return;
+    final index = _tracks.indexWhere(
+      (track) => _playerTrackId(track.id) == currentId,
+    );
+    if (index >= 0) {
+      _scrollToTrack(index);
+      return;
+    }
+    if (!_isNasPlayerTrackId(currentId)) {
+      showAppToast(context, '正在播放的歌曲不在服务器库里', type: AppToastType.info);
+      return;
+    }
+    if (_groupFilter != null) {
+      showAppToast(
+        context,
+        '正在播放的歌曲不在「${_groupFilter!.name}」里',
+        type: AppToastType.info,
+      );
+    } else if (_query.isNotEmpty) {
+      showAppToast(context, '正在播放的歌曲不在搜索结果里，先清空搜索', type: AppToastType.info);
+    } else {
+      showAppToast(context, '当前列表里找不到正在播放的歌曲', type: AppToastType.info);
+    }
+  }
+
+  void _scrollToTrack(int index) {
+    if (!_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    final target = (index * trackRowMinHeight - 8)
+        .clamp(0.0, position.maxScrollExtent)
+        .toDouble();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scrollController.jumpTo(target);
+      return;
+    }
+    unawaited(
+      _scrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      ),
+    );
   }
 
   Future<void> _play(NasTrack track) async {
@@ -541,11 +704,16 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
 
   /// 列表上方那一行的说明文字（原来单独的统计条，现在并进操作行）。
   String? get _summaryLabel {
-    if (_loading) return '加载中';
+    if (_loading) {
+      if (_tracks.isEmpty) {
+        return _total > 0 ? '正在读取 · 共 $_total 首' : '加载中';
+      }
+      final totalText = _total > 0 ? ' / $_total' : '';
+      return '正在读取 ${_tracks.length}$totalText 首';
+    }
     if (_tracks.isEmpty) return null;
     final buffer = StringBuffer('共 $_total 首');
     if (_effectiveQuery.isNotEmpty) buffer.write(' · 匹配');
-    if (_tracks.length < _total) buffer.write(' · 已加载 ${_tracks.length}');
     return buffer.toString();
   }
 
@@ -553,6 +721,10 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
   Widget build(BuildContext context) {
     final configAsync = ref.watch(gatewayConfigProvider);
     final config = configAsync.valueOrNull;
+    final currentId = ref.watch(
+      playerControllerProvider.select((state) => state.track?.id),
+    );
+    final nasPlaying = _isNasPlayerTrackId(currentId);
 
     if (config == null) {
       if (configAsync.hasError) {
@@ -583,11 +755,18 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
       context,
       ref,
       LibraryChromeActions(
+        owner: this,
         scope: LibraryScope.nas,
         title: '音乐库',
         onSearch: _toggleSearch,
         searchLabel: '搜索服务器库',
         menu: [
+          if (nasPlaying)
+            LibraryMenuEntry(
+              label: '定位正在播放',
+              icon: Icons.my_location_rounded,
+              onSelected: () => unawaited(_locateFromMenu()),
+            ),
           LibraryMenuEntry(
             label: _reindexing ? '正在重新扫描' : '重新扫描曲库',
             icon: Icons.refresh_rounded,
@@ -648,6 +827,18 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
                     onShuffle: () => unawaited(_playVisible(shuffle: true)),
                     // 多选入口：整组拿走之外，还想挑几首。
                     buildActions: (compact) => [
+                      if (nasPlaying)
+                        LibraryLocateButton(
+                          buttonKey: const ValueKey('nas-locate-button'),
+                          onPressed: _locatePlaying,
+                        ),
+                      LibrarySortPill(
+                        label: _sortField.label,
+                        ascending: _sortAscending,
+                        showLabel: !compact,
+                        buttonKey: const ValueKey('nas-sort-button'),
+                        onPressed: () => unawaited(_openSortSheet()),
+                      ),
                       IconButton(
                         key: const ValueKey('nas-selection-enter'),
                         tooltip: '选择歌曲下载到手机',
@@ -667,16 +858,16 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
             onDownloadAll: _enqueueVisible,
           ),
         const LibraryDownloadStatus(),
-        Expanded(child: _buildBody()),
+        Expanded(child: _buildBody(currentId)),
       ],
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildBody(String? currentId) {
     if (_view != _NasView.all && _groupFilter == null) {
       return _buildGroups();
     }
-    return _buildList();
+    return _buildList(currentId);
   }
 
   Widget _buildGroups() {
@@ -743,7 +934,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
     );
   }
 
-  Widget _buildList() {
+  Widget _buildList(String? currentId) {
     if (_loading && _tracks.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -753,7 +944,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
         title: '没读到曲库',
         message: _error!,
         actionLabel: '重试',
-        onAction: () => _load(reset: true),
+        onAction: () => unawaited(_load()),
         secondaryLabel: '检查网关设置',
         onSecondary: () => context.go('/settings/gateway'),
       );
@@ -777,32 +968,17 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
       );
     }
 
-    final currentId = ref.watch(
-      playerControllerProvider.select((state) => state.track?.id),
-    );
     final client = ref.read(gatewayClientProvider);
 
     return AppRefreshIndicator(
-      onRefresh: () async => _load(reset: true),
+      onRefresh: () async => _load(),
       child: AppScrollbar(
         controller: _scrollController,
         child: ListView.builder(
           controller: _scrollController,
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-          itemCount: _tracks.length + (_hasMore ? 1 : 0),
+          itemCount: _tracks.length,
           itemBuilder: (context, index) {
-            if (index >= _tracks.length) {
-              return const Padding(
-                padding: EdgeInsets.symmetric(vertical: 20),
-                child: Center(
-                  child: SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2.2),
-                  ),
-                ),
-              );
-            }
             final track = _tracks[index];
             return _NasTrackRow(
               track: track,
@@ -818,7 +994,15 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
               },
               onTap: () =>
                   _selectionMode ? _toggleSelection(track) : _play(track),
-              onDeleted: () => unawaited(_load(reset: true)),
+              onDeleted: () {
+                if (!mounted) return;
+                // 本地先移除，不重新翻页读整库（删一首就重拉两万首太慢）。
+                setState(() {
+                  _tracks.removeWhere((item) => item.id == track.id);
+                  _selectedIds.remove(track.id);
+                  if (_total > 0) _total -= 1;
+                });
+              },
             );
           },
         ),

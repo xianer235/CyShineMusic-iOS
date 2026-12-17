@@ -16,6 +16,7 @@ import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/app_refresh_indicator.dart';
+import '../../core/ui/track_row.dart';
 import '../../theme/app_motion.dart';
 import '../downloads/download_history_store.dart';
 import '../favorites/favorite_adapters.dart';
@@ -738,9 +739,7 @@ class _SongsPageState extends ConsumerState<SongsPage> {
     final selected = songs
         .where((entry) => _selectedIds.contains(entry.id))
         .toList(growable: false);
-    final favorites = [
-      for (final entry in selected) ?_favoriteFor(entry),
-    ];
+    final favorites = [for (final entry in selected) ?_favoriteFor(entry)];
     if (favorites.isEmpty) {
       showAppToast(context, '所选歌曲缺少收藏所需的信息', type: AppToastType.warning);
       return;
@@ -980,6 +979,51 @@ class _SongsPageState extends ConsumerState<SongsPage> {
     }
   }
 
+  /// 只滚到「当前列表里正在播放的那一行」；不自动进多选或弹操作面板，
+  /// 滚过去后由用户自己决定长按 / ⋮ 管理。
+  void _locatePlaying() {
+    final playback = ref.read(playerControllerProvider);
+    final queueIndex = playback.queueIndex;
+    final queueEntry = queueIndex >= 0 && queueIndex < playback.queue.length
+        ? playback.queue[queueIndex]
+        : null;
+    final localPath = playback.track?.localPath;
+    final index = _visibleSongs.indexWhere(
+      (entry) => _matchesPlayingEntry(entry, queueEntry, localPath),
+    );
+    if (index < 0) {
+      showAppToast(
+        context,
+        widget.searchMode ? '正在播放的歌曲不在搜索结果里' : '正在播放的歌曲不在当前列表里',
+        type: AppToastType.info,
+      );
+      return;
+    }
+    _scrollToSong(index);
+  }
+
+  void _scrollToSong(int index) {
+    if (!_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    // 列表头：搜索页多一条 52 高的搜索框，操作条 58（上 6 + 48 + 下 4）；
+    // 每行 68 + 分隔线 1。
+    final header = (widget.searchMode ? 52.0 : 0.0) + 58.0;
+    final target = (header + index * (trackRowMinHeight + 1) - 8)
+        .clamp(0.0, position.maxScrollExtent)
+        .toDouble();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scrollController.jumpTo(target);
+      return;
+    }
+    unawaited(
+      _scrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      ),
+    );
+  }
+
   void _updateSearchQuery(String query) {
     if (_searchQuery == query) return;
     setState(() {
@@ -1179,6 +1223,7 @@ class _SongsPageState extends ConsumerState<SongsPage> {
       context,
       ref,
       LibraryChromeActions(
+        owner: this,
         scope: LibraryScope.local,
         title: libraryTitle,
         activePlaylistId: activePlaylistId,
@@ -1302,6 +1347,14 @@ class _SongsPageState extends ConsumerState<SongsPage> {
     final selectedCount = songs
         .where((entry) => _selectedIds.contains(entry.id))
         .length;
+    // 正在播放的歌是不是本库（含歌单）里的：是才显示「定位」入口。
+    final playingInLibrary = allSongs.any(
+      (entry) => _matchesPlayingEntry(
+        entry,
+        playbackIdentity.queueEntry,
+        playbackIdentity.localPath,
+      ),
+    );
     // 收藏状态：曲目面板里的红心要显示「已收藏」，所以整页跟着收藏变化刷新。
     final favoriteIds = ref.watch(favoriteIdsProvider);
     _visibleSongs = songs;
@@ -1365,6 +1418,11 @@ class _SongsPageState extends ConsumerState<SongsPage> {
                             : () => unawaited(_playAll(songs)),
                         onShuffle: songs.isEmpty ? null : _shuffleVisibleSongs,
                         buildActions: (compact) => [
+                          if (playingInLibrary)
+                            LibraryLocateButton(
+                              buttonKey: const ValueKey('songs-locate-button'),
+                              onPressed: _locatePlaying,
+                            ),
                           if (!playlistMode)
                             LibrarySortButton(
                               mode: _sortMode,
@@ -1437,13 +1495,12 @@ class _SongsPageState extends ConsumerState<SongsPage> {
                           title: entry.name,
                           subtitle: SongRow.subtitleFor(entry),
                           playlistMode: playlistMode,
-                          favorited:
-                              switch (_favoriteFor(entry)) {
-                                final favorite? => favoriteIds.contains(
-                                  favorite.id,
-                                ),
-                                _ => false,
-                              },
+                          favorited: switch (_favoriteFor(entry)) {
+                            final favorite? => favoriteIds.contains(
+                              favorite.id,
+                            ),
+                            _ => false,
+                          },
                           onPlay: () => _play(entry, songs),
                           onAddNext: () => _addNext(entry),
                           onAddToQueue: () => unawaited(_addToQueue(entry)),

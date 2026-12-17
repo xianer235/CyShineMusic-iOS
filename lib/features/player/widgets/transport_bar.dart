@@ -55,9 +55,12 @@ class _TransportBarState extends ConsumerState<TransportBar> {
       maxMs.toDouble(),
     );
     final canControl = vm.hasTrack && !vm.loading;
+    // 切歌（上一首 / 下一首）在加载下一首时依然可用：新选择会作废旧加载。
+    // 进度条与播放/暂停仍要等流就绪，避免去 seek 一个还不存在的流。
+    final canSkip = vm.hasTrack || vm.queueCount > 0;
     return PlayerControlColor(
       builder: (context, ink) {
-        final controlColor = canControl ? ink : ink.withValues(alpha: 0.22);
+        final skipColor = canSkip ? ink : ink.withValues(alpha: 0.22);
         final indicatorTextColor =
             ThemeData.estimateBrightnessForColor(ink) == Brightness.dark
             ? Colors.white
@@ -166,10 +169,10 @@ class _TransportBarState extends ConsumerState<TransportBar> {
                   ),
                   IconButton(
                     tooltip: '上一首',
-                    onPressed: canControl ? controller.playPrevious : null,
+                    onPressed: canSkip ? controller.playPrevious : null,
                     icon: Icon(
                       Icons.skip_previous_rounded,
-                      color: controlColor,
+                      color: skipColor,
                       size: 38,
                     ),
                   ),
@@ -183,10 +186,10 @@ class _TransportBarState extends ConsumerState<TransportBar> {
                   ),
                   IconButton(
                     tooltip: '下一首',
-                    onPressed: canControl ? controller.playNext : null,
+                    onPressed: canSkip ? controller.playNext : null,
                     icon: Icon(
                       Icons.skip_next_rounded,
-                      color: controlColor,
+                      color: skipColor,
                       size: 38,
                     ),
                   ),

@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/gateway/gateway_client.dart';
 import '../../core/gateway/gateway_cover.dart';
+import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/empty_state.dart';
 import '../../core/ui/track_row.dart';
@@ -21,6 +22,7 @@ import '../shell/shell_navigation.dart';
 import '../songs/widgets/library_action_strip.dart';
 import '../songs/widgets/library_chrome.dart';
 import '../songs/widgets/library_scope_switch.dart';
+import '../songs/widgets/library_sort_sheet.dart';
 import '../songs/widgets/song_actions_sheet.dart';
 import 'offline_downloader.dart';
 import 'offline_models.dart';
@@ -37,8 +39,24 @@ class OfflinePage extends ConsumerStatefulWidget {
 }
 
 class _OfflinePageState extends ConsumerState<OfflinePage> {
+  static const String _sortFieldKey = 'offline_sort_field_v1';
+  static const String _sortAscendingKey = 'offline_sort_ascending_v1';
+  static const List<LibrarySortField> _sortFields = [
+    LibrarySortField.title,
+    LibrarySortField.artist,
+    LibrarySortField.album,
+    LibrarySortField.added,
+    LibrarySortField.duration,
+    LibrarySortField.size,
+  ];
+
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
+  final ScrollController _scrollController = ScrollController();
+
+  /// 默认「添加时间」倒序，和离线索引本身的顺序（最近下载在前）一致。
+  LibrarySortField _sortField = LibrarySortField.added;
+  bool _sortAscending = false;
   String _query = '';
   bool _searchVisible = false;
 
@@ -48,7 +66,23 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
   bool _busy = false;
 
   @override
+  void initState() {
+    super.initState();
+    final prefs = ref.read(sharedPreferencesProvider);
+    final savedField = LibrarySortField.fromCode(
+      prefs.getString(_sortFieldKey),
+      fallback: LibrarySortField.added,
+    );
+    _sortField = _sortFields.contains(savedField)
+        ? savedField
+        : LibrarySortField.added;
+    _sortAscending =
+        prefs.getBool(_sortAscendingKey) ?? _sortField.defaultAscending;
+  }
+
+  @override
   void dispose() {
+    _scrollController.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
     super.dispose();
@@ -79,6 +113,99 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
     return entry.title.toLowerCase().contains(q) ||
         entry.artist.toLowerCase().contains(q) ||
         entry.album.toLowerCase().contains(q);
+  }
+
+  List<OfflineEntry> _sortedEntries(Iterable<OfflineEntry> entries) {
+    final out = entries.toList();
+    out.sort((a, b) {
+      final primary = _compareEntries(a, b);
+      if (primary != 0) return primary;
+      final byTitle = a.title.toLowerCase().compareTo(b.title.toLowerCase());
+      if (byTitle != 0) return byTitle;
+      return a.key.compareTo(b.key);
+    });
+    return out;
+  }
+
+  int _compareEntries(OfflineEntry a, OfflineEntry b) {
+    final result = switch (_sortField) {
+      LibrarySortField.title => a.title.toLowerCase().compareTo(
+        b.title.toLowerCase(),
+      ),
+      LibrarySortField.artist => a.artist.toLowerCase().compareTo(
+        b.artist.toLowerCase(),
+      ),
+      LibrarySortField.album => a.album.toLowerCase().compareTo(
+        b.album.toLowerCase(),
+      ),
+      LibrarySortField.added => a.updatedAt.compareTo(b.updatedAt),
+      LibrarySortField.duration => a.durationSec.compareTo(b.durationSec),
+      LibrarySortField.size => a.bytes.compareTo(b.bytes),
+    };
+    return _sortAscending ? result : -result;
+  }
+
+  void _setSort(LibrarySortField field, bool ascending) {
+    if (!mounted || (_sortField == field && _sortAscending == ascending))
+      return;
+    setState(() {
+      _sortField = field;
+      _sortAscending = ascending;
+    });
+    final prefs = ref.read(sharedPreferencesProvider);
+    unawaited(prefs.setString(_sortFieldKey, field.code));
+    unawaited(prefs.setBool(_sortAscendingKey, ascending));
+  }
+
+  Future<void> _openSortSheet() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    await showLibrarySortSheet(
+      context: context,
+      fields: _sortFields,
+      initialField: _sortField,
+      initialAscending: _sortAscending,
+      onChanged: _setSort,
+    );
+  }
+
+  void _locatePlaying(
+    List<OfflineEntry> entries,
+    List<OfflineEntry> visible,
+    String? currentPath,
+  ) {
+    if (currentPath == null) return;
+    final index = visible.indexWhere(
+      (entry) => _matchesOfflinePlaying(entry, currentPath),
+    );
+    if (index >= 0) {
+      _scrollToEntry(index);
+      return;
+    }
+    if (!entries.any((entry) => _matchesOfflinePlaying(entry, currentPath))) {
+      showAppToast(context, '正在播放的歌曲不是离线文件', type: AppToastType.info);
+      return;
+    }
+    showAppToast(context, '正在播放的歌曲不在搜索结果里，先清空搜索', type: AppToastType.info);
+  }
+
+  void _scrollToEntry(int index) {
+    if (!_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    // 列表顶部内边距 4，行高 68 + 分隔线 1。
+    final target = (4 + index * (trackRowMinHeight + 1) - 8)
+        .clamp(0.0, position.maxScrollExtent)
+        .toDouble();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scrollController.jumpTo(target);
+      return;
+    }
+    unawaited(
+      _scrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      ),
+    );
   }
 
   /// 离线曲目进队列时的统一构造。四处在用（单曲、下一首、批量、整页播放），
@@ -312,7 +439,13 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
     final client = ref.watch(gatewayClientProvider);
     final scheme = Theme.of(context).colorScheme;
     final totalBytes = entries.fold<int>(0, (sum, e) => sum + e.bytes);
-    final visible = entries.where(_matches).toList(growable: false);
+    final currentPath = ref.watch(
+      playerControllerProvider.select((state) => state.track?.localPath),
+    );
+    final visible = _sortedEntries(entries.where(_matches));
+    final offlinePlaying =
+        currentPath != null &&
+        entries.any((entry) => _matchesOfflinePlaying(entry, currentPath));
 
     // 和本机、NAS 完全同一条顶栏：标题 + 放大镜 + ⋮。
     // 离线视图没有「重新扫描」这类动作，菜单里就只剩跨页入口与删除全部。
@@ -320,6 +453,7 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
       context,
       ref,
       LibraryChromeActions(
+        owner: this,
         scope: LibraryScope.offline,
         title: '音乐库',
         onSearch: entries.isEmpty ? null : _toggleSearch,
@@ -355,10 +489,31 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
             child: LibraryActionStrip(
-              count: entries.length,
-              meta: '共 ${entries.length} 首 · ${formatBytes(totalBytes)}',
-              onPlayAll: () => unawaited(_playAll(entries)),
-              onShuffle: () => unawaited(_playAll(entries, shuffle: true)),
+              count: visible.length,
+              meta: _query.trim().isEmpty
+                  ? '共 ${entries.length} 首 · ${formatBytes(totalBytes)}'
+                  : '共 ${entries.length} 首 · 匹配 ${visible.length} 首',
+              onPlayAll: visible.isEmpty
+                  ? null
+                  : () => unawaited(_playAll(visible)),
+              onShuffle: visible.isEmpty
+                  ? null
+                  : () => unawaited(_playAll(visible, shuffle: true)),
+              buildActions: (compact) => [
+                if (offlinePlaying)
+                  LibraryLocateButton(
+                    buttonKey: const ValueKey('offline-locate-button'),
+                    onPressed: () =>
+                        _locatePlaying(entries, visible, currentPath),
+                  ),
+                LibrarySortPill(
+                  label: _sortField.label,
+                  ascending: _sortAscending,
+                  showLabel: !compact,
+                  buttonKey: const ValueKey('offline-sort-button'),
+                  onPressed: () => unawaited(_openSortSheet()),
+                ),
+              ],
             ),
           ),
         const LibraryDownloadStatus(),
@@ -414,6 +569,7 @@ class _OfflinePageState extends ConsumerState<OfflinePage> {
       );
     }
     return ListView.separated(
+      controller: _scrollController,
       padding: EdgeInsets.fromLTRB(
         16,
         4,
@@ -499,8 +655,7 @@ class _OfflineRow extends ConsumerWidget {
     final currentPath = ref.watch(
       playerControllerProvider.select((state) => state.track?.localPath),
     );
-    final playing =
-        currentPath != null && currentPath.endsWith(entry.relativePath);
+    final playing = _matchesOfflinePlaying(entry, currentPath);
 
     return TrackRow(
       key: ValueKey('offline-row-${entry.key}'),
@@ -631,6 +786,11 @@ class _OfflineBatchAction extends StatelessWidget {
     );
   }
 }
+
+bool _matchesOfflinePlaying(OfflineEntry entry, String? currentPath) =>
+    currentPath != null &&
+    currentPath.isNotEmpty &&
+    currentPath.endsWith(entry.relativePath);
 
 String formatBytes(int bytes) {
   if (bytes <= 0) return '0 MB';

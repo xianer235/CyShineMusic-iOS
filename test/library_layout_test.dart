@@ -134,6 +134,34 @@ void main() {
     expect(pressed, isTrue);
   });
 
+  testWidgets('定位 + 排序 + 批量三个行尾动作在手机宽度不溢出', (tester) async {
+    for (final width in [343.0, 358.0, 398.0]) {
+      await tester.pumpWidget(
+        wrap(
+          LibraryActionStrip(
+            count: 128,
+            meta: '共 128 首 · 1.2 GB',
+            onPlayAll: () {},
+            onShuffle: () {},
+            buildActions: (compact) => [
+              LibraryLocateButton(onPressed: () {}),
+              LibrarySortPill(
+                label: '标题',
+                ascending: true,
+                showLabel: !compact,
+                buttonKey: const ValueKey('nas-sort-button'),
+                onPressed: () {},
+              ),
+              LibrarySelectButton(active: false, onPressed: () {}),
+            ],
+          ),
+          width: width,
+        ),
+      );
+      expect(tester.takeException(), isNull, reason: '宽度 $width 不应溢出');
+    }
+  });
+
   testWidgets('三个页签等宽渲染，选中态跟着 active 走', (tester) async {
     for (final active in LibraryScope.values) {
       await tester.pumpWidget(wrap(LibraryScopeSwitch(active: active)));

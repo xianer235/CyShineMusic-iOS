@@ -73,11 +73,13 @@ class LiveActivityService with WidgetsBindingObserver {
   }
 
   Future<void> _recheckAfterReturn() async {
-    final wasAvailable = _available;
     await _ensureAvailable(force: true);
-    if (!_available || wasAvailable) return;
+    if (!_available) return;
     final state = _ref.read(playerControllerProvider);
     if (!state.hasTrack) return;
+    // 每次回到前台都强制走一遍 start（原生对同一首会退化成更新）：
+    // 活动可能被系统回收、被用户划掉，或后台换歌后只更新了内容还没重建。
+    // 不强制推的话，签名没变就会被去重跳过，灵动岛一直空着。
     _activeStarted = false;
     _lastSignature = null;
     await _push(afterArtwork: true);
@@ -107,9 +109,16 @@ class LiveActivityService with WidgetsBindingObserver {
         _available = false;
         return;
       }
+      final wasAvailable = _available;
       _available = true;
       _attachListeners();
       await AppLogger.write('live-activity', '实时活动已就绪');
+      if (!wasAvailable) {
+        // 首次可用（或刚被授权）时立刻补推一次当前曲目：publish 在
+        // !_available 分支里只触发了这次检查，不会自己再回来推送。
+        final state = _ref.read(playerControllerProvider);
+        if (state.hasTrack) unawaited(_push(afterArtwork: true));
+      }
     } on MissingPluginException {
       _available = false;
     } catch (error) {
@@ -293,8 +302,15 @@ class LiveActivityService with WidgetsBindingObserver {
     };
   }
 
+  /// 推送序号。连续换歌时多次 [_push] 会并行等待封面落盘，
+  /// 只让最后发起的那次真正发给原生；否则先开始、后完成的旧推送
+  /// 会把灵动岛覆盖回上一首（锁屏播放卡片不受影响，仍然是对的）。
+  int _pushSerial = 0;
+
   Future<void> _push({required bool afterArtwork}) async {
     if (!_available) return;
+    final track = _ref.read(playerControllerProvider).track;
+    if (track == null) return;
     final payload = _payload();
     if (payload == null) return;
 
@@ -308,18 +324,27 @@ class LiveActivityService with WidgetsBindingObserver {
     ].join('|');
     // 首帧（换歌）必须推一次，哪怕签名"看起来"没变。
     if (!afterArtwork && _activeStarted && signature == _lastSignature) return;
+
+    final serial = ++_pushSerial;
+    final cover = await _coverPayload(track);
+    // 等待封面期间又来了更新的推送（或活动被结束）：这次作废。
+    if (serial != _pushSerial || !_available) return;
     _lastSignature = signature;
 
     try {
       final method = _activeStarted ? 'update' : 'start';
-      await _channel.invokeMethod<dynamic>(method, {
+      final applied = await _channel.invokeMethod<dynamic>(method, {
         ...payload,
-        ...await _coverPayload(),
+        ...cover,
       });
-      _activeStarted = true;
+      _activeStarted = applied != false;
+      if (!_activeStarted) _lastSignature = null;
     } on MissingPluginException {
       _available = false;
     } catch (error) {
+      // 发送失败不能把签名卡死：下一次播放状态变化要能重新发起 / 更新。
+      _lastSignature = null;
+      _activeStarted = false;
       await AppLogger.write('live-activity', '推送失败: $error');
     }
   }
@@ -447,9 +472,8 @@ class LiveActivityService with WidgetsBindingObserver {
     }
   }
 
-  Future<Map<String, dynamic>> _coverPayload() async {
+  Future<Map<String, dynamic>> _coverPayload(PlayerTrack? track) async {
     try {
-      final track = _ref.read(playerControllerProvider).track;
       final embedded = await _ref
           .read(playerAudioHandlerProvider)
           .cacheArtwork(track?.coverBytes);
@@ -469,6 +493,7 @@ class LiveActivityService with WidgetsBindingObserver {
 
   void _end() {
     final hadStarted = _activeStarted;
+    _pushSerial++;
     _activeStarted = false;
     _activeTrackId = null;
     _lastSignature = null;

@@ -16,6 +16,7 @@ import 'library_scope_switch.dart';
 @immutable
 class LibraryChromeActions {
   const LibraryChromeActions({
+    required this.owner,
     required this.scope,
     this.title = '歌曲',
     this.activePlaylistId,
@@ -24,6 +25,14 @@ class LibraryChromeActions {
     this.searchLabel = '搜索歌曲',
     this.menu = const <LibraryMenuEntry>[],
   });
+
+  /// 登记这份动作的页面 State 实例。
+  ///
+  /// ★ 必须参与 [sameAs]：页面离开再回来（例如 `/songs` → `/songs/search` →
+  ///   返回）会创建新的 State，但标题、菜单项这些“看起来一样”的字段完全没变。
+  ///   如果只比字段，新页面会被当成重复登记而跳过更新，顶栏的放大镜和 ⋮ 就会
+  ///   继续调用**已经销毁的旧 State** 的闭包 —— 用户点下去没有任何反应。
+  final Object owner;
 
   final LibraryScope scope;
 
@@ -44,7 +53,8 @@ class LibraryChromeActions {
   final List<LibraryMenuEntry> menu;
 
   bool sameAs(LibraryChromeActions other) {
-    if (scope != other.scope ||
+    if (!identical(owner, other.owner) ||
+        scope != other.scope ||
         title != other.title ||
         activePlaylistId != other.activePlaylistId ||
         searchLabel != other.searchLabel ||

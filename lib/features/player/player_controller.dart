@@ -292,6 +292,13 @@ class PlayerController extends StateNotifier<PlayerState>
   Object? _requestToken;
   Object? _transportSuppressionToken;
 
+  /// 队列切歌意图的序号，每次 [_playQueueIndex] 自增。
+  ///
+  /// 加载期间允许继续切歌后，可能有多个加载同时停在各自的 `await` 上：
+  /// 只有序号最新的那个才能改动队列失败计数，也不能因为旧请求被取消就
+  /// 把新选中的那首当成“坏项”顺延掉。
+  int _transitionSerial = 0;
+
   /// 用户在加载/切源期间拖过的进度条目标，流就绪后补执行。
   Duration? _pendingSeekPosition;
   PlayerSessionSnapshot? _pendingRestoredSession;
@@ -474,8 +481,11 @@ class PlayerController extends StateNotifier<PlayerState>
         error: null,
       );
     } else {
+      // ★ 加载期间也要保留一个可展示的曲目（名字/歌手/封面来自队列项），
+      //   不能把 track 置空：锁屏卡片与灵动岛都会在这段时间失去内容；
+      //   更糟的是实时活动会把“track 为空”当成停止并结束活动。
       state = state.beginTrackLoading(
-        nextTrack: restoredTrack,
+        nextTrack: restoredTrack ?? transitionTrack,
         canPlayPrevious: _canPlayPrevious,
         canPlayNext: _canPlayNext,
         queue: List<QueueItem>.unmodifiable(_queue),
@@ -622,6 +632,8 @@ class PlayerController extends StateNotifier<PlayerState>
       _endTransportSuppression(token);
       _pendingSeekPosition = null;
       state = state.copyWith(
+        // 没播起来就不该留着加载期用来占位的曲目（切品质失败保留原曲目）。
+        track: preservePresentation ? state.track : null,
         loading: false,
         lyricLoading: preservePresentation ? state.lyricLoading : false,
         playing: false,
@@ -1080,16 +1092,18 @@ class PlayerController extends StateNotifier<PlayerState>
   }
 
   Future<void> playPrevious() {
-    if (state.loading || _transportSuppressionToken != null) {
-      return Future<void>.value();
-    }
+    final loading = state.loading || _transportSuppressionToken != null;
     // 3 秒规则：已经听进去了就只是回本曲开头；刚开播才当作"切上一项"。
     // 主流播放器（Spotify / iOS / QQ 音乐）都是这个手感，能有效避免误触。
-    if (state.track != null && state.position >= _previousRestartPosition) {
+    if (!loading &&
+        state.track != null &&
+        state.position >= _previousRestartPosition) {
       return _restartCurrentTrack();
     }
     final previousIndex = _previousQueueIndex;
     if (previousIndex == null) {
+      // 加载中还没有上一首时不能去找引擎重启（此时没有可定位的流）。
+      if (loading) return Future<void>.value();
       return state.track == null
           ? Future<void>.value()
           : _restartCurrentTrack();
@@ -1098,29 +1112,29 @@ class PlayerController extends StateNotifier<PlayerState>
   }
 
   Future<void> playNext() async {
-    if (state.loading || _transportSuppressionToken != null) {
-      return;
-    }
+    if (!mounted) return;
+    final serial = _transitionSerial;
     var nextIndex = _nextQueueIndex();
     if (nextIndex == null && _queueContinuation != null && !_queueDrained) {
       // 队列末尾很可能只是「这一页的末尾」：补一页再判断有没有下一首。
       // 不补的话用户听到的是「到 100 首就没了」，而歌单其实还有好几百首。
       if (await _extendQueue()) {
-        if (!mounted || state.loading) return;
+        if (!mounted || serial != _transitionSerial) return;
         nextIndex = _nextQueueIndex();
       }
     }
     if (nextIndex == null) {
       // 顺序播放到末尾就停在这里：不回绕、不报错，也不拿"重播本曲"糊弄用户。
       // 只有根本没队列（单文件直放）时才退化成重播。
-      if (_queue.isEmpty && state.track != null) {
+      if (_queue.isEmpty && state.track != null && !state.loading) {
         await _restartCurrentTrack();
-        return;
       }
       return;
     }
     if (nextIndex == _queueIndex) {
       // 队列里只有这一首（或单曲循环）：没有可切的下一项，重播本曲。
+      // 还在加载时没有流可重播，忽略这次点击即可。
+      if (state.loading || _transportSuppressionToken != null) return;
       await _restartCurrentTrack();
       return;
     }
@@ -1128,9 +1142,7 @@ class PlayerController extends StateNotifier<PlayerState>
   }
 
   Future<void> playQueueItem(int index) {
-    if (state.loading || _transportSuppressionToken != null) {
-      return Future<void>.value();
-    }
+    // 加载 / 缓冲期间也允许点击：新选择直接作废上一首的加载。
     return _playQueueIndex(index, resetPlayOrder: true);
   }
 
@@ -1503,22 +1515,27 @@ class PlayerController extends StateNotifier<PlayerState>
       _syncQueueAvailability();
       return;
     }
+    final serial = ++_transitionSerial;
+    // 立刻作废上一首仍在解析 / 加载的请求：后面的离线查找本身也是 await，
+    // 旧请求可能在这段间隙里加载完成并抢走播放。
+    _requestToken = Object();
     _queueIndex = index;
     if (resetPlayOrder) {
       _rebuildPlayOrder(anchorIndex: index);
     } else {
       _alignPlayOrderCursor(index);
     }
-    final loaded = await _playQueueEntry(_queue[index]);
+    final loaded = await _playQueueEntry(_queue[index], serial: serial);
+    // 等待期间用户可能已经点了别的歌或换了整队列（旧请求的 token 会被作废，
+    // 返回 false）。那不是"坏项"，不能拿它去推进队列，也不能让旧请求继续
+    // 做换歌成功后的预取。
+    if (!mounted || serial != _transitionSerial || _queueIndex != index) return;
     if (loaded) {
       _consecutiveLoadFailures = 0;
       // 换歌成功后看一眼是不是快到页尾，提前把下一页取回来。
       _maybePrefetchContinuation();
       return;
     }
-    // 等待期间用户可能已经点了别的歌或换了整队列，旧请求被取消也会返回 false——
-    // 那不是"坏项"，不能拿它去推进队列，否则会抢走用户刚点的那一首。
-    if (!mounted || _queueIndex != index) return;
     // 手动切歌和自动续播都一样：坏项不占位，直接顺延（有 3 次上限兜底）。
     await _skipUnplayableAfterFailure();
   }
@@ -1528,7 +1545,7 @@ class PlayerController extends StateNotifier<PlayerState>
   /// - 远程项只有源引用，走 [_playRemoteMusic] 现解析直链。
   ///
   /// 返回 false 表示这一项没能播起来，由调用方决定是否顺延到下一项。
-  Future<bool> _playQueueEntry(QueueItem item) async {
+  Future<bool> _playQueueEntry(QueueItem item, {required int serial}) async {
     _pendingRestoredSession = null;
     if (item.isLocal) {
       final path = item.localPath?.trim();
@@ -1537,7 +1554,10 @@ class PlayerController extends StateNotifier<PlayerState>
         return Future<bool>.value(false);
       }
       // 同一首本地曲再点一次，不必重读文件：回到开头继续播就行。
-      if (state.track?.localPath == path) {
+      // 加载中则重新走一遍加载，不能拿还没准备好的流去 seek。
+      if (!state.loading &&
+          _transportSuppressionToken == null &&
+          state.track?.localPath == path) {
         return _restartCurrentTrack();
       }
       return _playLocal(
@@ -1550,12 +1570,17 @@ class PlayerController extends StateNotifier<PlayerState>
       state = state.copyWith(error: '歌曲不可播放');
       return Future<bool>.value(false);
     }
-    if (state.track?.id == item.id) {
+    if (!state.loading &&
+        _transportSuppressionToken == null &&
+        state.track?.id == item.id) {
       return _restartCurrentTrack();
     }
     // 已经下到手机的曲目优先播本地文件：飞行模式、弱网下都能听，也不占带宽。
     // 队列项本身仍然是「远程」类型，所以下载/删除不影响队列结构。
     final offlinePath = await _offlinePathFor(music);
+    // 查离线文件的 await 期间用户可能已经点了另一首：旧请求直接退出，
+    // 否则晚到的一步会把刚起播的新歌抢掉。
+    if (!mounted || serial != _transitionSerial) return false;
     if (offlinePath != null) {
       return _playLocal(
         PlayerTrack(
@@ -1627,6 +1652,8 @@ class PlayerController extends StateNotifier<PlayerState>
   }
 
   Future<bool> _restartCurrentTrack() async {
+    // 还在加载时没有可定位的流；调用方（上一首 / 下一首 / 重播）自行决定跳过。
+    if (state.loading || _transportSuppressionToken != null) return false;
     final pauseGeneration = _sleepTimerPauseGeneration;
     _completionHandledForTrackId = null;
     await _audioHandler.seek(Duration.zero);

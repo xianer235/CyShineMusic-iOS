@@ -638,6 +638,53 @@ void main() {
     expect(state.queueIndex, 2);
     expect(state.track?.localPath, first.path);
   });
+
+  test('加载下一首期间仍可切歌，多次点击以最后一次为准', () async {
+    final harness = await _Harness.create(
+      loadFailures: 0,
+      resolveDelay: const Duration(milliseconds: 80),
+    );
+    addTearDown(harness.dispose);
+    final items = [
+      QueueItem.fromMusic(_music())!,
+      QueueItem.fromMusic(_numberedMusic('song-2'))!,
+      QueueItem.fromMusic(_numberedMusic('song-3'))!,
+    ];
+
+    final firstPlay = harness.controller.playQueue(items, startIndex: 0);
+    await _waitUntil(
+      () => harness.container.read(playerControllerProvider).loading,
+    );
+    // 第一首还在解析直链，立刻点第三首：旧请求必须作废，不能等它晚到后抢播。
+    await harness.controller.playQueueItem(2);
+    await firstPlay;
+    await _waitUntil(
+      () => !harness.container.read(playerControllerProvider).loading,
+    );
+
+    final state = harness.container.read(playerControllerProvider);
+    expect(state.queueIndex, 2);
+    expect(state.track?.id, 'kw:song-3:remote');
+    expect(state.error, isNull);
+    expect(harness.audio.playCount, 1);
+  });
+}
+
+MusicInfo _numberedMusic(String id) {
+  return MusicInfo(
+    id: id,
+    name: id,
+    singer: 'Test Singer',
+    source: MusicSource.kw,
+    interval: '03:00',
+    meta: MusicMeta(
+      songId: id,
+      albumName: 'Test Album',
+      qualitys: const [QualityOption(type: Quality.k128)],
+      raw: const {},
+    ),
+    raw: const {},
+  );
 }
 
 class _Harness {

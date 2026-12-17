@@ -51,11 +51,12 @@ class LibraryActionStrip extends StatelessWidget {
       height: height,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          // 手机宽度下「播放全部 + 随机 + 计数 + 排序 + 批量」只够用短计数，
+          // 手机宽度下「播放全部 + 随机 + 计数 + 排序 + 定位 + 批量」只够用短计数，
           // 完整说明（含体积）留给 iPad / 横屏；再窄就把计数整段收掉。
+          // 三个行尾动作都要空间时（360~390 的手机）排序也退成图标。
           final narrow = constraints.maxWidth < 316;
           final roomy = constraints.maxWidth >= 420;
-          final compact = constraints.maxWidth < 350;
+          final compact = constraints.maxWidth < 370;
           final fullMeta = meta?.trim();
           final metaText = narrow
               ? null
@@ -153,13 +154,42 @@ class LibrarySortButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return LibrarySortPill(
+      label: mode.label,
+      ascending: ascending,
+      onPressed: onPressed,
+      showLabel: showLabel,
+    );
+  }
+}
+
+/// 通用排序入口：本机 / 服务器库 / 离线共用同一外观，只是排序字段与
+/// 状态由各自页面管理。
+class LibrarySortPill extends StatelessWidget {
+  const LibrarySortPill({
+    super.key,
+    required this.label,
+    required this.ascending,
+    required this.onPressed,
+    this.showLabel = true,
+    this.buttonKey = const ValueKey('songs-sort-button'),
+  });
+
+  final String label;
+  final bool ascending;
+  final VoidCallback onPressed;
+  final bool showLabel;
+  final Key buttonKey;
+
+  @override
+  Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final tooltip = '排序：${mode.label}（${ascending ? '升序' : '降序'}）';
+    final tooltip = '排序：$label（${ascending ? '升序' : '降序'}）';
     if (!showLabel) {
       return SizedBox.square(
         dimension: LibraryActionStrip.controlHeight,
         child: IconButton(
-          key: const ValueKey('songs-sort-button'),
+          key: buttonKey,
           tooltip: tooltip,
           onPressed: onPressed,
           icon: const Icon(Icons.sort_rounded, size: 20),
@@ -172,7 +202,7 @@ class LibrarySortButton extends StatelessWidget {
       child: SizedBox(
         height: LibraryActionStrip.controlHeight,
         child: TextButton(
-          key: const ValueKey('songs-sort-button'),
+          key: buttonKey,
           onPressed: onPressed,
           style: TextButton.styleFrom(
             foregroundColor: scheme.onSurfaceVariant,
@@ -192,7 +222,7 @@ class LibrarySortButton extends StatelessWidget {
             children: [
               const Icon(Icons.sort_rounded, size: 18),
               const SizedBox(width: 5),
-              Text(mode.label, maxLines: 1),
+              Text(label, maxLines: 1),
               Icon(
                 ascending
                     ? Icons.arrow_upward_rounded
@@ -202,6 +232,33 @@ class LibrarySortButton extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 定位正在播放：只在当前库确实有正在播放的歌时出现，点一下滚到那一行，
+/// 方便直接长按 / ⋮ 管理（比如删除）。
+class LibraryLocateButton extends StatelessWidget {
+  const LibraryLocateButton({
+    super.key,
+    required this.onPressed,
+    this.buttonKey = const ValueKey('library-locate-button'),
+  });
+
+  final VoidCallback onPressed;
+  final Key buttonKey;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.square(
+      dimension: LibraryActionStrip.controlHeight,
+      child: IconButton(
+        key: buttonKey,
+        tooltip: '定位正在播放的歌曲',
+        visualDensity: VisualDensity.compact,
+        onPressed: onPressed,
+        icon: const Icon(Icons.my_location_rounded, size: 20),
       ),
     );
   }
