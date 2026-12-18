@@ -64,9 +64,13 @@ function matchParen(src, open) {
 function parseParam(seg) {
   const colon = seg.indexOf(':');
   if (colon < 0) return null;
-  const name = seg.slice(0, colon).trim().split(/\s+/).pop();
+  // Swift 形参写法有三种：`_ args:`（无外部标签）、`args:`（内外同名）、
+  // `to activity:`（外部标签 + 内部名）。调用点用的是外部标签，所以两者都要留。
+  const words = seg.slice(0, colon).trim().split(/\s+/);
+  const name = words[words.length - 1];
+  const label = words.length > 1 ? words[0] : name;
   const rest = seg.slice(colon + 1);
-  return { name, optional: /=/.test(rest) };
+  return { name, label, optional: /=/.test(rest) };
 }
 
 /** 已知类型 / 前缀 -> 所属模块。用到了却没 import，编译必然报
@@ -169,7 +173,7 @@ for (const file of files) {
 
   // 2) 逐个检查调用点
   for (const [name, params] of privates) {
-    const required = params.filter((p) => !p.optional).map((p) => p.name);
+    const required = params.filter((p) => !p.optional);
     if (required.length === 0) continue;
 
     const callRe = new RegExp(`(?<![\\w.])${name}\\s*\\(`, 'g');
@@ -204,18 +208,20 @@ for (const file of files) {
       const missing = [];
       let remainingPositional = positional;
       for (const p of required) {
-        if (named.has(p)) continue;
+        // `_ args:` 没有外部标签，只能靠位置传；其余按外部标签匹配 `label: value`
+        if (p.label !== '_' && named.has(p.label)) continue;
         if (remainingPositional > 0) { remainingPositional--; continue; }
-        missing.push(p);
+        missing.push(p.label === '_' ? p.name : p.label);
       }
       // 尾随闭包顶掉最后一个未提供的形参（Swift 的标准写法）
       if (trailingClosure && missing.length === 1) missing.length = 0;
 
       if (missing.length > 0) {
         const line = src.slice(0, at).split('\n').length;
+        const requiredLabels = required.map((p) => (p.label === '_' ? p.name : p.label));
         failures.push(
           `${file}:${line} 调用 ${name}( 缺少参数 ${missing.join(', ')}`
-          + `（声明要求 ${required.join(', ')}）`,
+          + `（声明要求 ${requiredLabels.join(', ')}）`,
         );
       }
       callRe.lastIndex = close + 1;
