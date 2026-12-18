@@ -92,6 +92,22 @@ void main() {
       expect(track.duration, 128);
       expect(track.intervalLabel, '2:08');
     });
+
+    // 「添加时间」排序用 modified_at；旧网关不返回该字段，必须安静地给 null。
+    test('modified_at 映射到 modifiedAt，缺字段/空串为 null', () {
+      expect(
+        NasTrack.fromJson({
+          'id': 'x',
+          'modified_at': '2026-12-01 10:00:00',
+        }).modifiedAt,
+        '2026-12-01 10:00:00',
+      );
+      expect(NasTrack.fromJson({'id': 'x'}).modifiedAt, isNull);
+      expect(
+        NasTrack.fromJson({'id': 'x', 'modified_at': '  '}).modifiedAt,
+        isNull,
+      );
+    });
   });
 
   group('NasTrackPage.fromJson', () {

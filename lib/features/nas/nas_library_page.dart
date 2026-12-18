@@ -114,6 +114,7 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
     LibrarySortField.title,
     LibrarySortField.artist,
     LibrarySortField.album,
+    LibrarySortField.added,
     LibrarySortField.duration,
     LibrarySortField.size,
   ];
@@ -530,6 +531,15 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
   }
 
   int _compareTracks(NasTrack a, NasTrack b) {
+    if (_sortField == LibrarySortField.added) {
+      // 「添加时间」就是网关返回的 modified_at（入库 / 文件修改时间）。
+      // 没有时间的（旧网关不返回 / 上游缺字段）不管升序降序都垫底。
+      final aTime = a.modifiedAt ?? '';
+      final bTime = b.modifiedAt ?? '';
+      if (aTime.isEmpty != bTime.isEmpty) return aTime.isEmpty ? 1 : -1;
+      final byTime = aTime.compareTo(bTime);
+      return _sortAscending ? byTime : -byTime;
+    }
     final result = switch (_sortField) {
       LibrarySortField.title => a.title.toLowerCase().compareTo(
         b.title.toLowerCase(),

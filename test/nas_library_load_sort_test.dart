@@ -32,6 +32,7 @@ const _tracks = <NasTrack>[
     album: 'X',
     duration: 300,
     size: 10 * 1024 * 1024,
+    modifiedAt: '2026-12-02 10:00:00',
   ),
   NasTrack(
     id: '3',
@@ -40,6 +41,7 @@ const _tracks = <NasTrack>[
     album: 'Y',
     duration: 200,
     size: 20 * 1024 * 1024,
+    modifiedAt: '2026-12-05 09:00:00',
   ),
   NasTrack(
     id: '4',
@@ -48,6 +50,7 @@ const _tracks = <NasTrack>[
     album: 'Y',
     duration: 50,
     size: 40 * 1024 * 1024,
+    modifiedAt: '2026-12-01 08:00:00',
   ),
 ];
 
@@ -74,7 +77,7 @@ void main() {
     expect(find.text('专辑'), findsOneWidget);
     expect(find.text('时长'), findsOneWidget);
     expect(find.text('大小'), findsOneWidget);
-    expect(find.text('添加时间'), findsNothing);
+    expect(find.text('添加时间'), findsOneWidget);
 
     // 切到「大小」默认从大到小，方便挑大文件删。
     await tester.tap(find.text('大小'));
@@ -85,6 +88,16 @@ void main() {
     await tester.tap(find.text('升序'));
     await tester.pumpAndSettle();
     _expectOrder(tester, ['Alpha', 'Bravo', 'Charlie', 'Delta']);
+
+    // 「添加时间」= 网关 modified_at，默认最新在前，没有时间的 Charlie 垫底。
+    await tester.tap(find.text('添加时间'));
+    await tester.pumpAndSettle();
+    _expectOrder(tester, ['Bravo', 'Alpha', 'Delta', 'Charlie']);
+
+    // 换「升序」最旧在前，没有时间的仍然垫底（不会跑到最前）。
+    await tester.tap(find.text('升序'));
+    await tester.pumpAndSettle();
+    _expectOrder(tester, ['Delta', 'Alpha', 'Bravo', 'Charlie']);
   });
 }
 

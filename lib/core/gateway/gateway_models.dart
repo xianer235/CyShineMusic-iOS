@@ -15,6 +15,7 @@ class NasTrack {
     this.filename,
     this.ext,
     this.size,
+    this.modifiedAt,
     this.extra = const <String, dynamic>{},
   });
 
@@ -33,6 +34,11 @@ class NasTrack {
   final String? filename;
   final String? ext;
   final int? size;
+
+  /// 网关返回的 `modified_at`：上游文件的修改 / 入库时间（字符串原样，格式由上游决定）。
+  /// 旧网关（< v0.6.5）不返回这个字段，此时为 null，界面上排到最后。
+  final String? modifiedAt;
+
   final Map<String, dynamic> extra;
 
   /// 播放页展示用的时长文本，格式与各平台一致的 `m:ss`。
@@ -48,6 +54,7 @@ class NasTrack {
 
   factory NasTrack.fromJson(Map<String, dynamic> json) {
     final cover = (json['cover'] as String?)?.trim();
+    final modifiedRaw = (json['modified_at'] as String?)?.trim();
     final sizeRaw = json['size'];
     return NasTrack(
       id: (json['id'] as String?) ?? '',
@@ -68,6 +75,9 @@ class NasTrack {
         final num value => value.toInt(),
         _ => null,
       },
+      modifiedAt: (modifiedRaw == null || modifiedRaw.isEmpty)
+          ? null
+          : modifiedRaw,
       extra: switch (json['extra']) {
         final Map<String, dynamic> value => value,
         final Map value => Map<String, dynamic>.from(value),
