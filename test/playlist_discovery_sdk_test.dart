@@ -386,6 +386,18 @@ void main() {
       expect(CoverImageSource.normalizeUrl(url, size: 480), url);
     });
 
+    test('keeps self-hosted gateway covers (http IP:port) untouched', () {
+      const url = 'http://8.137.32.11:8090/api/cover?id=abc&tk=xyz';
+
+      expect(CoverImageSource.normalizeUrl(url, size: 300), url);
+      expect(CoverImageSource.isUsableUrl(url), isTrue);
+      // 网关走域名 + 明文 http 时同样不能擅自升级。
+      expect(
+        CoverImageSource.normalizeUrl('http://mapi.example.com/api/cover?id=1'),
+        'http://mapi.example.com/api/cover?id=1',
+      );
+    });
+
     test('upgrades Kuwo thumbnail paths to the requested dimensions', () {
       const raw =
           'https://img2.kuwo.cn/star/albumcover/120/78/66/3785767710.jpg';

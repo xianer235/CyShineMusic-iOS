@@ -144,7 +144,17 @@ final webDavConfigStoreProvider = Provider<WebDavConfigStore>((ref) {
 String normalizeWebDavBaseUrl(String value) {
   var raw = value.trim();
   if (raw.isEmpty) throw const FormatException('请输入 WebDAV 地址');
-  if (!raw.contains('://')) raw = 'https://$raw';
+  if (!raw.contains('://')) {
+    // 与网关地址同一规则：没写协议时，IP 或非 443 端口按 http 处理。
+    // 家用 NAS 上的 WebDAV 多半就是 http://192.168.x.x:5005。
+    final probe = Uri.tryParse('http://$raw');
+    final host = probe?.host ?? '';
+    final port = (probe?.hasPort ?? false) ? probe!.port : null;
+    final isIp =
+        host.contains(':') ||
+        RegExp(r'^\d{1,3}(\.\d{1,3}){3}$').hasMatch(host);
+    raw = '${isIp || (port != null && port != 443) ? 'http' : 'https'}://$raw';
+  }
   final uri = Uri.tryParse(raw);
   if (uri == null ||
       (uri.scheme != 'http' && uri.scheme != 'https') ||

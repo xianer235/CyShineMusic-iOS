@@ -21,6 +21,19 @@ void main() {
       () => normalizeWebDavBaseUrl('ftp://example.com'),
       throwsFormatException,
     );
+    // 不写协议时：IP / 非 443 端口按 http，域名按 https。
+    expect(
+      normalizeWebDavBaseUrl('192.168.1.2:5005/dav'),
+      'http://192.168.1.2:5005/dav',
+    );
+    expect(
+      normalizeWebDavBaseUrl('192.168.1.2/dav'),
+      'http://192.168.1.2/dav',
+    );
+    expect(
+      normalizeWebDavBaseUrl('dav.example.com:443/root'),
+      'https://dav.example.com/root',
+    );
   });
 
   test(
