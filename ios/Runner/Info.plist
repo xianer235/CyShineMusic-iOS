@@ -97,16 +97,14 @@
 		</dict>
 	</array>
 
-	<!-- 音源脚本允许访问任意 HTTP/HTTPS，且部分音源用 IP 直连。 -->
+	<!-- 音源脚本、网关、WebDAV 都允许任意 HTTP/HTTPS，且大量场景是 IP 直连。
+	     注意：iOS 10+ 只要存在 NSAllowsArbitraryLoadsForMedia / InWebContent /
+	     LocalNetworking 任意一个，NSAllowsArbitraryLoads 就会被系统忽略，
+	     普通 URLSession 请求（Dio 原生适配器）的明文 HTTP 会被 ATS 拦下。
+	     所以这里只能保留 NSAllowsArbitraryLoads 一条，别再往里加另外三个。 -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
-		<true/>
-		<key>NSAllowsArbitraryLoadsForMedia</key>
-		<true/>
-		<key>NSAllowsArbitraryLoadsInWebContent</key>
-		<true/>
-		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>

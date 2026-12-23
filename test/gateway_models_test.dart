@@ -34,6 +34,26 @@ void main() {
       );
     });
 
+    // 自建网关常见形态：IP:端口 的 http 服务。没写协议时不能补 https。
+    test('缺协议时 IP 或自定义端口按 http', () {
+      expect(
+        normalizeGatewayBaseUrl('8.137.32.11:8090/player'),
+        'http://8.137.32.11:8090',
+      );
+      expect(
+        normalizeGatewayBaseUrl('192.168.1.9'),
+        'http://192.168.1.9',
+      );
+      expect(
+        normalizeGatewayBaseUrl('mapi.example.com:8090'),
+        'http://mapi.example.com:8090',
+      );
+      expect(
+        normalizeGatewayBaseUrl('mapi.example.com:443'),
+        'https://mapi.example.com',
+      );
+    });
+
     test('前后空格不影响结果', () {
       expect(
         normalizeGatewayBaseUrl('  https://a.example.com  '),

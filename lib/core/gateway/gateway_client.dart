@@ -1023,11 +1023,38 @@ class GatewayClient {
       // 其余（badResponse / transformTimeout / unknown）都归到网络层：
       // 不逐项列举是为了不被 dio 新增的枚举值卡住编译。
       default:
+        final detail = _dioErrorDetail(error);
         return GatewayException(
           GatewayErrorKind.network,
-          error.message ?? '网络请求失败',
+          detail.isEmpty ? '网络请求失败' : '网络请求失败：$detail',
         );
     }
+  }
+
+  /// 取底层原因，别再只回一句「网络请求失败」。
+  ///
+  /// 原生适配器的失败（证书、连不上、被系统拦截）被 dio 包成 unknown，
+  /// 真正的原因在 `error.error` 里，直接丢掉等于诊断时两眼一抹黑。
+  String _dioErrorDetail(DioException error) {
+    final raw = error.message ?? _describeUnderlying(error.error) ?? '';
+    final text = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (text.isEmpty) return '';
+    return text.length > 120 ? '${text.substring(0, 120)}…' : text;
+  }
+
+  String? _describeUnderlying(Object? value) {
+    if (value == null) return null;
+    if (value is DioException) return _describeUnderlying(value.error);
+    final dynamic err = value;
+    try {
+      final message = err.message;
+      if (message is String && message.trim().isNotEmpty) return message;
+    } on Object {
+      // 没有 message 字段的异常类型，退回 toString。
+    }
+    final text = value.toString();
+    // Dart 异常常见的 `XxxException: ` 前缀对用户没意义。
+    return text.replaceFirst(RegExp(r'^\w*Exception:?\s*'), '');
   }
 
   void close() => _dio.close(force: true);

@@ -291,7 +291,7 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
           decoration: const InputDecoration(
             labelText: '网关地址',
             hintText: 'https://mapi.example.com',
-            helperText: '不带 https:// 也可以，会自动补上',
+            helperText: '不带 http:// 也可以：IP 或带端口自动按 http，域名按 https',
           ),
         ),
         const SizedBox(height: 14),

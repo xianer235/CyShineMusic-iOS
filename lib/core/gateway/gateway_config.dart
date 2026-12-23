@@ -127,10 +127,21 @@ final gatewayConfigProvider =
 ///
 /// 用户往往直接从浏览器地址栏复制，可能带 `/`、`/player` 或多余空格；
 /// 这里统一抹平，避免拼出 `https://host//api/...` 这种 404 地址。
+///
+/// 没写协议时不能一律补 https：自建网关常见形态就是 `IP:端口` 直连的
+/// http 服务（没有域名也就没有证书），补成 https 会连不上。
+/// 规则与 `normalizeBaseUrl` 一致：IP 字面量或带非 443 端口 → http。
 String normalizeGatewayBaseUrl(String value) {
   var raw = value.trim();
   if (raw.isEmpty) throw const FormatException('请输入网关地址');
-  if (!raw.contains('://')) raw = 'https://$raw';
+  if (!raw.contains('://')) {
+    final probe = Uri.tryParse('http://$raw');
+    final host = probe?.host ?? '';
+    final port = (probe?.hasPort ?? false) ? probe!.port : null;
+    final isIp = _isIpLiteral(host);
+    final useHttp = isIp || (port != null && port != 443);
+    raw = '${useHttp ? 'http' : 'https'}://$raw';
+  }
 
   final uri = Uri.tryParse(raw);
   if (uri == null ||
@@ -145,4 +156,9 @@ String normalizeGatewayBaseUrl(String value) {
     host: uri.host,
     port: uri.hasPort ? uri.port : null,
   ).toString();
+}
+
+bool _isIpLiteral(String host) {
+  if (host.contains(':')) return true; // IPv6
+  return RegExp(r'^\d{1,3}(\.\d{1,3}){3}$').hasMatch(host);
 }
