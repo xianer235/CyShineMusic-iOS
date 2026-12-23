@@ -93,17 +93,18 @@ private struct CyShineLockScreenView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(context.state.title.isEmpty ? "栖弦" : context.state.title)
                     .font(.headline)
+                    .foregroundStyle(.white)
                     .lineLimit(1)
                 Text(context.state.artist)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.white.opacity(0.8))
                     .lineLimit(1)
                 if context.state.durationMs > 0 {
                     HStack(spacing: 6) {
                         CyShineProgressBar(context: context, live: true)
                         Text(context.state.remainingText(at: Date()))
                             .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.white.opacity(0.75))
                     }
                     .padding(.top, 2)
                 }
@@ -122,8 +123,9 @@ private struct CyShineLockScreenView: View {
 
 // MARK: - 复用组件
 
-/// 封面。优先读 App Group 共享容器里的文件；拿不到（没开 App Groups 能力）
-/// 就回退到扩展内置的占位图 —— 这样灵动岛在两种情况下都好看。
+/// 封面。优先读 App Group 共享容器里的文件；拿不到（没有封面 / 下载失败 /
+/// 没开 App Groups 能力）就回退到统一的默认封面 —— 灵动岛、锁屏卡片、
+/// 桌面小组件都用同一张，不会再出现空的黑色块。
 @available(iOS 16.2, *)
 private struct CyShineArtwork: View {
     let context: ActivityViewContext<CyShineActivityAttributes>
@@ -135,27 +137,15 @@ private struct CyShineArtwork: View {
     }
 
     var body: some View {
-        Group {
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                ZStack {
-                    LinearGradient(
-                        colors: [Color(red: 0.13, green: 0.77, blue: 0.37),
-                                 Color(red: 0.04, green: 0.55, blue: 0.23)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                    Image(systemName: "music.note")
-                        .font(.system(size: size * 0.5, weight: .bold))
-                        .foregroundStyle(.white)
-                }
-            }
+        if let image {
+            Image(uiImage: image)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        } else {
+            CyShineDefaultArtwork(size: size, corner: corner)
         }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
     }
 }
 

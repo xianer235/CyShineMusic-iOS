@@ -10,6 +10,26 @@
 //   原生 → Dart：
 //     control       "toggle" | "previous" | "next"   ← 灵动岛/锁屏卡片上的按钮
 //     openPlayer                                     ← 点卡片主体
+//     authorizationResolved                          ← 通知授权弹窗刚被回答
+//     activityLost                                   ← 当前活动被系统结束/用户划掉，Dart 据此重建
+//
+// 生命周期按 Apple ActivityKit 规范设计（2026-12-24 重写，别再改回「每换一首
+// 结束旧活动再 request 新活动」）：
+//   ① **一次播放会话只保留一条 Live Activity**。换歌只 `update` 内容，
+//      不重建。灵动岛 UI 只读 ContentState，不读 attributes.trackId。
+//      旧做法在换歌时 `end`（异步）后立刻 `request`，两条活动短暂并存且
+//      relevanceScore 都是默认 0 —— 官方规则是「同为 0 时灵动岛显示先发起的那条」，
+//      于是偶发显示旧歌/空白黑条，后台换歌 request 还会被系统拒绝。
+//   ② **不在 App 启动时无条件结束所有活动**（旧 `endOrphanedActivities`）。
+//      进程被系统回收后由播放状态/点卡片重新拉起时，那条活动仍有效，先
+//      「接管」而不是杀掉；确实没有曲目时 Dart 会调用 `end` 清理残留。
+//   ③ 每条更新都带固定高 `relevanceScore`，万一系统里还有残留活动，灵动岛优先
+//      显示当前这条；接管现有活动时顺带结束其余并存活动，保证只剩一条。
+//   ④ 监听 `activityStateUpdates`：系统 8 小时回收 / 用户划掉后立刻通知 Dart
+//      重建（前台可重建，后台记为待发起，回到前台补发）。
+//   ⑤ 发起失败不吞掉：记 `pendingStart` 并自动重试几次；回到前台补发。
+//   ⑥ 封面文件按曲目 id 分文件存，避免异步下载乱序互相覆盖；空白/纯黑/
+//      透明图视为「没有封面」不写入，UI 统一回落到默认封面。
 //
 // 关于封面：Dart 给的是 `file://` 路径（audio_service 缓存好的内嵌封面）
 // 或 http(s) 地址 + 请求头。这里把它解码、缩到 ≤256px、写成 JPEG 放进
@@ -46,16 +66,29 @@ final class CyShineLiveActivityBridge: NSObject {
 
   /// 当前活动里正在展示的曲目 id。
   ///
-  /// 正常情况下等于 `activity.attributes.trackId`；但后台换歌时不能新建活动
-  /// （ActivityKit 只允许前台 request），只能先把已有活动的内容更新成新歌，
-  /// 这时属性里的 trackId 还是旧的。封面补图等异步逻辑按这个字段判断是否
-  /// 还是当前曲目，不能再看 attributes。
+  /// 活动是一次播放会话共用的，换歌只更新 ContentState，所以 attributes 里的
+  /// trackId 始终保持首次发起时的值 —— 判断「是不是当前曲目」一律看这个字段，
+  /// 不能再看 attributes.trackId。
   private var presentedTrackId: String?
 
   /// 进入前台前发起活动会被系统拒绝（ActivityKit 要求前台）。
   /// 这里把待发起的状态留住，回到前台时补发。
   private var pendingStart: [String: Any]?
   private var foregroundObserver: NSObjectProtocol?
+
+  /// 自动重试待发起状态（限次数，避免系统永久拒绝时反复打日志）。
+  private var pendingRetryCount = 0
+  private var pendingRetryScheduled = false
+
+  /// 正在观察的活动 id 与状态监听任务。
+  private var observedActivityId: String?
+  private var stateObserver: Task<Void, Never>?
+
+  /// 串行化 `activity.update`：异步 Task 并发提交会让旧状态覆盖新状态。
+  private var updateTask: Task<Void, Never>?
+
+  /// 正在结束中的活动 id（`end` 是异步的，期间不能被新的 start 接管）。
+  private var endingActivityIds = Set<String>()
 
   // MARK: - 注册
 
@@ -66,8 +99,8 @@ final class CyShineLiveActivityBridge: NSObject {
     channel.setMethodCallHandler { [weak instance] call, result in
       instance?.handle(call, result: result)
     }
-    // 进程启动时清掉上次残留的活动（避免灵动岛上挂着一条已经过期的）
-    instance.endOrphanedActivities()
+    // 启动时不结束残留活动：可能是正在播放的有效活动，等 Dart 告知当前曲目后
+    // 由 currentActivity() 接管；确实没在播放时 Dart 会调 end 清理。
     instance.observeForeground()
     // 先把通知授权状态查一遍存起来，诊断里就能直接看到"通知=?"
     Self.refreshNotificationStatus()
@@ -95,14 +128,47 @@ final class CyShineLiveActivityBridge: NSObject {
       if Self.needsAuthorizationRequest {
         Self.ensureNotificationAuthorization()
       }
-      guard let pending = self.pendingStart else { return }
-      self.pendingStart = nil
-      if let error = self.performStart(pending) {
-        CyShineNativeLog.write(
-          "live-activity",
-          "回到前台补发起失败: \(Self.describe(error)) | \(Self.diagnostics())"
-        )
+      self.flushPendingStart(reason: "回到前台")
+    }
+  }
+
+  /// 把 `pendingStart` 真正发起出去（可重试）。
+  private func flushPendingStart(reason: String, attempt: Int = 0) {
+    guard let pending = pendingStart else { return }
+    guard UIApplication.shared.applicationState == .active else {
+      // didBecomeActive 通知发出的一瞬间状态偶发仍是 inactive，稍等一下再试。
+      guard attempt < 10, !pendingRetryScheduled else { return }
+      pendingRetryScheduled = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+        guard let self else { return }
+        self.pendingRetryScheduled = false
+        if self.pendingStart != nil {
+          self.flushPendingStart(reason: reason, attempt: attempt + 1)
+        }
       }
+      return
+    }
+    if ActivityAuthorizationInfo().areActivitiesEnabled == false { return }
+    pendingStart = nil
+    if let error = performStart(pending) {
+      CyShineNativeLog.write(
+        "live-activity",
+        "\(reason)补发起失败: \(Self.describe(error)) | \(Self.diagnostics())"
+      )
+    }
+  }
+
+  /// 前台发起失败后按退避自动重试几次（转瞬即逝的系统拒绝 / 旧活动正在收尾）。
+  private func schedulePendingRetry() {
+    guard pendingStart != nil, pendingRetryCount < 3, !pendingRetryScheduled else { return }
+    pendingRetryCount += 1
+    pendingRetryScheduled = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+      guard let self else { return }
+      self.pendingRetryScheduled = false
+      guard self.pendingStart != nil,
+            UIApplication.shared.applicationState == .active else { return }
+      self.flushPendingStart(reason: "自动重试(\(self.pendingRetryCount))")
     }
   }
 
@@ -147,6 +213,7 @@ final class CyShineLiveActivityBridge: NSObject {
         result(false)
         return
       }
+      pendingRetryCount = 0
       applyStart(args, result: result)
 
     case "update":
@@ -158,8 +225,9 @@ final class CyShineLiveActivityBridge: NSObject {
       result(applied)
 
     case "end":
-      endActivity(policy: .immediate)
       pendingStart = nil
+      pendingRetryCount = 0
+      endAllActivities(policy: .immediate)
       // 锁屏 / 控制中心的卡片不在这里清：它归 audio_service 的 stop() 管。
       // 两个写入方都去动 nowPlayingInfo，会出现「停了又回来」的幽灵卡片。
       result(nil)
@@ -422,14 +490,6 @@ final class CyShineLiveActivityBridge: NSObject {
     return true
   }
 
-  private func endOrphanedActivities() {
-    Task { @MainActor in
-      for stale in Activity<CyShineActivityAttributes>.activities {
-        await stale.end(nil, dismissalPolicy: .immediate)
-      }
-    }
-  }
-
   private func applyStart(_ args: [String: Any], result: @escaping FlutterResult) {
     if let error = performStart(args) {
       result(FlutterError(code: "LIVE_ACTIVITY_FAILED",
@@ -440,21 +500,97 @@ final class CyShineLiveActivityBridge: NSObject {
     }
   }
 
-  /// 拿到仍然有效的活动。系统到 8 小时上限 / 用户从锁屏划掉后，
-  /// `activity` 引用还在但 `activity.update` 已经什么都不做 —— 不清掉的话
-  /// 之后所有更新都会打在死活动上，灵动岛再也不出现。
-  private func currentActivity() -> Activity<CyShineActivityAttributes>? {
-    guard let activity else { return nil }
-    if activity.activityState == .ended || activity.activityState == .dismissed {
-      CyShineNativeLog.write("live-activity", "活动已结束或被划掉，准备重建")
-      self.activity = nil
-      presentedTrackId = nil
-      return nil
+  /// 本 App 当前有效（active / stale）的活动。同一条按 id 去重。
+  private func activeActivities() -> [Activity<CyShineActivityAttributes>] {
+    var candidates = Activity<CyShineActivityAttributes>.activities
+    if let activity { candidates.append(activity) }
+    var seen = Set<String>()
+    var result: [Activity<CyShineActivityAttributes>] = []
+    for candidate in candidates {
+      if endingActivityIds.contains(candidate.id) { continue }
+      switch candidate.activityState {
+      case .active, .stale:
+        if seen.insert(candidate.id).inserted { result.append(candidate) }
+      default:
+        break
+      }
     }
-    return activity
+    return result
   }
 
-  /// 真正发起活动。返回 nil 表示成功（包括「已记为待发起」）。
+  /// 拿到仍然有效的活动；没有就接管进程外残留的有效活动（而不是新建/结束）。
+  ///
+  /// - `self.activity` 已 ended/dismissed：清引用并继续找可接管的。
+  /// - 进程重启后 `Activity.activities` 里仍有上次的活动：接管第一条并结束多余的，
+  ///   这样后台被系统拉起时也能直接更新内容，不需要（也不允许）重新 request。
+  private func currentActivity() -> Activity<CyShineActivityAttributes>? {
+    if let activity {
+      switch activity.activityState {
+      case .active, .stale:
+        return activity
+      default:
+        CyShineNativeLog.write("live-activity", "活动已结束或被划掉，准备重建")
+        self.activity = nil
+        presentedTrackId = nil
+        observedActivityId = nil
+        stateObserver?.cancel()
+        stateObserver = nil
+      }
+    }
+    let active = activeActivities()
+    guard let adopted = active.first else { return nil }
+    self.activity = adopted
+    let extras = Array(active.dropFirst())
+    if !extras.isEmpty {
+      CyShineNativeLog.write(
+        "live-activity",
+        "发现 \(active.count) 条并存的活动，接管 1 条并结束其余 \(extras.count) 条"
+      )
+      for extra in extras {
+        endingActivityIds.insert(extra.id)
+        let id = extra.id
+        Task { @MainActor [weak self] in
+          await extra.end(nil, dismissalPolicy: .immediate)
+          self?.endingActivityIds.remove(id)
+        }
+      }
+    }
+    return adopted
+  }
+
+  /// 监听活动状态：系统 8 小时回收 / 用户在锁屏划掉后通知 Dart 重建。
+  private func observeActivityStateOnce(for activity: Activity<CyShineActivityAttributes>) {
+    guard observedActivityId != activity.id else { return }
+    observedActivityId = activity.id
+    stateObserver?.cancel()
+    let id = activity.id
+    stateObserver = Task { @MainActor [weak self] in
+      for await state in activity.activityStateUpdates {
+        if Task.isCancelled { return }
+        guard let self, self.observedActivityId == id else { return }
+        switch state {
+        case .ended, .dismissed:
+          CyShineNativeLog.write(
+            "live-activity",
+            "活动被系统结束/用户划掉(\(String(describing: state)))，通知 Dart 重建"
+          )
+          self.activity = nil
+          self.presentedTrackId = nil
+          self.observedActivityId = nil
+          self.channel?.invokeMethod("activityLost", arguments: nil)
+          return
+        default:
+          continue
+        }
+      }
+    }
+  }
+
+  /// 真正发起 / 更新活动。返回 nil 表示成功（包括「已记为待发起」）。
+  ///
+  /// ★ 有有效活动时**一律只 update 内容**，绝不因为换歌而 end + request：
+  ///   ActivityKit 只允许前台新建，且 end 是异步的，两条活动并存的窗口里
+  ///   灵动岛会按「relevanceScore 相同取先发起的」显示旧活动（见文件头注释）。
   private func performStart(_ args: [String: Any]) -> Error? {
     guard let trackId = args["trackId"] as? String, !trackId.isEmpty else {
       return NSError(domain: "CyShineLiveActivity", code: 1,
@@ -464,58 +600,66 @@ final class CyShineLiveActivityBridge: NSObject {
     // 队列位置先补上；卡片主信息由 audio_service 写。
     supplementQueueInfo(args)
 
-    // 同一首歌重复 start 时退化成 update，避免灵动岛上出现两条。
-    if let current = currentActivity(), current.attributes.trackId == trackId {
+    // 已有有效活动（本次的或上次进程残留的）→ 直接更新成当前曲目。
+    if let current = currentActivity() {
       pendingStart = nil
+      pendingRetryCount = 0
+      observeActivityStateOnce(for: current)
       applyContent(args, to: current, trackId: trackId)
+      // 只在还没有封面（首次 / 进程重启 / 换歌）时才解析；回到前台重推同一首
+      // 不重复下载封面。
+      if Self.lastState?.artworkPath == nil {
+        resolveArtworkForCurrent(args)
+      }
       return nil
     }
 
-    // ★ 后台换歌（自动下一首、锁屏点下一首、控制中心切歌）不能先把旧活动
-    //   结束再 request：ActivityKit 只允许前台新建活动，request 会失败，
-    //   灵动岛直接消失，而锁屏播放卡片由 audio_service 写，看起来一切正常。
-    //   这里先把已有活动的内容更新成新歌（界面只读 ContentState，不读
-    //   attributes 里的 trackId），等回到前台再按新 trackId 重建。
+    // 没有活动可更新：ActivityKit 只允许前台 request。后台先记下来，
+    // 回到前台由 flushPendingStart 补发。
     guard UIApplication.shared.applicationState == .active else {
       pendingStart = args
-      if let current = currentActivity() {
-        applyContent(args, to: current, trackId: trackId)
-        resolveArtworkForCurrent(args)
-      }
       CyShineNativeLog.write(
         "live-activity",
-        "App 不在前台：已记为待发起；当前活动先更新内容 track=\(trackId)"
+        "App 不在前台且没有可更新的活动：记为待发起 track=\(trackId)"
       )
       return nil
     }
     pendingStart = nil
 
-    endActivity(policy: .immediate)
-
     let payload = Self.payload(from: args)
     let attributes = CyShineActivityAttributes(trackId: trackId)
     do {
-      activity = try Activity.request(
+      let created = try Activity.request(
         attributes: attributes,
-        content: ActivityContent(state: payload, staleDate: Self.staleDate(for: payload)),
+        content: Self.content(for: payload),
         pushType: nil
       )
+      activity = created
       presentedTrackId = trackId
+      pendingRetryCount = 0
+      observeActivityStateOnce(for: created)
+      CyShineNativeLog.write(
+        "live-activity",
+        "活动已发起 id=\(created.id) title=\(payload.title) relevance=\(Self.relevanceScore)"
+      )
+      writeSharedState(args: args, artworkPath: payload.artworkPath)
+      resolveArtworkForCurrent(args)
+      return nil
     } catch {
       NSLog("[live-activity] 启动失败: \(error.localizedDescription)")
-      CyShineNativeLog.write("live-activity", "发起失败: \(Self.describe(error)) | \(Self.diagnostics())")
+      CyShineNativeLog.write(
+        "live-activity",
+        "发起失败: \(Self.describe(error)) | \(Self.diagnostics())"
+      )
       activity = nil
       presentedTrackId = nil
+      // 留待自动重试 / 回到前台补发。
+      pendingStart = args
+      schedulePendingRetry()
       // 桌面小组件不依赖 ActivityKit，失败也要把数据写进去。
       writeSharedState(args: args, artworkPath: nil)
-      resolveArtworkForCurrent(args)
       return error
     }
-    CyShineNativeLog.write("live-activity",
-                           "活动已发起 id=\(activity?.id ?? "?") title=\(payload.title)")
-    writeSharedState(args: args, artworkPath: nil)
-    resolveArtworkForCurrent(args)
-    return nil
   }
 
   static func describe(_ error: Error) -> String {
@@ -523,7 +667,7 @@ final class CyShineLiveActivityBridge: NSObject {
     return "\(ns.domain)#\(ns.code) \(ns.localizedDescription)"
   }
 
-  /// 把一份播放载荷写进已有活动。返回是否成功发出（失败只记日志）。
+  /// 把一份播放载荷写进已有活动（串行排队，避免旧状态覆盖新状态）。
   private func applyContent(
     _ args: [String: Any],
     to activity: Activity<CyShineActivityAttributes>,
@@ -532,12 +676,28 @@ final class CyShineLiveActivityBridge: NSObject {
     if let trackId, !trackId.isEmpty {
       presentedTrackId = trackId
     }
+    observeActivityStateOnce(for: activity)
     let payload = Self.payload(from: args)
-    let content = ActivityContent(state: payload, staleDate: Self.staleDate(for: payload))
-    Task { @MainActor in
-      await activity.update(content)
-    }
+    enqueueUpdate(Self.content(for: payload), to: activity)
     writeSharedState(args: args, artworkPath: payload.artworkPath)
+  }
+
+  /// 所有 `activity.update` 走同一条串行链：前一条完成后再发下一条。
+  private func enqueueUpdate(
+    _ content: ActivityContent<CyShineActivityAttributes.ContentState>,
+    to activity: Activity<CyShineActivityAttributes>
+  ) {
+    let previous = updateTask
+    updateTask = Task { @MainActor in
+      _ = await previous?.value
+      guard !Task.isCancelled else { return }
+      switch activity.activityState {
+      case .active, .stale:
+        await activity.update(content)
+      default:
+        break
+      }
+    }
   }
 
   /// 返回 false 表示这次更新没有落地（Dart 会清掉去重签名重试）。
@@ -549,18 +709,33 @@ final class CyShineLiveActivityBridge: NSObject {
       // 活动已经不在（用户划掉了 / 系统回收了）—— 当作一次新的发起。
       return performStart(args) == nil
     }
-    // 换歌了就走 start 的路径（前台会重建活动；后台只更新内容并记待发起）
-    if let trackId = args["trackId"] as? String,
-       !trackId.isEmpty,
-       trackId != presentedTrackId {
-      return performStart(args) == nil
-    }
+    // 换歌同样只更新内容（一次播放会话只有一条活动，见文件头注释）。
+    let newTrackId = (args["trackId"] as? String) ?? ""
+    let trackChanged = !newTrackId.isEmpty && newTrackId != presentedTrackId
     applyContent(
       args,
       to: current,
-      trackId: presentedTrackId ?? current.attributes.trackId
+      trackId: newTrackId.isEmpty ? presentedTrackId : newTrackId
     )
+    // 换歌时封面要重新解析（同曲的暂停 / 跳转不重下，避免反复网络请求）。
+    if trackChanged {
+      resolveArtworkForCurrent(args)
+    }
     return true
+  }
+
+  /// 每条内容都带的关联度分数。灵动岛在多条活动并存时优先展示分数最高的；
+  /// 以前用默认 0，会和残留活动打平，系统按「先发起的」展示旧活动。
+  private static let relevanceScore: Double = 100
+
+  private static func content(
+    for state: CyShineActivityAttributes.ContentState
+  ) -> ActivityContent<CyShineActivityAttributes.ContentState> {
+    ActivityContent(
+      state: state,
+      staleDate: staleDate(for: state),
+      relevanceScore: relevanceScore
+    )
   }
 
   /// 实时活动的「过期时刻」。
@@ -577,12 +752,33 @@ final class CyShineLiveActivityBridge: NSObject {
     let remainMs = max(0, state.durationMs - state.positionMs)
     return now.addingTimeInterval(Double(remainMs) / 1000 + 300)
   }
-  private func endActivity(policy: ActivityUIDismissalPolicy) {
+
+  /// 结束本 App 所有活动（Dart 确认没有播放曲目、或真的停止播放时调用）。
+  private func endAllActivities(policy: ActivityUIDismissalPolicy) {
+    pendingStart = nil
     presentedTrackId = nil
-    guard let activity else { return }
+    observedActivityId = nil
+    stateObserver?.cancel()
+    stateObserver = nil
+    updateTask?.cancel()
+    updateTask = nil
+
+    var targets = Activity<CyShineActivityAttributes>.activities
+    if let activity { targets.append(activity) }
     self.activity = nil
-    Task { @MainActor in
-      await activity.end(nil, dismissalPolicy: policy)
+    var seen = Set<String>()
+    for target in targets where seen.insert(target.id).inserted {
+      switch target.activityState {
+      case .active, .stale:
+        endingActivityIds.insert(target.id)
+        let id = target.id
+        Task { @MainActor [weak self] in
+          await target.end(nil, dismissalPolicy: policy)
+          self?.endingActivityIds.remove(id)
+        }
+      default:
+        break
+      }
     }
   }
 
@@ -597,29 +793,35 @@ final class CyShineLiveActivityBridge: NSObject {
 
     Task.detached(priority: .utility) { [weak self] in
       guard let self else { return }
-      guard let relative = Self.storeArtwork(trackId: trackId, cover: cover, headers: headers) else {
-        return
+      // 落盘走串行队列：同一首歌的下载/解码不并发，换歌时不会互相覆盖。
+      let relative = Self.artworkQueue.sync {
+        Self.storeArtwork(trackId: trackId, cover: cover, headers: headers)
       }
+      guard let relative else { return }
       await MainActor.run {
-        guard let activity = self.currentActivity(),
-              self.presentedTrackId == trackId else { return }
+        guard self.presentedTrackId == trackId,
+              Self.lastTrackId == trackId,
+              let activity = self.currentActivity() else { return }
         var state = Self.lastState ?? Self.emptyState()
         state.artworkPath = relative
         Self.lastState = state
-        Task { @MainActor in
-          // staleDate 必须跟着状态走：传 nil 等于「永不过期」，
-          // 封面补完就把发起时设的过期时刻清掉了，App 被杀后灵动岛会一直挂着。
-          await activity.update(
-            ActivityContent(state: state, staleDate: Self.staleDate(for: state))
-          )
-        }
+        self.enqueueUpdate(Self.content(for: state), to: activity)
         self.writeSharedState(args: args, artworkPath: relative)
       }
     }
   }
 
+  /// 封面写盘串行队列。
+  private static let artworkQueue = DispatchQueue(label: "com.cyshine.music.live-artwork")
+
   /// 把封面落到 App Group 容器，返回相对路径。
-  /// 容器不可用（没开 App Groups 能力）时返回 nil —— 调用方会让 UI 回退到占位图。
+  ///
+  /// 容器不可用（没开 App Groups 能力）、没有封面地址、下载/解码失败，或图片本身
+  /// 是空白/纯黑/几乎全透明（拿不到封面时上游偶尔会回这种占位图）都返回 nil ——
+  /// 调用方保持 `artworkPath = nil`，UI 统一显示默认封面，不会再出现「黑色块 / 黑条」。
+  ///
+  /// ★ 文件名按曲目 id 生成（不共用 current.jpg）：封面是异步下载的，快速换歌时
+  ///   两个任务会并发；共用一个文件会被旧歌的下载结果覆盖新歌封面。
   private static func storeArtwork(
     trackId: String,
     cover: String,
@@ -639,23 +841,101 @@ final class CyShineLiveActivityBridge: NSObject {
       data = nil
     }
     guard let data, let image = UIImage(data: data) else { return nil }
+    guard isUsableArtwork(image) else {
+      CyShineNativeLog.write(
+        "live-activity",
+        "封面为空白/纯黑/过小图片，改用默认封面 track=\(trackId)"
+      )
+      return nil
+    }
     guard let scaled = downscale(image, maxPixels: maxArtworkPixels),
           let jpeg = scaled.jpegData(compressionQuality: 0.82) else { return nil }
 
     let directory = base.appendingPathComponent(artworkDirectory, isDirectory: true)
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let safeName = trackId.replacingOccurrences(
+    let name = artworkFileName(for: trackId)
+    let file = directory.appendingPathComponent(name)
+    guard (try? jpeg.write(to: file, options: .atomic)) != nil else { return nil }
+    UserDefaults(suiteName: appGroupIdentifier)?
+      .set(trackId, forKey: "widget.artworkTrackId")
+
+    // 清理一天前的旧封面文件（每个曲目一份，避免容器无限增长；保留新写入的）。
+    let cutoff = Date().addingTimeInterval(-24 * 60 * 60)
+    let contents = (try? FileManager.default.contentsOfDirectory(
+      at: directory, includingPropertiesForKeys: [.contentModificationDateKey]
+    )) ?? []
+    for url in contents where url.lastPathComponent != name {
+      let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
+        .contentModificationDate
+      if let modified, modified < cutoff {
+        try? FileManager.default.removeItem(at: url)
+      }
+    }
+    return "\(artworkDirectory)/\(name)"
+  }
+
+  /// 由曲目 id 生成稳定的文件名：前 32 个安全字符 + FNV-1a 哈希，避免冲突与超长。
+  private static func artworkFileName(for trackId: String) -> String {
+    var hash: UInt64 = 14695981039346656037
+    for byte in trackId.utf8 {
+      hash ^= UInt64(byte)
+      hash = hash &* 1099511628211
+    }
+    let safe = trackId.replacingOccurrences(
       of: "[^A-Za-z0-9_-]",
       with: "_",
       options: .regularExpression
     )
-    // 固定用 current.jpg：避免每换一首歌就在容器里堆一个文件。
-    let file = directory.appendingPathComponent("current.jpg")
-    // 记录来源曲目，供小组件判断封面是否对应当前歌曲
-    UserDefaults(suiteName: appGroupIdentifier)?
-      .set(safeName, forKey: "widget.artworkTrackId")
-    guard (try? jpeg.write(to: file, options: .atomic)) != nil else { return nil }
-    return "\(artworkDirectory)/current.jpg"
+    let prefix = safe.prefix(32)
+    return "art-\(prefix)-\(String(hash, radix: 16)).jpg"
+  }
+
+  /// 判断图片是否像一张真封面：过小、几乎全透明、纯黑或近似单色空白都判为不可用。
+  private static func isUsableArtwork(_ image: UIImage) -> Bool {
+    guard let cgImage = image.cgImage else { return false }
+    let width = cgImage.width
+    let height = cgImage.height
+    guard width >= 16, height >= 16 else { return false }
+
+    let side = 16
+    var pixels = [UInt8](repeating: 0, count: side * side * 4)
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+      guard let context = CGContext(
+        data: buffer.baseAddress,
+        width: side,
+        height: side,
+        bitsPerComponent: 8,
+        bytesPerRow: side * 4,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      ) else { return false }
+      context.interpolationQuality = .low
+      context.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
+      return true
+    }
+    guard drawn else { return true }
+
+    let total = side * side
+    var opaque = 0
+    var minLuma = 255
+    var maxLuma = 0
+    var sumLuma = 0
+    for index in stride(from: 0, to: pixels.count, by: 4) {
+      let alpha = Int(pixels[index + 3])
+      if alpha > 16 { opaque += 1 }
+      let luma = (Int(pixels[index]) * 299
+        + Int(pixels[index + 1]) * 587
+        + Int(pixels[index + 2]) * 114) / 1000
+      minLuma = min(minLuma, luma)
+      maxLuma = max(maxLuma, luma)
+      sumLuma += luma
+    }
+    if opaque * 10 < total { return false }          // 几乎全透明
+    if maxLuma < 12 { return false }                 // 纯黑
+    let average = sumLuma / total
+    if maxLuma - minLuma < 6 && average < 24 { return false }  // 近似单色深黑
+    return true
   }
 
   private static func downloadSynchronously(
@@ -705,6 +985,12 @@ final class CyShineLiveActivityBridge: NSObject {
   /// 最近一次的 state。封面是异步补上的，需要一个地方暂存它。
   private static var lastState: CyShineActivityAttributes.ContentState?
 
+  /// 最近一次 state 对应的曲目 id。
+  ///
+  /// 以前靠比较 title 判断「同一首歌」，歌名相同但曲目不同 / 歌名为空时会沿用
+  /// 上一首的封面文件 —— 换成按 trackId 精确匹配。
+  private static var lastTrackId = ""
+
   private static func emptyState() -> CyShineActivityAttributes.ContentState {
     .init(title: "", artist: "", positionMs: 0, durationMs: 0,
           playing: false, updatedAt: Date().timeIntervalSince1970, artworkPath: nil)
@@ -716,20 +1002,22 @@ final class CyShineLiveActivityBridge: NSObject {
     let durationMs = (args["durationMs"] as? NSNumber)?.intValue ?? 0
     let title = (args["title"] as? String) ?? ""
     let artist = (args["artist"] as? String) ?? ""
-    var state = CyShineActivityAttributes.ContentState(
+    let trackId = (args["trackId"] as? String) ?? ""
+    // 只有同一首歌的后续更新才沿用已经写好的封面路径；换歌一律先清空，
+    // 新封面异步下载完再补（下载不到就显示默认封面）。
+    let keepArtwork = !trackId.isEmpty
+      && trackId == lastTrackId
+      && lastState?.artworkPath != nil
+    let state = CyShineActivityAttributes.ContentState(
       title: title,
       artist: artist,
       positionMs: (args["positionMs"] as? NSNumber)?.intValue ?? 0,
       durationMs: durationMs,
       playing: (args["playing"] as? Bool) ?? false,
       updatedAt: Date().timeIntervalSince1970,
-      // 同一首歌的后续更新沿用已经写好的封面路径
-      artworkPath: lastState?.artworkPath
+      artworkPath: keepArtwork ? lastState?.artworkPath : nil
     )
-    // 换歌时把上一首的封面路径丢掉，避免新歌短暂显示旧封面
-    if let previous = lastState, previous.title != title, !previous.title.isEmpty {
-      state.artworkPath = nil
-    }
+    lastTrackId = trackId
     lastState = state
     return state
   }

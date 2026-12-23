@@ -157,6 +157,19 @@ class LiveActivityService with WidgetsBindingObserver {
       case 'openPlayer':
         await onOpenPlayer?.call();
         return true;
+      case 'activityLost':
+        // 原生监听到活动被系统结束（8 小时上限）或用户从锁屏划掉：
+        // 清掉去重状态立刻重推。前台会新建活动；后台由原生记为待发起。
+        _cancelStopEnd();
+        if (_activeStarted) {
+          _activeStarted = false;
+          _lastSignature = null;
+          final state = _ref.read(playerControllerProvider);
+          if (state.hasTrack && _available) {
+            unawaited(_push(afterArtwork: true));
+          }
+        }
+        return true;
       case 'authorizationResolved':
         // 原生的通知授权弹窗刚被回答。此刻 areActivitiesEnabled 才翻成 true，
         // 立刻重新判定一次并把当前曲目推上去 —— 否则要等下一次播放状态变化
@@ -236,16 +249,50 @@ class LiveActivityService with WidgetsBindingObserver {
       return;
     }
     final processing = state.processingState;
-    final stopped =
-        processing == AudioProcessingState.idle ||
-        processing == AudioProcessingState.error;
-    // 注意：completed 不停活动 —— 下一首马上会接着 start，
-    // 停掉再建会让灵动岛闪一下。
-    if (stopped && !state.playing) {
-      _end();
+    if (processing == AudioProcessingState.error) {
+      // ★ 播放出错（切源 / 自动跳过）时**绝不能结束活动**：控制器马上会换源或
+      //   切下一首重新加载，而 ActivityKit 只允许前台新建活动 —— 如果在后台
+      //   （锁屏）把活动结束掉，新的就建不出来，灵动岛要等回到 App 才恢复。
+      //   真正播不出来时 PlayerState 的 track 会被清空，由 publish 统一收尾。
+      _cancelStopEnd();
+      unawaited(_push(afterArtwork: false));
       return;
     }
+    // 注意：completed 不停活动 —— 下一首马上会接着 start，
+    // 停掉再建会让灵动岛闪一下（后台也建不出来）。
+    if (processing == AudioProcessingState.idle && !state.playing) {
+      // 停止态给一个短暂宽限期：音频引擎在切歌 / 重新加载时偶尔会短暂回 idle，
+      // 立刻结束会误杀灵动岛。宽限期后仍是 idle 才真正结束。
+      _scheduleStopEnd();
+      return;
+    }
+    _cancelStopEnd();
     unawaited(_push(afterArtwork: false));
+  }
+
+  Timer? _stopEndTimer;
+
+  /// idle 停止态延迟收尾；期间恢复播放 / 开始加载会取消。
+  void _scheduleStopEnd() {
+    _stopEndTimer?.cancel();
+    _stopEndTimer = Timer(const Duration(seconds: 3), () {
+      _stopEndTimer = null;
+      final playerState = _ref.read(playerControllerProvider);
+      if (playerState.track == null) return; // publish 会收尾
+      final playback = _ref
+          .read(playerAudioHandlerProvider)
+          .playbackState
+          .value;
+      if (playback.processingState == AudioProcessingState.idle &&
+          !playback.playing) {
+        _end();
+      }
+    });
+  }
+
+  void _cancelStopEnd() {
+    _stopEndTimer?.cancel();
+    _stopEndTimer = null;
   }
 
   /// 计算要推给原生的载荷。
@@ -497,6 +544,7 @@ class LiveActivityService with WidgetsBindingObserver {
     _activeStarted = false;
     _activeTrackId = null;
     _lastSignature = null;
+    _cancelStopEnd();
     // 锁屏卡片的去重签名也要清掉，否则下次播放同一首歌时会因为
     // 「签名没变」而不再写 nowPlayingInfo，卡片就停在停止态。
     _nowPlayingSignature = null;

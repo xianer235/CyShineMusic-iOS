@@ -114,6 +114,48 @@ if (!/CyShineActivityAttributes\.swift/.test(bridge)) {
   ].join('\n  '));
 }
 
+// ⑧ 一次播放会话只能有一条活动：换歌只 update，不 end + request 重建；
+//    启动时也不能无条件结束残留活动（可能是正在播放的有效活动）。
+//    另外每条 ActivityContent 都要带 relevanceScore（多条并存时优先显示当前这条）。
+if (/\.\s*endOrphanedActivities\s*\(/.test(bridge)) {
+  failures.push([
+    'CyShineLiveActivityBridge.swift 又出现了 endOrphanedActivities ——',
+    'App 启动/被系统拉起时可能是正在播放的有效活动，不能无条件结束；',
+    '应交给 currentActivity() 接管，确实没在播放时 Dart 调 end 统一清理。',
+  ].join('\n  '));
+}
+if (!/relevanceScore/.test(bridge)) {
+  failures.push([
+    'CyShineLiveActivityBridge.swift 的 ActivityContent 没有带 relevanceScore ——',
+    '多条活动并存时系统按分数高的优先展示，默认 0 会打平并显示先发起的旧活动。',
+  ].join('\n  '));
+}
+
+// ⑨ 活动被系统 8 小时回收 / 用户划掉后必须通知 Dart 重建。
+if (!/activityStateUpdates/.test(bridge) || !/activityLost/.test(bridge)) {
+  failures.push([
+    'CyShineLiveActivityBridge.swift 没有监听 activityStateUpdates 并通知 activityLost ——',
+    '活动被系统结束或用户划掉后 Dart 不会重推，灵动岛要等下一次状态变化才恢复。',
+  ].join('\n  '));
+}
+if (!/case 'activityLost'/.test(service)) {
+  failures.push(
+    'live_activity_service.dart 没有处理原生回调 activityLost，活动丢失后无法及时重建。'
+  );
+}
+
+// ⑩ 默认封面文件必须被 Widget 扩展构建脚本编译进去。
+const widgetBuildScript = readFileSync(
+  join(root, 'tool/build_widget_extension.sh'),
+  'utf8'
+);
+if (!widgetBuildScript.includes('CyShineDefaultArtwork.swift')) {
+  failures.push(
+    'tool/build_widget_extension.sh 没有编译 CyShineDefaultArtwork.swift —— ' +
+      '无封面时灵动岛/锁屏/桌面小组件会因找不到默认封面而编译失败。'
+  );
+}
+
 // ---- 输出 ----
 console.log('实时活动授权链路检查');
 console.log('  bridge :', bridgePath.replace(root + '/', ''));

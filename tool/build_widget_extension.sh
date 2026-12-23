@@ -44,8 +44,9 @@ if ! command -v xcrun >/dev/null 2>&1; then
 fi
 
 echo "[1/4] 检查源码"
-for f in CyShineActivityAttributes.swift CyShineLiveActivityWidget.swift \
-         CyShineHomeWidget.swift CyShineWidgetBundle.swift Info.plist; do
+for f in CyShineActivityAttributes.swift CyShineDefaultArtwork.swift \
+         CyShineLiveActivityWidget.swift CyShineHomeWidget.swift \
+         CyShineWidgetBundle.swift Info.plist; do
   [ -f "$SRC/$f" ] || { echo "[error] 缺少 $SRC/$f" >&2; exit 1; }
 done
 ls -1 "$SRC" | sed 's/^/      /'
@@ -68,6 +69,7 @@ xcrun --sdk iphoneos swiftc \
   -framework ActivityKit \
   -o "$APPEX/$NAME" \
   "$SRC/CyShineActivityAttributes.swift" \
+  "$SRC/CyShineDefaultArtwork.swift" \
   "$SRC/CyShineLiveActivityWidget.swift" \
   "$SRC/CyShineHomeWidget.swift" \
   "$SRC/CyShineWidgetBundle.swift"

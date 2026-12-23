@@ -115,28 +115,17 @@ struct CyShineHomeWidgetView: View {
         .cyShineWidgetBackground()
     }
 
+    @ViewBuilder
     private var artwork: some View {
-        Group {
-            if let image = entry.artwork {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                ZStack {
-                    LinearGradient(
-                        colors: [Color(red: 0.13, green: 0.77, blue: 0.37),
-                                 Color(red: 0.04, green: 0.55, blue: 0.23)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                    Image(systemName: "music.note")
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundStyle(.white)
-                }
-            }
+        if let image = entry.artwork {
+            Image(uiImage: image)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        } else {
+            CyShineDefaultArtwork(size: 56, corner: 14)
         }
-        .frame(width: 56, height: 56)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
