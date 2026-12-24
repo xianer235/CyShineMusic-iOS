@@ -156,6 +156,22 @@ if (!widgetBuildScript.includes('CyShineDefaultArtwork.swift')) {
   );
 }
 
+// ⑪ 扩展入口点必须走 NSExtensionMain，并用 -u _main 保活 Swift @main。
+//    只以 Swift 的 main 作入口时，扩展每次启动都会在 ExtensionFoundation 的
+//    `_EXRunningExtension._shared` 初始化处崩溃（MainActor.assumeIsolated 处 brk #1），
+//    现象是活动能建出来、灵动岛/锁屏/桌面小组件却永远是空的。
+//    也不能只保留 -u _main 而丢掉 -e _NSExtensionMain（同样崩）。
+if (
+  !widgetBuildScript.includes('-Xlinker -e -Xlinker _NSExtensionMain') ||
+  !widgetBuildScript.includes('-Xlinker -u -Xlinker _main')
+) {
+  failures.push(
+    'tool/build_widget_extension.sh 缺少 "-Xlinker -e -Xlinker _NSExtensionMain" 或 ' +
+      '"-Xlinker -u -Xlinker _main" —— 扩展会在 ExtensionFoundation 启动阶段崩溃，' +
+      '灵动岛/锁屏卡片/桌面小组件全部渲染不出来。'
+  );
+}
+
 // ---- 输出 ----
 console.log('实时活动授权链路检查');
 console.log('  bridge :', bridgePath.replace(root + '/', ''));

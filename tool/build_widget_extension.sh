@@ -56,6 +56,15 @@ rm -rf "$BUILD"
 mkdir -p "$APPEX"
 
 echo "[2/4] 用 iphoneos SDK 编译 ($MIN_IOS+, arm64)"
+# ★ 入口点必须是 Foundation 的 _NSExtensionMain，再用 -u _main 保活 @main 生成的 main（2026-12-24 根因定位）：
+#   直接以 Swift @main 的 main 作入口时，扩展每次启动都在 ExtensionFoundation
+#   `_EXRunningExtension._shared` 初始化里被 `MainActor.assumeIsolated` 处的 brk #1 打死
+#   （iOS 27 / Swift 6.4，真机崩溃栈固定为 closure #1 -> assumeIsolated -> one-time init -> bootstrap），
+#   于是灵动岛、锁屏卡片、桌面小组件全部渲染不出来（系统能把活动创建出来，但 UI 是空的），
+#   且每天都会堆大量 CyShineMusicWidget 崩溃日志。Xcode 构建扩展时走的是 NSExtensionMain 入口，
+#   Swift 入口只作为 __swift5_entry 里的入口点数据保留；手工 swiftc 必须自己补齐这两个链接参数，
+#   否则删掉任意一个都会复现上面的崩溃。
+#   参考：xtool issue #313 / PR #320（同款崩溃栈，iOS 27.1 实测保持 -e _NSExtensionMain + -u _main 后活动正常）。
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 xcrun --sdk iphoneos swiftc \
   -sdk "$SDK" \
@@ -67,6 +76,8 @@ xcrun --sdk iphoneos swiftc \
   -framework SwiftUI \
   -framework WidgetKit \
   -framework ActivityKit \
+  -Xlinker -e -Xlinker _NSExtensionMain \
+  -Xlinker -u -Xlinker _main \
   -o "$APPEX/$NAME" \
   "$SRC/CyShineActivityAttributes.swift" \
   "$SRC/CyShineDefaultArtwork.swift" \
