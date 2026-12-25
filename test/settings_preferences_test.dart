@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cy_shine_music/core/api/dio_factory.dart';
 import 'package:cy_shine_music/core/models/enums.dart';
 import 'package:cy_shine_music/core/models/music_info.dart';
+import 'package:cy_shine_music/core/storage/default_dirs.dart';
 import 'package:cy_shine_music/core/storage/settings_store.dart';
 import 'package:cy_shine_music/features/search/widgets/source_filter_chips.dart';
 import 'package:cy_shine_music/features/settings/settings_page.dart';
@@ -529,10 +530,71 @@ void main() {
     },
   );
 
+  group('platform default storage directories', () {
+    const iosDefault =
+        '/var/mobile/Containers/Data/Application/NEW/Documents/CyShineMusic';
+
+    test('iOS defaults to sandbox Documents/CyShineMusic', () async {
+      final prefs = await SharedPreferences.getInstance();
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          defaultDownloadDirProvider.overrideWithValue(iosDefault),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final settings = container.read(settingsProvider);
+      expect(settings.downloadDir, iosDefault);
+      expect(settings.localMusicDir, iosDefault);
+    });
+
+    test('iOS drops stored legacy Android paths in favour of default', () async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('download_dir', kDefaultDownloadDir);
+      await prefs.setString('local_music_dir', kDefaultDownloadDir);
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          defaultDownloadDirProvider.overrideWithValue(iosDefault),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final settings = container.read(settingsProvider);
+      expect(settings.downloadDir, iosDefault);
+      expect(settings.localMusicDir, iosDefault);
+    });
+
+    test('custom directories are kept on both platforms', () {
+      expect(resolveStoredDirectory(null, iosDefault), iosDefault);
+      expect(
+        resolveStoredDirectory(
+          '/var/mobile/Containers/Data/Application/OLD/Documents/CyShineMusic',
+          iosDefault,
+        ),
+        iosDefault,
+      );
+      expect(
+        resolveStoredDirectory(
+          '/var/mobile/Containers/Data/Application/OLD/Documents/MyMusic',
+          iosDefault,
+        ),
+        '/var/mobile/Containers/Data/Application/OLD/Documents/MyMusic',
+      );
+      expect(
+        resolveStoredDirectory(
+          '/storage/emulated/0/Music/Downloads',
+          kDefaultDownloadDir,
+        ),
+        '/storage/emulated/0/Music/Downloads',
+      );
+    });
+  });
+
   test(
     'saved search source codes are ordered, deduplicated, and sanitized',
-    () {
-      expect(decodeEnabledSearchSources(['mg', 'unknown', 'mg', 'all', 'kw']), {
+    () {      expect(decodeEnabledSearchSources(['mg', 'unknown', 'mg', 'all', 'kw']), {
         MusicSource.kw,
         MusicSource.mg,
       });

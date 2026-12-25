@@ -6,6 +6,9 @@ library;
 
 const String kPrimaryBaseUrl = 'https://example.com';
 const String kDefaultBaseUrl = kPrimaryBaseUrl;
+/// 安卓公共存储下的默认下载目录。iOS 用不了公共存储，默认目录由
+/// `default_dirs.dart` 的 `resolveDefaultDownloadDir()` 按平台解析
+/// （iOS 为 App 沙盒 `Documents/CyShineMusic`）。
 const String kDefaultDownloadDir = '/storage/emulated/0/Music/CyShineMusic';
 const String _kRetiredPrimaryBaseUrl = 'https://legacy.example.com';
 

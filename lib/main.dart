@@ -12,6 +12,7 @@ import 'core/services/app_logger.dart';
 import 'core/services/native_log_bridge.dart';
 import 'core/services/ui_health.dart';
 import 'core/debug/debug_paint_guard.dart';
+import 'core/storage/default_dirs.dart';
 import 'core/storage/settings_store.dart';
 import 'features/offline/offline_lifecycle.dart';
 import 'features/offline/offline_store.dart';
@@ -52,12 +53,15 @@ Future<void> main() async {
   }
   final prefs = await SharedPreferences.getInstance();
   hydrateNetworkAdapterPreference(prefs);
+  // 默认下载目录按平台解析：iOS 是沙盒 Documents/CyShineMusic（安卓仍是公共 Music/CyShineMusic）。
+  final defaultDownloadDir = await resolveDefaultDownloadDir();
   final audioHandler = await initializePlayerAudioHandler(
     allowMixWithOthers: readAllowMixWithOthersPreference(prefs),
   );
   final container = ProviderContainer(
     overrides: [
       sharedPreferencesProvider.overrideWithValue(prefs),
+      defaultDownloadDirProvider.overrideWithValue(defaultDownloadDir),
       playerAudioHandlerProvider.overrideWithValue(audioHandler),
     ],
   );

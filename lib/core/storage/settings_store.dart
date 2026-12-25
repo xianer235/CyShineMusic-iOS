@@ -11,6 +11,7 @@ import '../../theme/color_style.dart';
 import '../../theme/custom_theme.dart';
 import '../../theme/seed_palette.dart';
 import 'base_url.dart';
+import 'default_dirs.dart';
 
 export 'base_url.dart';
 
@@ -309,6 +310,11 @@ final sharedPreferencesProvider = Provider<SharedPreferences>((ref) {
   throw UnimplementedError('Override sharedPreferencesProvider before runApp');
 });
 
+/// 当前平台的默认下载目录。`main()` 启动时用 `resolveDefaultDownloadDir()` 解析
+/// 后 override（iOS 是沙盒 `Documents/CyShineMusic`，安卓仍是公共 `Music/CyShineMusic`）；
+/// 未 override 时（测试 / 安卓）退回安卓公共目录常量。
+final defaultDownloadDirProvider = Provider<String>((ref) => kDefaultDownloadDir);
+
 class SettingsNotifier extends Notifier<AppSettings> {
   late SharedPreferences _prefs;
 
@@ -319,11 +325,16 @@ class SettingsNotifier extends Notifier<AppSettings> {
     if (_prefs.containsKey(_kLegacyBaseUrlKey)) {
       unawaited(_prefs.remove(_kLegacyBaseUrlKey));
     }
-    final downloadDir =
-        _prefs.getString(_kDownloadDirKey) ?? kDefaultDownloadDir;
+    final downloadDir = resolveStoredDirectory(
+      _prefs.getString(_kDownloadDirKey),
+      ref.read(defaultDownloadDirProvider),
+    );
     return AppSettings(
       downloadDir: downloadDir,
-      localMusicDir: _prefs.getString(_kLocalMusicDirKey) ?? downloadDir,
+      localMusicDir: resolveStoredDirectory(
+        _prefs.getString(_kLocalMusicDirKey),
+        downloadDir,
+      ),
       useBuiltInSourceFilePicker:
           _prefs.getBool(_kUseBuiltInSourceFilePickerKey) ?? false,
       themeMode: _decodeThemeMode(_prefs.getString(_kThemeModeKey)),
