@@ -8,7 +8,8 @@
 //     end           -> void
 //     写入 App Group 给桌面小组件用的同一份数据（可选，容器不可用时静默跳过）
 //   原生 → Dart：
-//     control       "toggle" | "previous" | "next"   ← 灵动岛/锁屏卡片上的按钮
+//     control       "toggle" | "previous" | "next" | "favorite" | "mode" | "queue"
+//                                                 ← 灵动岛 / 锁屏卡片上的按钮
 //     openPlayer                                     ← 点卡片主体
 //     authorizationResolved                          ← 通知授权弹窗刚被回答
 //     activityLost                                   ← 当前活动被系统结束/用户划掉，Dart 据此重建
@@ -496,6 +497,10 @@ final class CyShineLiveActivityBridge: NSObject {
     case (_, "toggle"), ("player", "toggle"): action = "toggle"
     case (_, "previous"), ("player", "previous"): action = "previous"
     case (_, "next"), ("player", "next"): action = "next"
+    // 补全的卡片按钮：收藏 / 切换播放模式 / 打开播放队列。
+    case (_, "favorite"), ("player", "favorite"): action = "favorite"
+    case (_, "mode"), ("player", "mode"): action = "mode"
+    case (_, "queue"), ("player", "queue"): action = "queue"
     default: action = nil
     }
     if let action {
@@ -1042,7 +1047,8 @@ final class CyShineLiveActivityBridge: NSObject {
 
   private static func emptyState() -> CyShineActivityAttributes.ContentState {
     .init(title: "", artist: "", positionMs: 0, durationMs: 0,
-          playing: false, updatedAt: Date().timeIntervalSince1970, artworkPath: nil)
+          playing: false, updatedAt: Date().timeIntervalSince1970, artworkPath: nil,
+          favorite: false, playbackMode: "sequence")
   }
 
   private static func payload(
@@ -1064,7 +1070,9 @@ final class CyShineLiveActivityBridge: NSObject {
       durationMs: durationMs,
       playing: (args["playing"] as? Bool) ?? false,
       updatedAt: Date().timeIntervalSince1970,
-      artworkPath: keepArtwork ? lastState?.artworkPath : nil
+      artworkPath: keepArtwork ? lastState?.artworkPath : nil,
+      favorite: (args["favorite"] as? Bool) ?? false,
+      playbackMode: (args["playbackMode"] as? String) ?? "sequence"
     )
     lastTrackId = trackId
     lastState = state

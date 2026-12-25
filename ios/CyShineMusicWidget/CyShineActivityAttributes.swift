@@ -38,6 +38,15 @@ struct CyShineActivityAttributes: ActivityAttributes {
         var updatedAt: TimeInterval
         /// 封面在 App Group 容器里的相对路径；拿不到共享容器时为 nil。
         var artworkPath: String?
+        /// 当前曲目是否已收藏。可空是为了兼容升级前发起的活动状态（旧 JSON 没有这个键）。
+        var favorite: Bool?
+        /// 播放模式：sequence / shuffle / repeatOne。可空理由同 `favorite`。
+        var playbackMode: String?
+
+        /// 是否已收藏（旧活动按未收藏显示）。
+        var isFavorite: Bool { favorite ?? false }
+        /// 播放模式（旧活动按顺序播放显示）。
+        var playbackModeName: String { playbackMode ?? "sequence" }
 
         /// 按给定时刻推算播放进度（0...1）。时长未知时返回 nil。
         func progress(at date: Date) -> Double? {

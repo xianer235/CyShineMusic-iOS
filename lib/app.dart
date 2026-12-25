@@ -25,6 +25,7 @@ import 'features/downloads/download_history_store.dart';
 import 'core/music_sources/music_source_controller.dart';
 import 'features/music_sources/music_source_update_prompt.dart';
 import 'features/player/player_controller.dart';
+import 'features/player/widgets/playback_queue_sheet.dart';
 import 'features/player/live_activity_service.dart';
 import 'features/player/music_home_widget_service.dart';
 import 'features/songs/local_song_scan_cache.dart';
@@ -94,6 +95,7 @@ class _CyShineMusicAppState extends ConsumerState<CyShineMusicApp>
     if (Platform.isIOS) {
       final liveActivity = ref.read(liveActivityProvider);
       liveActivity.onOpenPlayer = _openLiveActivityPlayer;
+      liveActivity.onShowPlayerQueue = _openLiveActivityQueue;
       _liveActivityService = liveActivity;
       // 放行冷启动期从灵动岛 / 锁屏卡片带进来的深链动作（要在 onOpenPlayer 接好之后）。
       unawaited(liveActivity.markAppReady());
@@ -127,6 +129,7 @@ class _CyShineMusicAppState extends ConsumerState<CyShineMusicApp>
   void dispose() {
     _homeWidgetService?.onOpenPlayer = null;
     _liveActivityService?.onOpenPlayer = null;
+    _liveActivityService?.onShowPlayerQueue = null;
     if (Platform.isAndroid || Platform.isIOS) {
       _audioIntentChannel.setMethodCallHandler(null);
     }
@@ -178,6 +181,15 @@ class _CyShineMusicAppState extends ConsumerState<CyShineMusicApp>
     if (location.path != '/player') {
       unawaited(appRouter.push<void>('/player', extra: location.toString()));
     }
+  }
+
+  /// 点卡片上的「播放队列」按钮：先把播放页推到前台，再弹出队列。
+  Future<void> _openLiveActivityQueue() async {
+    await _openLiveActivityPlayer();
+    if (!mounted) return;
+    final context = rootNavigatorKey.currentContext;
+    if (context == null || !context.mounted) return;
+    await showPlaybackQueueSheet(context);
   }
 
   Future<void> _openPendingExternalAudio() async {

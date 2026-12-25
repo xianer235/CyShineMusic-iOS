@@ -182,6 +182,30 @@ if (
   );
 }
 
+// ⑫ App 自建的实时活动（灵动岛 / 锁屏播放卡片）必须可关且默认关闭：
+//    系统自带「正在播放」面板已经提供播放控制，两套卡片同时出现会重复。
+const settingsPath = join(root, 'lib/core/storage/settings_store.dart');
+const settings = readFileSync(settingsPath, 'utf8');
+if (
+  !/this\.liveActivityEnabled\s*=\s*false/.test(settings) ||
+  !/_prefs\.getBool\(_kLiveActivityEnabledKey\)\s*\?\?\s*false/.test(settings)
+) {
+  failures.push([
+    'lib/core/storage/settings_store.dart 里 liveActivityEnabled 不是默认关闭 ——',
+    'App 自建的灵动岛/锁屏播放卡片默认必须关闭（系统自带播放面板已覆盖）。',
+  ].join('\n  '));
+}
+if (
+  !/_liveActivityEnabled/.test(service) ||
+  !/onEnabledChanged\s*\(/.test(service) ||
+  !/liveActivityEnabled:\s*value/.test(settings)
+) {
+  failures.push([
+    '实时活动开关链路不完整：live_activity_service.dart 需要按 settings.liveActivityEnabled ' +
+      '门控 start/update，并在设置变化时调用 onEnabledChanged。',
+  ].join('\n  '));
+}
+
 // ---- 输出 ----
 console.log('实时活动授权链路检查');
 console.log('  bridge :', bridgePath.replace(root + '/', ''));

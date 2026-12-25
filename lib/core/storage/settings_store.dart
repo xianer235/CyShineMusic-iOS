@@ -47,6 +47,7 @@ const String _kOnlinePlaybackQualityKey = 'online_playback_quality';
 const String _kBatchDownloadQualityKey = 'batch_download_quality';
 const String _kShowMiniLyricsKey = 'show_mini_lyrics';
 const String _kAllowMixWithOthersKey = 'allow_mix_with_others';
+const String _kLiveActivityEnabledKey = 'live_activity_enabled';
 const String _kAutoSaveOnPlayKey = 'auto_save_on_play';
 const String _kBluetoothLyricEnabledKey = 'bluetooth_lyric_enabled';
 const String _kBluetoothFullLyricEnabledKey = 'bluetooth_full_lyric_enabled';
@@ -122,6 +123,7 @@ class AppSettings {
     this.autoSaveOnPlay = false,
     required this.showMiniLyrics,
     required this.allowMixWithOthers,
+    this.liveActivityEnabled = false,
     required this.bluetoothLyricEnabled,
     required this.bluetoothFullLyricEnabled,
     required this.bluetoothLyricNoticeSeen,
@@ -184,6 +186,13 @@ class AppSettings {
   /// Whether playback should avoid taking exclusive audio focus so other apps
   /// can continue playing at the same time.
   final bool allowMixWithOthers;
+
+  /// 是否启用 App 自建的灵动岛 / 锁屏「实时活动」播放卡片。
+  ///
+  /// 默认关闭：iOS 系统自带「正在播放」面板（灵动岛 / 锁屏 / 控制中心）
+  /// 已经提供播放控制，两套卡片同时出现会重复。打开后由
+  /// liveActivity_service.dart + Widget 扩展自绘卡片（含完整控制按钮）。
+  final bool liveActivityEnabled;
   final bool bluetoothLyricEnabled;
   final bool bluetoothFullLyricEnabled;
   final bool bluetoothLyricNoticeSeen;
@@ -222,6 +231,7 @@ class AppSettings {
     bool? autoSaveOnPlay,
     bool? showMiniLyrics,
     bool? allowMixWithOthers,
+    bool? liveActivityEnabled,
     bool? bluetoothLyricEnabled,
     bool? bluetoothFullLyricEnabled,
     bool? bluetoothLyricNoticeSeen,
@@ -267,6 +277,7 @@ class AppSettings {
     autoSaveOnPlay: autoSaveOnPlay ?? this.autoSaveOnPlay,
     showMiniLyrics: showMiniLyrics ?? this.showMiniLyrics,
     allowMixWithOthers: allowMixWithOthers ?? this.allowMixWithOthers,
+    liveActivityEnabled: liveActivityEnabled ?? this.liveActivityEnabled,
     bluetoothLyricEnabled: bluetoothLyricEnabled ?? this.bluetoothLyricEnabled,
     bluetoothFullLyricEnabled:
         bluetoothFullLyricEnabled ?? this.bluetoothFullLyricEnabled,
@@ -376,6 +387,8 @@ class SettingsNotifier extends Notifier<AppSettings> {
       ),
       showMiniLyrics: _prefs.getBool(_kShowMiniLyricsKey) ?? true,
       allowMixWithOthers: readAllowMixWithOthersPreference(_prefs),
+      liveActivityEnabled:
+          _prefs.getBool(_kLiveActivityEnabledKey) ?? false,
       bluetoothLyricEnabled:
           _prefs.getBool(_kBluetoothLyricEnabledKey) ?? false,
       bluetoothFullLyricEnabled:
@@ -773,6 +786,11 @@ class SettingsNotifier extends Notifier<AppSettings> {
   Future<void> setAllowMixWithOthers(bool value) async {
     await _prefs.setBool(_kAllowMixWithOthersKey, value);
     state = state.copyWith(allowMixWithOthers: value);
+  }
+
+  Future<void> setLiveActivityEnabled(bool value) async {
+    await _prefs.setBool(_kLiveActivityEnabledKey, value);
+    state = state.copyWith(liveActivityEnabled: value);
   }
 
   Future<void> setBluetoothLyricEnabled(bool value) async {

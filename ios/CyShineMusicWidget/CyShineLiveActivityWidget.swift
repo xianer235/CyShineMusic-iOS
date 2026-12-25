@@ -16,6 +16,12 @@ private let openPlayerURL = URL(string: "cyshinemusic://player")
 private let toggleURL = URL(string: "cyshinemusic://player/toggle")
 private let previousURL = URL(string: "cyshinemusic://player/previous")
 private let nextURL = URL(string: "cyshinemusic://player/next")
+// 2026-12-25 补全的卡片按钮：收藏 / 切换播放模式 / 打开播放队列。
+private let favoriteURL = URL(string: "cyshinemusic://player/favorite")
+private let modeURL = URL(string: "cyshinemusic://player/mode")
+private let queueURL = URL(string: "cyshinemusic://player/queue")
+/// 拼 URL 失败时的占位（正常不会用到）：至少保证 Link 的目标非空。
+private let fallbackURL = URL(string: "cyshinemusic://")!
 
 @available(iOS 16.2, *)
 struct CyShineLiveActivityWidget: Widget {
@@ -61,7 +67,7 @@ struct CyShineLiveActivityWidget: Widget {
                         }
                         .frame(height: 4)
                         CyShineTransportButtons(
-                            playing: context.state.playing,
+                            state: context.state,
                             tint: .white,
                             iconSize: 22
                         )
@@ -96,10 +102,10 @@ struct CyShineLiveActivityWidget: Widget {
 
 /// 锁屏 / 通知中心里的实时活动卡片。
 ///
-/// 只展示封面、歌名、歌手与进度，**不放播放控制按钮**：锁屏与控制中心的
-/// 系统「正在播放」卡片已经有完整的上一首 / 播放暂停 / 下一首，
-/// 两套按钮同时出现只是重复。ActivityKit 没有「只在灵动岛显示」的开关，
-/// 这张卡片是灵动岛的必需搭档，能做的就是不重复系统已有的控制菜单。
+/// 显示封面、歌名、歌手、进度，以及补全后的整排控制按钮（模式 / 收藏 /
+/// 上一首 / 播放暂停 / 下一首 / 队列，见 `CyShineTransportButtons`）。
+/// 注意：这张卡片只有用户打开 App 设置里的「灵动岛播放卡片」开关后才会出现；
+/// 默认关闭时锁屏与灵动岛全部交给系统自带的「正在播放」面板。
 @available(iOS 16.2, *)
 private struct CyShineLockScreenView: View {
     let context: ActivityViewContext<CyShineActivityAttributes>
@@ -127,6 +133,12 @@ private struct CyShineLockScreenView: View {
                     }
                     .padding(.top, 2)
                 }
+                CyShineTransportButtons(
+                    state: context.state,
+                    tint: .white,
+                    iconSize: 21
+                )
+                .padding(.top, 5)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -231,35 +243,70 @@ private struct CyShineProgressBar: View {
     }
 }
 
-/// 上一首 / 播放暂停 / 下一首。
+/// 卡片上的整排控制按钮：播放模式 / 收藏 / 上一首 / 播放暂停 / 下一首 / 队列。
+///
+/// 与播放页底部控制栏对齐（模式、上一首、播放、下一首、队列）并补上收藏，
+/// 灵动岛展开区与锁屏卡片共用；按钮图标状态（爱心实心、模式图标、播放/暂停）
+/// 来自 `ContentState`，由 Dart 侧随状态变化推送。
 ///
 /// 用 `Link` 而不是 AppIntent：`Link` 在 iOS 16.2 就能用，点一下会打开 App
 /// 并交给 Dart 执行（见 CyShineLiveActivityBridge 对 `cyshinemusic://` 的处理）。
-/// 代价是会切到前台 —— 锁屏上本来就有系统播放控件，所以这里够用。
+/// 代价是会切到前台。
+///
+/// 横向尺寸：6 个按钮各 30pt + 5 个 8pt 间距 = 220pt，落在灵动岛展开区
+///（约 350pt）与锁屏卡片文字列（约 250pt）里都放得下；按钮高度 28pt 与
+/// 旧版三个传输键一致，**不会把展开区顶高**（高度塌陷是已知老坑，别加大）。
 @available(iOS 16.2, *)
 private struct CyShineTransportButtons: View {
-    let playing: Bool
+    let state: CyShineActivityAttributes.ContentState
     let tint: Color
     let iconSize: CGFloat
 
+    private var playbackModeSymbol: String {
+        switch state.playbackModeName {
+        case "shuffle": return "shuffle"
+        case "repeatOne": return "repeat.1"
+        default: return "list.number"
+        }
+    }
+
     var body: some View {
-        HStack(spacing: 14) {
-            Link(destination: previousURL ?? URL(string: "cyshinemusic://")!) {
+        HStack(spacing: 8) {
+            Link(destination: modeURL ?? fallbackURL) {
+                Image(systemName: playbackModeSymbol)
+                    .font(.system(size: iconSize * 0.7, weight: .semibold))
+                    .frame(width: 30, height: 28)
+                    .contentShape(Rectangle())
+            }
+            Link(destination: favoriteURL ?? fallbackURL) {
+                Image(systemName: state.isFavorite ? "heart.fill" : "heart")
+                    .font(.system(size: iconSize * 0.78, weight: .semibold))
+                    .foregroundStyle(state.isFavorite ? Color.red : tint)
+                    .frame(width: 30, height: 28)
+                    .contentShape(Rectangle())
+            }
+            Link(destination: previousURL ?? fallbackURL) {
                 Image(systemName: "backward.fill")
                     .font(.system(size: iconSize * 0.8, weight: .semibold))
-                    .frame(width: 32, height: 28)
+                    .frame(width: 30, height: 28)
                     .contentShape(Rectangle())
             }
-            Link(destination: toggleURL ?? URL(string: "cyshinemusic://")!) {
-                Image(systemName: playing ? "pause.fill" : "play.fill")
+            Link(destination: toggleURL ?? fallbackURL) {
+                Image(systemName: state.playing ? "pause.fill" : "play.fill")
                     .font(.system(size: iconSize, weight: .bold))
-                    .frame(width: 32, height: 28)
+                    .frame(width: 34, height: 28)
                     .contentShape(Rectangle())
             }
-            Link(destination: nextURL ?? URL(string: "cyshinemusic://")!) {
+            Link(destination: nextURL ?? fallbackURL) {
                 Image(systemName: "forward.fill")
                     .font(.system(size: iconSize * 0.8, weight: .semibold))
-                    .frame(width: 32, height: 28)
+                    .frame(width: 30, height: 28)
+                    .contentShape(Rectangle())
+            }
+            Link(destination: queueURL ?? fallbackURL) {
+                Image(systemName: "music.note.list")
+                    .font(.system(size: iconSize * 0.74, weight: .semibold))
+                    .frame(width: 30, height: 28)
                     .contentShape(Rectangle())
             }
         }

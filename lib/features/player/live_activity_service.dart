@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/services/app_logger.dart';
+import '../../core/storage/favorite_store.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/cover_image_source.dart';
 import 'player_audio_handler.dart';
@@ -33,6 +34,20 @@ final liveActivitySyncProvider = Provider<void>((ref) {
   ref.listen<PlayerState>(playerControllerProvider, (_, state) {
     service.publish(state);
   }, fireImmediately: true);
+  // 收藏状态不在 PlayerState 里，单独跟随：点卡片上的爱心后要立刻推一次
+  // 更新，把「已收藏 / 未收藏」同步回卡片图标。
+  ref.listen<Set<String>>(favoriteIdsProvider, (_, _) {
+    // 没在播放时不推（收藏/取消收藏并不改变任何卡片）；有曲目时 publish
+    // 会按签名去重，只在收藏态确实变了才发 update。
+    final state = ref.read(playerControllerProvider);
+    if (state.track == null) return;
+    service.publish(state);
+  });
+  // 设置里的「灵动岛播放卡片」开关：关闭时收起已有活动，打开后立即补建。
+  ref.listen<bool>(
+    settingsProvider.select((settings) => settings.liveActivityEnabled),
+    (_, enabled) => service.onEnabledChanged(enabled),
+  );
 });
 
 class LiveActivityService with WidgetsBindingObserver {
@@ -59,11 +74,49 @@ class LiveActivityService with WidgetsBindingObserver {
   /// 点灵动岛 / 锁屏卡片时把播放器推到前台。
   Future<void> Function()? onOpenPlayer;
 
+  /// 点卡片上的「播放队列」按钮：打开播放页并弹出队列。
+  Future<void> Function()? onShowPlayerQueue;
+
+  /// App 设置里的「灵动岛播放卡片」开关；默认关闭。
+  ///
+  /// 关闭时不发起 / 不更新实时活动，也不去碰系统的实时活动授权与开关
+  /// （避免一启动就弹通知权限）。系统「正在播放」卡片不归这里管，
+  /// 仍由 audio_service + `_ensureNowPlaying` 照常维护。
+  bool get _liveActivityEnabled =>
+      Platform.isIOS && _ref.read(settingsProvider).liveActivityEnabled;
+
   Future<void> initialize() async {
     if (!Platform.isIOS) return;
     _channel.setMethodCallHandler(_handleNativeCall);
     WidgetsBinding.instance.addObserver(this);
-    await _ensureAvailable();
+    // 监听与开关无关：即使不开实时活动，也要继续维护系统「正在播放」卡片
+    // （时长晚解析出来时要补推一次）。
+    _attachListeners();
+    if (_liveActivityEnabled) {
+      await _ensureAvailable();
+      return;
+    }
+    // 之前开着时留下的活动（升级后默认关闭 / 开关刚关掉）在启动时收掉。
+    unawaited(
+      _channel.invokeMethod<void>('end').catchError((Object error) async {
+        if (error is! MissingPluginException) {
+          await AppLogger.write('live-activity', '启动清理残留活动失败: $error');
+        }
+      }),
+    );
+  }
+
+  /// 设置页的开关变化时调用。
+  void onEnabledChanged(bool enabled) {
+    if (!Platform.isIOS) return;
+    if (!enabled) {
+      _cancelStopEnd();
+      _endActivityOnly(force: true);
+      _available = false;
+      return;
+    }
+    // 打开后立刻检查系统开关并补建当前曲目的卡片（复用回前台的逻辑）。
+    unawaited(_recheckAfterReturn());
   }
 
   /// 由 App 挂载时调用：放行启动期攒下的深链事件，并通知原生可以补发。
@@ -96,6 +149,11 @@ class LiveActivityService with WidgetsBindingObserver {
   }
 
   Future<void> _recheckAfterReturn() async {
+    if (!_liveActivityEnabled) {
+      // 开关关着时回到前台只做清理：不建活动，也不去问系统开关。
+      _endActivityOnly(force: true);
+      return;
+    }
     await _ensureAvailable(force: true);
     if (!_available) return;
     final state = _ref.read(playerControllerProvider);
@@ -125,6 +183,10 @@ class LiveActivityService with WidgetsBindingObserver {
   /// 之前拿到过 false 而放弃了，必须强制重新判定一次。
   Future<void> _ensureAvailable({bool force = false}) async {
     if (!Platform.isIOS || (_available && !force) || _checking) return;
+    if (!_liveActivityEnabled) {
+      _available = false;
+      return;
+    }
     _checking = true;
     try {
       final supported =
@@ -249,8 +311,46 @@ class LiveActivityService with WidgetsBindingObserver {
         await player.playPrevious();
       case 'next':
         await player.playNext();
+      case 'favorite':
+        await _toggleFavorite();
+      case 'mode':
+        player.cyclePlaybackMode();
+      case 'queue':
+        final openQueue = onShowPlayerQueue;
+        if (openQueue != null) {
+          await openQueue();
+        } else {
+          await onOpenPlayer?.call();
+        }
     }
     await AppLogger.write('live-activity', '控制: $action');
+  }
+
+  /// 卡片上的爱心：收藏 / 取消收藏当前曲目。
+  ///
+  /// 构造方式与播放页顶部的收藏按钮（top_chrome_row.dart）一致：
+  /// 音源引用从当前队列项取，不用可能已带签名临时地址的 PlayerTrack.coverUrl。
+  Future<void> _toggleFavorite() async {
+    final state = _ref.read(playerControllerProvider);
+    final track = state.track;
+    if (track == null) return;
+    final queue = state.queue;
+    final index = state.queueIndex;
+    final music = index >= 0 && index < queue.length
+        ? queue[index].music
+        : null;
+    final favorite = FavoriteTrack(
+      id: track.id,
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      sourceLabel: track.sourceLabel,
+      coverUrl: music?.meta.picUrl ?? track.coverUrl,
+      localPath: track.localPath,
+      music: music,
+      addedAt: DateTime.now(),
+    );
+    await _ref.read(favoritesProvider.notifier).toggle(favorite);
   }
 
   // MARK: - 状态推送
@@ -276,6 +376,11 @@ class LiveActivityService with WidgetsBindingObserver {
         await AppLogger.logIosMediaSession('track-change');
       }
     }());
+    if (!_liveActivityEnabled) {
+      // 开关关着：只维护系统卡片，收掉可能残留的 App 自建活动。
+      _endActivityOnly();
+      return;
+    }
     if (!_available) {
       // 可能只是「实时活动开关后来才打开」，重试一次而不是永远放弃。
       unawaited(_ensureAvailable());
@@ -317,6 +422,10 @@ class LiveActivityService with WidgetsBindingObserver {
     }
     unawaited(_ensureNowPlaying());
     unawaited(_pushNowPlaying());
+    if (!_liveActivityEnabled) {
+      _endActivityOnly();
+      return;
+    }
     if (!_available) {
       unawaited(_ensureAvailable());
       return;
@@ -424,6 +533,9 @@ class LiveActivityService with WidgetsBindingObserver {
           ? 0
           : state.queueIndex.clamp(0, state.queue.length - 1).toInt(),
       'queueCount': state.queue.length,
+      // 卡片上的爱心与播放模式按钮（Swift 侧映射图标）。
+      'favorite': _ref.read(favoriteIdsProvider).contains(track.id),
+      'playbackMode': state.playbackMode.name,
     };
   }
 
@@ -433,7 +545,7 @@ class LiveActivityService with WidgetsBindingObserver {
   int _pushSerial = 0;
 
   Future<void> _push({required bool afterArtwork}) async {
-    if (!_available) return;
+    if (!_available || !_liveActivityEnabled) return;
     final track = _ref.read(playerControllerProvider).track;
     if (track == null) return;
     final playback = _ref.read(playerAudioHandlerProvider).playbackState.value;
@@ -451,6 +563,8 @@ class LiveActivityService with WidgetsBindingObserver {
       payload['playing'],
       (payload['positionMs'] as int) ~/ 5000,
       payload['durationMs'],
+      payload['favorite'],
+      payload['playbackMode'],
     ].join('|');
     // 首帧（换歌）必须推一次，哪怕签名"看起来"没变。
     if (!afterArtwork && _activeStarted && signature == _lastSignature) return;
