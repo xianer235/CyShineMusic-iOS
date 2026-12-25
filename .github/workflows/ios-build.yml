@@ -190,7 +190,7 @@ jobs:
             --build-name="${{ steps.version.outputs.name }}" \
             --build-number="${{ steps.version.outputs.number }}"
 
-      # Widget Extension（灵动岛实时活动 + 桌面小组件）。
+      # Widget Extension（桌面小组件）。
       # 独立编译再塞进 PlugIns/，等价于 Xcode 的 Embed App Extensions 阶段，
       # 但不需要往 Flutter 生成的 Runner.xcodeproj 里加 target。
       - name: Build & embed widget extension
@@ -211,11 +211,12 @@ jobs:
           grep -q "com.apple.widgetkit-extension" \
             "$APP/PlugIns/CyShineMusicWidget.appex/Info.plist" \
             || { echo "::error::扩展 Info.plist 缺少 widgetkit NSExtensionPointIdentifier"; exit 1; }
-          grep -q "NSSupportsLiveActivities" \
-            "$APP/PlugIns/CyShineMusicWidget.appex/Info.plist" \
-            || { echo "::error::扩展 Info.plist 缺少 NSSupportsLiveActivities"; exit 1; }
+          # 系统「正在播放」面板在 iOS 26/27 的灵动岛上显示，要求**主 App**
+          # 声明 NSSupportsLiveActivities（App 自建实时活动卡片已删，扩展不需要该键）。
+          grep -q "NSSupportsLiveActivities" "$APP/Info.plist" \
+            || { echo "::error::主 App Info.plist 缺少 NSSupportsLiveActivities（灵动岛不显示系统播放面板）"; exit 1; }
           # ★ UIDeviceFamily：手工组装的 .appex 不会由 Xcode 自动注入这个键，
-          #   缺失时 iOS 可能直接不加载扩展 —— 小组件与灵动岛一起消失且无报错。
+          #   缺失时 iOS 可能直接不加载扩展 —— 小组件不显示且无报错。
           #   2.0.2 的包里就实测到过这个缺失，所以在这里硬拦。
           grep -q "UIDeviceFamily" \
             "$APP/PlugIns/CyShineMusicWidget.appex/Info.plist" \
@@ -586,8 +587,8 @@ jobs:
             printf '1. 下载附件 %s\n' "$ASSET_FILE"
             printf '2. 用 SideStore / AltStore 打开该 IPA 安装\n'
             printf '3. 首次运行到 设置 → 通用 → VPN 与设备管理 信任开发者证书\n'
-            printf '4. 装完重启一次 iPhone（桌面小组件与灵动岛要等系统重新扫描扩展）\n'
-            printf '5. 第一次播放会弹通知授权，选「允许」——实时活动依赖它\n'
+            printf '4. 装完重启一次 iPhone（桌面小组件要等系统重新扫描扩展）\n'
+            printf '5. 播放时灵动岛 / 锁屏 / 控制中心显示系统「正在播放」面板，无需额外授权\n'
             if [ -n "${APK_ASSET:-}" ]; then
               printf '\n### 安装（Android）\n\n'
               printf '1. 下载附件 %s\n' "$(basename "$APK_ASSET")"
