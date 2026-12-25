@@ -25,8 +25,7 @@ import 'features/downloads/download_history_store.dart';
 import 'core/music_sources/music_source_controller.dart';
 import 'features/music_sources/music_source_update_prompt.dart';
 import 'features/player/player_controller.dart';
-import 'features/player/widgets/playback_queue_sheet.dart';
-import 'features/player/live_activity_service.dart';
+import 'features/player/now_playing_service.dart';
 import 'features/player/music_home_widget_service.dart';
 import 'features/songs/local_song_scan_cache.dart';
 import 'features/startup/startup_gate.dart';
@@ -63,7 +62,6 @@ class _CyShineMusicAppState extends ConsumerState<CyShineMusicApp>
   bool _openedExternalAudio = false;
   bool _sourceUpdatePromptsReady = false;
   MusicHomeWidgetService? _homeWidgetService;
-  LiveActivityService? _liveActivityService;
 
   @override
   void initState() {
@@ -90,16 +88,6 @@ class _CyShineMusicAppState extends ConsumerState<CyShineMusicApp>
         await _openPendingExternalAudio();
       });
     }
-    // iOS 的灵动岛 / 锁屏实时活动。真正的推流由 liveActivitySyncProvider
-    // 在首帧之后激活（与桌面小组件同一套节奏）。
-    if (Platform.isIOS) {
-      final liveActivity = ref.read(liveActivityProvider);
-      liveActivity.onOpenPlayer = _openLiveActivityPlayer;
-      liveActivity.onShowPlayerQueue = _openLiveActivityQueue;
-      _liveActivityService = liveActivity;
-      // 放行冷启动期从灵动岛 / 锁屏卡片带进来的深链动作（要在 onOpenPlayer 接好之后）。
-      unawaited(liveActivity.markAppReady());
-    }
     // Warm persisted library and player state after the first frame, even when
     // the startup screen is skipped.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -115,7 +103,7 @@ class _CyShineMusicAppState extends ConsumerState<CyShineMusicApp>
       ref.read(favoritesBackupControllerProvider);
       ref.read(playerControllerProvider.notifier);
       if (Platform.isAndroid) ref.read(musicHomeWidgetSyncProvider);
-      if (Platform.isIOS) ref.read(liveActivitySyncProvider);
+      if (Platform.isIOS) ref.read(nowPlayingSyncProvider);
       final scanCache = ref.read(localSongScanCacheProvider);
       unawaited(
         scanCache.ensureScan(
@@ -128,8 +116,6 @@ class _CyShineMusicAppState extends ConsumerState<CyShineMusicApp>
   @override
   void dispose() {
     _homeWidgetService?.onOpenPlayer = null;
-    _liveActivityService?.onOpenPlayer = null;
-    _liveActivityService?.onShowPlayerQueue = null;
     if (Platform.isAndroid || Platform.isIOS) {
       _audioIntentChannel.setMethodCallHandler(null);
     }
@@ -172,24 +158,6 @@ class _CyShineMusicAppState extends ConsumerState<CyShineMusicApp>
     if (location.path != '/player') {
       unawaited(appRouter.push<void>('/player', extra: location.toString()));
     }
-  }
-
-  /// 点灵动岛 / 锁屏实时活动卡片时把播放器推到前台。
-  Future<void> _openLiveActivityPlayer() async {
-    if (!mounted) return;
-    final location = appRouter.routeInformationProvider.value.uri;
-    if (location.path != '/player') {
-      unawaited(appRouter.push<void>('/player', extra: location.toString()));
-    }
-  }
-
-  /// 点卡片上的「播放队列」按钮：先把播放页推到前台，再弹出队列。
-  Future<void> _openLiveActivityQueue() async {
-    await _openLiveActivityPlayer();
-    if (!mounted) return;
-    final context = rootNavigatorKey.currentContext;
-    if (context == null || !context.mounted) return;
-    await showPlaybackQueueSheet(context);
   }
 
   Future<void> _openPendingExternalAudio() async {

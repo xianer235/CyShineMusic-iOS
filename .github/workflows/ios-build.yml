@@ -105,11 +105,12 @@ jobs:
       - name: Verify preload protocol & call order
         run: node tool/verify_preload_protocol.mjs
 
-      # 实时活动的授权链路曾经死锁过一次（ios-v2.0.1：灵动岛永远不出现）。
-      # 根因是「问通知权限」只写在 start 里，而 Dart 在 isSupported 为 false 时
-      # 压根不会调 start。这条检查把该约束变成硬校验。
-      - name: Verify live activity authorization chain
-        run: node tool/verify_live_activity_auth.mjs
+      # 原生播放面板 / Widget Extension 构建的结构检查：
+      # 系统播放控件的按钮（进度 / 循环 / 随机 / 15 秒快退快进）必须启用；
+      # App 不得再自建 ActivityKit 实时活动卡片（与系统面板重复，已删除）；
+      # 扩展手工 swiftc 编译的两个链接参数缺一不可。
+      - name: Verify native playback & widget build
+        run: node tool/verify_native_playback.mjs
 
       # Swift 只能靠 macOS runner 编译（一次 ~10 分钟）。这条检查在编译之前
       # 抓「私有方法改了参数但调用点漏改」这类签名不匹配 —— ios-v2.0.5 就因为

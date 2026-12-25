@@ -8,16 +8,12 @@ PBXSourcesBuildPhase 或 PBXResourcesBuildPhase），手改一两次还行，
 
 这个脚本负责四件事：
 
-1. 把 Runner 侧新增的 Swift 源文件加进 Compile Sources
-   （含从 widgets 目录共享过来的 CyShineActivityAttributes.swift）。
+1. 把 Runner 侧新增的 Swift 源文件加进 Compile Sources。
 2. 把 ios/Runner/Icons/*.png 逐个加进 Copy Bundle Resources。
    ⚠️ 必须是**单个文件**而不是文件夹引用：文件夹引用会保持 Icons/ 子目录结构，
    而 iOS 解析 Info.plist 的 CFBundleIconFiles 是在 bundle 根目录找图的。
-3. 把 IPHONEOS_DEPLOYMENT_TARGET 提到 16.2 —— 实时活动（ActivityKit）的最低要求。
-   注意：`Activity.request/update/end` 与 `ActivityContent` 是 **16.2** 才有的，
-   16.1 只有 `Activity.activities` 与 `ActivityAuthorizationInfo`（踩过：按 16.1
-   写会得到一串 "is only available in iOS 16.2 or newer"）。
-   Widget Extension 也按同一版本编译（见 tool/build_widget_extension.sh 的 MIN_IOS）。
+3. 把 IPHONEOS_DEPLOYMENT_TARGET 提到 16.2（与 Widget Extension 的最低版本一致，
+   见 tool/build_widget_extension.sh 的 MIN_IOS）。
 4. 所有步骤幂等，可重复执行。
 
 用法：python3 tool/patch_xcodeproj.py
@@ -44,17 +40,22 @@ RUNNER_SOURCES = [
     # 原生 → Dart 的日志桥：把原生失败（实时活动 / 备用图标…）回灌到
     # App 内的「日志」页，否则 Release 包上只能看到 NSLog（用户看不到）。
     ("CyShineNativeLog.swift", "CyShineNativeLog.swift"),
-    ("CyShineLiveActivityBridge.swift", "CyShineLiveActivityBridge.swift"),
+    # 系统「正在播放」的队列号 / 资格兜底 / 桌面小组件共享数据桥
+    # （通道 cy_shine_music/now_playing，见该文件头部注释）。
+    ("CyShineNowPlayingBridge.swift", "CyShineNowPlayingBridge.swift"),
     # 锁屏 / 控制中心的「正在播放」资格兜底：音频会话校正 + 主信息补写。
     # 与桥接分工见该文件头部注释（卡片仍由 audio_service 单一写入）。
     ("CyShineNowPlaying.swift", "CyShineNowPlaying.swift"),
     # 启动期剪贴板兜底：iOS 27 上全新签名的包会在 Flutter 输入框第一次
     # 询问剪贴板时卡死（同步 XPC 不返回 → 看门狗 SIGKILL）。
     ("PasteboardLaunchGuard.swift", "PasteboardLaunchGuard.swift"),
-    # 与 Widget Extension 共享的属性定义：两边必须编译同一份源码，
-    # 否则 ActivityAttributes 类型不匹配，系统匹配不到已启动的活动。
-    ("CyShineActivityAttributes.swift",
-     "../CyShineMusicWidget/CyShineActivityAttributes.swift"),
+]
+
+# 已删除、但历史 pbxproj 里可能还留有引用的文件：一并从工程里清掉（否则
+# Xcode 报 "Build input file cannot be found"）。
+RETIRED_SOURCES = [
+    "CyShineLiveActivityBridge.swift",
+    "CyShineActivityAttributes.swift",
 ]
 
 DEPLOYMENT_TARGET = "16.2"
@@ -231,7 +232,9 @@ def main() -> int:
     # 再用稳定 ID 重建 —— 这是幂等的关键。
     text = strip_managed_entries(
         text,
-        [name for name, _ in RUNNER_SOURCES] + [os.path.basename(p) for p in icons],
+        [name for name, _ in RUNNER_SOURCES]
+        + RETIRED_SOURCES
+        + [os.path.basename(p) for p in icons],
     )
 
     # ---------------------------------------------------------------- 源文件

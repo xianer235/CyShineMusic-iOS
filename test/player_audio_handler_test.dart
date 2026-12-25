@@ -76,6 +76,9 @@ void main() {
     'track transition keeps the media session alive with new metadata',
     (tester) async {
       expect(playerAudioServiceConfig.androidStopForegroundOnPause, isFalse);
+      // 系统播放面板：进度拖动、循环/随机、15 秒快退快进、长按连续快进退都要启用。
+      expect(playerAudioServiceConfig.fastForwardInterval, const Duration(seconds: 15));
+      expect(playerAudioServiceConfig.rewindInterval, const Duration(seconds: 15));
 
       final handler = PlayerAudioHandler();
       final states = <PlaybackState>[];
@@ -116,6 +119,19 @@ void main() {
       expect(handler.playbackState.value.playing, isFalse);
       expect(handler.playbackState.value.updatePosition, Duration.zero);
       expect(handler.playbackState.value.queueIndex, 1);
+      // 系统播放面板按钮：进度拖动、循环 / 随机、15 秒快退快进、长按连续快进退。
+      expect(
+        handler.playbackState.value.systemActions,
+        containsAll(<MediaAction>[
+          MediaAction.seek,
+          MediaAction.seekForward,
+          MediaAction.seekBackward,
+          MediaAction.rewind,
+          MediaAction.fastForward,
+          MediaAction.setRepeatMode,
+          MediaAction.setShuffleMode,
+        ]),
+      );
       expect(
         states
             .skip(stateCountBeforeTransition)

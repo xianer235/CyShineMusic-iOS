@@ -29,7 +29,7 @@ import UIKit
 
 enum CyShineNowPlaying {
 
-  /// 与 CyShineLiveActivityBridge / Widget 扩展保持一致。
+  /// 与 CyShineNowPlayingBridge / Widget 扩展保持一致。
   static let appGroupIdentifier = "group.com.cyshine.music"
 
   /// 上一次真正补写时的签名，用来避免每 3 秒重复刷同一条日志。

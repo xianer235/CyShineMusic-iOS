@@ -49,33 +49,11 @@
 		<string>fetch</string>
 	</array>
 
-	<!-- 实时活动（灵动岛 + 锁屏卡片）。渲染在 Widget Extension 里，
-	     见 ios/CyShineMusicWidget/ -->
-	<key>NSSupportsLiveActivities</key>
-	<true/>
-	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
-	<true/>
-
-	<!-- 深链：灵动岛 / 锁屏卡片 / 桌面小组件点一下回到 App，并带上控制动作。
-	     与 ios/CyShineMusicWidget/Info.plist 的 scheme 保持一致。
-	     必须关掉 Flutter 自带的深链路由：否则 `cyshinemusic://player/toggle`
-	     这类地址还会被 Flutter 引擎的导航通道当成页面路径 `/toggle` 推给
-	     go_router，回 App 后先看到「no routes for location」错误页。
-	     这些地址由 SceneDelegate → CyShineNativePlugin → LiveActivityBridge
-	     原生消费，或者直接进下方 CFBundleURLTypes 交给系统打开。 -->
+	<!-- 页面导航全在 App 内部路由（go_router）；关闭 Flutter 自带的深链路由，
+	     避免系统把外部 URL 的路径当成页面地址推给 go_router 出现「no routes」。
+	     旧版本自建播放卡片的深链 scheme 已不再注册。 -->
 	<key>FlutterDeepLinkingEnabled</key>
 	<false/>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleURLName</key>
-			<string>com.cyshine.music</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>cyshinemusic</string>
-			</array>
-		</dict>
-	</array>
 
 	<!-- 下载的歌要能被「文件」App 看到，也需要能接收其他 App 分享来的音频。 -->
 	<key>UIFileSharingEnabled</key>

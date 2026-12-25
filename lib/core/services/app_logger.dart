@@ -54,16 +54,15 @@ class AppLogger {
       'start session=$sessionId environment=$_environment',
     );
     await logAndroidDiagnostics('startup');
-    // 启动就采一次：灵动岛不显示时，用户打开日志页第一屏就能看到
-    // 「扩展到底有没有被系统加载」，不必先播歌再切后台。
+    // 启动就采一次：桌面小组件不显示时，用户打开日志页第一屏就能看到
+    // 「扩展到底有没有在包里」，不必先播歌再切后台。
     await logIosWidgetStatus('startup');
   }
 
   /// 方法名沿用上游（改名字会平添一处 rebase 冲突），但两端都跑：
   /// 原生 `cy_shine_music/app_task.diagnostics` 在 Android 与 iOS 上都已经实现，
   /// 上游只是没给 iOS 开门。放开后日志页能直接看到
-  /// 机型 / 系统版本 / 通知开关 / 低电量模式 —— 排查「灵动岛为什么不显示」时，
-  /// 「通知开关」这一项尤其关键（见 CyShineLiveActivityBridge 的说明）。
+  /// 机型 / 系统版本 / 通知开关 / 低电量模式 —— 排查设备环境问题时用。
   static Future<void> logAndroidDiagnostics(String reason) async {
     final scope = Platform.isAndroid
         ? 'android-runtime'
@@ -87,12 +86,12 @@ class AppLogger {
     await write(scope, 'reason=$reason data=$json');
   }
 
-  /// ★ 锁屏 / 控制中心播放卡片的诊断（仅 iOS）。
+  /// ★ 锁屏 / 控制中心 / 灵动岛「正在播放」面板的诊断（仅 iOS）。
   ///
-  /// 这条链路与灵动岛**无关**：卡片由 `MPNowPlayingInfoCenter` 驱动，
-  /// 系统自己画，不需要 ActivityKit 或 Widget 扩展。查「锁屏没有播放卡片」时
-  /// 看这一行就够了 —— 它直接把 nowPlayingInfo 是否为空、封面有没有、
-  /// 后台音频有没有声明都列出来了。
+  /// 面板由系统根据 `MPNowPlayingInfoCenter` + `MPRemoteCommandCenter` 自己画，
+  /// 不需要 ActivityKit，也不依赖 Widget 扩展。查「锁屏 / 控制中心没有播放面板」时
+  /// 看这一行就够了 —— nowPlayingInfo 是否为空、远程命令启了几项、封面有没有、
+  /// 后台音频有没有声明都在里面。
   ///
   /// 方法名 `mediaSession` 是 iOS 侧新增的扩展（上游 Android 没有这个能力，
   /// 不存在改名冲突的问题）。
@@ -109,18 +108,17 @@ class AppLogger {
     }
   }
 
-  /// ★ 灵动岛 / 桌面小组件的环境自检（仅 iOS）。
+  /// ★ 桌面小组件的环境自检（仅 iOS）。
   ///
-  /// 判读顺序写在原生侧（`CyShineNativePlugin.widgetStatus`）：
+  /// 判读信息写在原生侧（`CyShineNativePlugin.widgetStatus`）：
   ///   ① 扩展在不在包内 → 不在就是出包方式的问题（`flutter run` 的调试包
   ///      永远没有扩展，只有 `tool/build-ipa.sh` / CI 会塞进 PlugIns）；
-  ///   ② 系统「实时活动」开关 → 关着就永远不显示；
-  ///   ③ 有没有已发起的活动 → 0 个说明还没播过歌。
-  /// 三条都过了仍看不到灵动岛，才是「扩展没被系统加载」（侧载重签没给
-  /// `.appex` 单独签名）。
+  ///   ② 桌面上添加了几个小组件实例。
   ///
   /// ⚠ 桌面小组件的「实例数」只表示用户有没有把它加到桌面，
-  /// **不能**当成扩展加载与否的判据（曾经的误判就是这么来的）。
+  /// **不能**当成扩展加载与否的判据。
+  /// 系统「正在播放」面板（灵动岛 / 锁屏 / 控制中心）不依赖这个扩展，
+  /// 它的诊断看 `logIosMediaSession`。
   static Future<void> logIosWidgetStatus(String reason) async {
     if (!Platform.isIOS) return;
     try {
@@ -140,8 +138,6 @@ class AppLogger {
             '桌面实例=${data['widgetConfigCount'] ?? '?'}'
             '${onHomeScreen ? '' : '（0 只说明没加到桌面，不代表扩展坏了）'} '
             'kinds=$kinds '
-            '活动数=${data['activityCount'] ?? '?'} '
-            '实时活动开关=${data['liveActivitiesEnabled'] ?? '?'} '
             '| ${data['verdict'] ?? ''}',
       );
     } catch (error) {

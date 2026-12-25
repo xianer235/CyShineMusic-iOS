@@ -35,6 +35,9 @@ const playerAudioServiceConfig = AudioServiceConfig(
   notificationColor: Color(0xFF006A60),
   artDownscaleWidth: 512,
   artDownscaleHeight: 512,
+  // 系统播放控件（锁屏 / 控制中心 / 耳机线控 / 车机）的快退、快进间隔。
+  fastForwardInterval: Duration(seconds: 15),
+  rewindInterval: Duration(seconds: 15),
 );
 
 /// Upper bound for a single [PlayerAudioHandler.load] attempt.
@@ -752,9 +755,16 @@ class PlayerAudioHandler extends BaseAudioHandler with SeekHandler {
       androidCompactActionIndices: hasItem ? const [0, 1, 2] : null,
       systemActions: hasItem
           ? const {
+              // 进度条拖动。
               MediaAction.seek,
+              // 长按连续快退 / 快进（seekBackwardCommand / seekForwardCommand）。
               MediaAction.seekForward,
               MediaAction.seekBackward,
+              // 一键跳 15 秒（skipForwardCommand / skipBackwardCommand）：
+              // 耳机线控、锁屏 / 控制中心 / 车机的快退快进按钮走这条。
+              MediaAction.rewind,
+              MediaAction.fastForward,
+              // 系统播放面板的循环 / 随机按钮。
               MediaAction.setRepeatMode,
               MediaAction.setShuffleMode,
             }

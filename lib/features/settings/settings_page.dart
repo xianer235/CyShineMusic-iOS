@@ -302,19 +302,6 @@ class SettingsPage extends ConsumerWidget {
                                     .read(settingsProvider.notifier)
                                     .setAutoSaveOnPlay(value),
                               ),
-                            if (Platform.isIOS)
-                              SettingsSwitchAction(
-                                key: const ValueKey('live-activity-setting'),
-                                icon: Icons.notifications_active_outlined,
-                                title: '灵动岛播放卡片',
-                                subtitle: settings.liveActivityEnabled
-                                    ? '在灵动岛和锁屏显示 App 自绘卡片（上一首 / 播放 / 下一首 / 收藏 / 模式 / 队列）'
-                                    : '已关闭 · 灵动岛和锁屏使用系统自带的「正在播放」面板',
-                                value: settings.liveActivityEnabled,
-                                onChanged: (value) => ref
-                                    .read(settingsProvider.notifier)
-                                    .setLiveActivityEnabled(value),
-                              ),
                             SettingsSwitchAction(
                               key: const ValueKey(
                                 'allow-mix-with-others-setting',

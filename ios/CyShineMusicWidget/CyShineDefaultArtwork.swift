@@ -1,9 +1,9 @@
 // CyShineMusic 默认封面（占位图）。
 //
 // 什么时候用：曲目本来就没有封面、封面地址为空、下载/解码失败，或者上游给的
-// 是空白 / 全透明 / 纯黑的占位图（主 App 侧 CyShineLiveActivityBridge 的
-// isUsableArtwork 会判掉，不写入 App Group）。此时灵动岛、锁屏卡片、桌面
-// 小组件统一显示这一张设计好的默认封面，而不是让封面区域空着 / 变成黑块。
+// 是空白 / 全透明 / 纯黑的占位图（主 App 侧 CyShineNowPlayingBridge 的
+// isUsableArtwork 会判掉，不写入 App Group）。此时桌面小组件显示这一张
+// 设计好的默认封面，而不是让封面区域空着 / 变成黑块。
 //
 // 纯代码绘制（SwiftUI 渐变 + SF Symbol）：不依赖资源目录，手工组装的 .appex
 // 里也能稳定渲染 —— 之前手灌 Assets 的做法在 xcrun swiftc 的构建流程里不可用。

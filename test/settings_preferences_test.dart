@@ -37,7 +37,6 @@ void main() {
       expect(settings.batchDownloadQuality, OnlinePlaybackQuality.highest);
       expect(settings.showMiniLyrics, isTrue);
       expect(settings.allowMixWithOthers, isFalse);
-      expect(settings.liveActivityEnabled, isFalse);
       expect(settings.autoPlayOnStartup, isFalse);
       expect(settings.bluetoothLyricEnabled, isFalse);
       expect(settings.bluetoothFullLyricEnabled, isFalse);
@@ -66,22 +65,6 @@ void main() {
     expect(restored.themeSeed.toARGB32(), 0xFF123456);
     expect(restored.useDynamicColor, isTrue);
     expect(restored.onlinePlaybackQuality, OnlinePlaybackQuality.lossless);
-  });
-
-  test('live activity card switch defaults to off and persists', () async {
-    final prefs = await SharedPreferences.getInstance();
-    final container = _settingsContainer(prefs);
-    expect(container.read(settingsProvider).liveActivityEnabled, isFalse);
-
-    await container
-        .read(settingsProvider.notifier)
-        .setLiveActivityEnabled(true);
-    expect(container.read(settingsProvider).liveActivityEnabled, isTrue);
-    container.dispose();
-
-    final restored = _settingsContainer(prefs);
-    addTearDown(restored.dispose);
-    expect(restored.read(settingsProvider).liveActivityEnabled, isTrue);
   });
 
   test('color style persists and defaults to soft', () async {

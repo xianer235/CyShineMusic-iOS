@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 编译 Widget Extension（灵动岛实时活动 + 桌面小组件）并塞进 Runner.app/PlugIns/。
+# 编译 Widget Extension（桌面小组件）并塞进 Runner.app/PlugIns/。
 #
 # 为什么不用 Xcode 工程：Flutter 的 Runner.xcodeproj 是工具生成的，往里加一个
 # app-extension target 要改十几处 pbxproj（新 target + 依赖 + Embed App Extensions
@@ -34,8 +34,7 @@ SRC="$ROOT/ios/CyShineMusicWidget"
 BUILD="$ROOT/build/CyShineMusicWidget"
 
 NAME="CyShineMusicWidget"
-# 实时活动（ActivityKit）的最低版本，与 patch_xcodeproj.py 保持一致。
-# 16.2 而不是 16.1：Activity.request / update / end / ActivityContent 都是 16.2 起才有。
+# 与主 App 的部署目标保持一致（见 tool/patch_xcodeproj.py 的 DEPLOYMENT_TARGET）。
 MIN_IOS="16.2"
 
 if ! command -v xcrun >/dev/null 2>&1; then
@@ -44,8 +43,7 @@ if ! command -v xcrun >/dev/null 2>&1; then
 fi
 
 echo "[1/4] 检查源码"
-for f in CyShineActivityAttributes.swift CyShineDefaultArtwork.swift \
-         CyShineLiveActivityWidget.swift CyShineHomeWidget.swift \
+for f in CyShineDefaultArtwork.swift CyShineHomeWidget.swift \
          CyShineWidgetBundle.swift Info.plist; do
   [ -f "$SRC/$f" ] || { echo "[error] 缺少 $SRC/$f" >&2; exit 1; }
 done
@@ -60,11 +58,11 @@ echo "[2/4] 用 iphoneos SDK 编译 ($MIN_IOS+, arm64)"
 #   直接以 Swift @main 的 main 作入口时，扩展每次启动都在 ExtensionFoundation
 #   `_EXRunningExtension._shared` 初始化里被 `MainActor.assumeIsolated` 处的 brk #1 打死
 #   （iOS 27 / Swift 6.4，真机崩溃栈固定为 closure #1 -> assumeIsolated -> one-time init -> bootstrap），
-#   于是灵动岛、锁屏卡片、桌面小组件全部渲染不出来（系统能把活动创建出来，但 UI 是空的），
+#   于是桌面小组件全部渲染不出来（系统能把组件加载出来，但 UI 是空的），
 #   且每天都会堆大量 CyShineMusicWidget 崩溃日志。Xcode 构建扩展时走的是 NSExtensionMain 入口，
 #   Swift 入口只作为 __swift5_entry 里的入口点数据保留；手工 swiftc 必须自己补齐这两个链接参数，
 #   否则删掉任意一个都会复现上面的崩溃。
-#   参考：xtool issue #313 / PR #320（同款崩溃栈，iOS 27.1 实测保持 -e _NSExtensionMain + -u _main 后活动正常）。
+#   参考：xtool issue #313 / PR #320（同款崩溃栈，iOS 27.1 实测保持 -e _NSExtensionMain + -u _main 后扩展正常）。
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 xcrun --sdk iphoneos swiftc \
   -sdk "$SDK" \
@@ -75,13 +73,10 @@ xcrun --sdk iphoneos swiftc \
   -module-name "$NAME" \
   -framework SwiftUI \
   -framework WidgetKit \
-  -framework ActivityKit \
   -Xlinker -e -Xlinker _NSExtensionMain \
   -Xlinker -u -Xlinker _main \
   -o "$APPEX/$NAME" \
-  "$SRC/CyShineActivityAttributes.swift" \
   "$SRC/CyShineDefaultArtwork.swift" \
-  "$SRC/CyShineLiveActivityWidget.swift" \
   "$SRC/CyShineHomeWidget.swift" \
   "$SRC/CyShineWidgetBundle.swift"
 
@@ -97,11 +92,11 @@ cp "$SRC/Info.plist" "$APPEX/Info.plist"
 
 # 版本号与主 App 对齐（主 App 由 --build-name / --build-number 注入）。
 # 扩展与主 App 的 CFBundleVersion 必须一致，否则 iOS 会拒绝加载扩展，
-# 表现为「灵动岛怎么都不出现」而控制台只有一条很含糊的提示。
+# 表现为「桌面小组件不显示」而控制台只有一条很含糊的提示。
 #
 # ★ UIDeviceFamily：Xcode 在真正 build extension target 时会自动注入这个键，
 #   但这里是手工组装 .appex，没人会替我们补。**缺失时 iOS 可能直接不加载扩展**
-#   —— 桌面小组件搜不到、灵动岛不出现，而主 App 完全正常、一条报错都没有。
+#   —— 桌面小组件搜不到，而主 App 完全正常、一条报错都没有。
 #   已实测过我们 2.0.2 的包里 appex 就是缺这个键。
 #
 #   ⚠ Info.plist 里已经写死了 [1,2]，所以这里**只在缺失时补写**。
@@ -145,4 +140,4 @@ done
 /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" \
   "$APP_PATH/PlugIns/$NAME.appex/Info.plist" 2>/dev/null | sed 's/^/      NSExtensionPointIdentifier  /'
 echo
-echo "[done] 现在打出的 IPA 会带上灵动岛实时活动与桌面小组件"
+echo "[done] 现在打出的 IPA 会带上桌面小组件"

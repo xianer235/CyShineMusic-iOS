@@ -14,13 +14,11 @@
 // 无需改动（唯一例外见 storage_browser：iOS 沙盒没有全盘扫描，见下方说明）。
 
 import AVFoundation
-import ActivityKit
 import Flutter
 import Foundation
 import MediaPlayer
 import UIKit
 import UniformTypeIdentifiers
-import UserNotifications
 import WidgetKit
 
 @available(iOS 13.0, *)
@@ -617,17 +615,6 @@ final class CyShineIncomingAudio {
                                    binaryMessenger: messenger)
   }
 
-  /// 处理 `cyshinemusic://` 深链 —— 点击实时活动卡片 / 灵动岛按钮 / 桌面小组件时
-  /// 由 AppDelegate 与 SceneDelegate 调用。返回 true 表示已消费掉这个 URL。
-  static func handleAppURL(_ url: URL) -> Bool {
-    if #available(iOS 16.2, *) {
-      // 桥接尚未注册（冷启动极早）时它会先把 URL 存下来，等注册后解析，
-      // 不能因为 shared 为 nil 就把这次点击丢掉。
-      return CyShineLiveActivityBridge.enqueueIncomingURL(url)
-    }
-    return false
-  }
-
   func takePendingPath() -> String? {
     let path = pendingPath
     pendingPath = nil
@@ -859,32 +846,18 @@ final class CyShineAppTaskChannel {
     }
   }
 
-  /// 灵动岛 / 桌面小组件的环境自检，给 App 内「日志」页一条可判读的结论。
+  /// 桌面小组件的环境自检，给 App 内「日志」页一条可判读的结论。
   ///
   ///   ★ 这里**不能**拿 `WidgetCenter.getCurrentConfigurations` 是否为空来判断
   ///     「扩展有没有被加载」—— 它返回的是**已经加到桌面上的小组件实例**。
-  ///     一个都没加时它同样是空数组，扩展本身完全正常（上一版据此报
-  ///     「扩展未被系统加载⚠」，把人引去查签名，方向是错的）。
+  ///     一个都没加时它同样是空数组，扩展本身完全正常。
   ///
-  ///   真正能判读的是三件事：
+  ///   能判读的是两件事：
   ///     ① `.appex` 在不在包里 —— 不在就是出包流程的问题
   ///        （`flutter run` 的调试包永远没有扩展，只有 build-ipa.sh / CI 会塞进去）；
-  ///     ② 系统「实时活动」开关是不是关着；
-  ///     ③ `Activity.activities` 里有没有活动 —— 一个都没有说明还没播过歌。
-  ///   三条都过了、活动也发起了，灵动岛仍不出现，才是「扩展没被系统加载」
-  ///   （侧载重签没给 `.appex` 单独签名），那时才该去查签名。
-  /// 通知授权状态的文字版，只用于日志判读。
-  private static func describeNotification(_ status: UNAuthorizationStatus) -> String {
-    switch status {
-    case .authorized: return "已授权"
-    case .denied: return "被拒绝"
-    case .notDetermined: return "未询问"
-    case .provisional: return "临时授权"
-    case .ephemeral: return "临时(App Clip)"
-    @unknown default: return "未知"
-    }
-  }
-
+  ///     ② 桌面上有多少个小组件实例（只说明用户有没有加，不代表扩展坏了）。
+  ///   系统「正在播放」面板（灵动岛 / 锁屏 / 控制中心）不依赖这个扩展，
+  ///   它由 audio_service 写 MPNowPlayingInfoCenter 驱动，诊断看 `mediaSession`。
   private func widgetStatus(_ result: @escaping FlutterResult) {
     let app = Bundle.main
     let appId = app.bundleIdentifier ?? "?"
@@ -905,71 +878,41 @@ final class CyShineAppTaskChannel {
     } ?? false
     base["extensionIdentifier"] = appex.flatMap { Bundle(url: $0)?.bundleIdentifier } ?? "?"
 
-    if #available(iOS 16.2, *) {
-      base["liveActivitiesEnabled"] = ActivityAuthorizationInfo().areActivitiesEnabled
-      base["activityCount"] = Activity<CyShineActivityAttributes>.activities.count
-    } else {
-      base["liveActivitiesEnabled"] = false
-      base["activityCount"] = 0
-    }
-
-    // 通知授权要一起看：iOS 17 起「实时活动」开关挂在通知设置下面，
-    // 通知被拒时设置里根本没有「实时活动」这一项 —— 用户会以为 App 没适配。
-    UNUserNotificationCenter.current().getNotificationSettings { settings in
-      let notificationDenied = settings.authorizationStatus == .denied
-      let notificationText = Self.describeNotification(settings.authorizationStatus)
-
-      WidgetCenter.shared.getCurrentConfigurations { configs in
-        var out = base
-        var count = -1
-        switch configs {
-        case .success(let list):
-          count = list.count
-          out["widgetConfigCount"] = list.count
-          out["widgetKinds"] = list.map { $0.kind }
-          out["widgetOnHomeScreen"] = !list.isEmpty
-        case .failure(let error):
-          out["widgetConfigCount"] = -1
-          out["widgetOnHomeScreen"] = false
-          out["configError"] = "\(error)"
-        }
-
-        out["notification"] = notificationText
-        let onDisk = (out["extensionOnDisk"] as? Bool) ?? false
-        let enabled = (out["liveActivitiesEnabled"] as? Bool) ?? false
-        let activities = (out["activityCount"] as? Int) ?? 0
-        if !onDisk {
-          out["verdict"] =
-            "扩展不在包内：flutter run 的调试包永远没有扩展。用 build-ipa.sh 出包，"
-            + "侧载时（SideStore 会问怎么处理 App Extension）必须选"
-            + "「保留扩展 / Keep App Extensions」，选 Remove 就没有灵动岛"
-        } else if notificationDenied {
-          out["verdict"] =
-            "通知权限被拒 ⇒ iOS 17 起「实时活动」挂在通知授权上，设置里连开关都不会出现。"
-            + "去 设置 → 栖弦 → 通知 打开「允许通知」，再播一次即可"
-        } else if !enabled {
-          out["verdict"] =
-            "系统「实时活动」开关是关的（iOS 26 路径：设置 → Apps → 栖弦 → 实时活动）"
-        } else if activities == 0 {
-          out["verdict"] = "扩展在包内、开关也开着，但还没发起过活动（先播一首歌）"
-        } else {
-          out["verdict"] =
-            "活动已发起（\(activities) 个）却看不到灵动岛，只剩两种可能："
-            + "① 侧载重签没递归签 PlugIns/CyShineMusicWidget.appex"
-            + "（重装时选「保留扩展」）；"
-            + "② iOS 26 装完/覆盖安装后 chronod 没发现扩展，重启手机一次即可。"
-            + "桌面小组件实例数=\(count) 只说明有没有加到桌面，不代表扩展坏了"
-        }
-        DispatchQueue.main.async { result(out) }
+    WidgetCenter.shared.getCurrentConfigurations { configs in
+      var out = base
+      let count: Int
+      switch configs {
+      case .success(let list):
+        count = list.count
+        out["widgetConfigCount"] = list.count
+        out["widgetKinds"] = list.map { $0.kind }
+        out["widgetOnHomeScreen"] = !list.isEmpty
+      case .failure(let error):
+        count = -1
+        out["widgetConfigCount"] = -1
+        out["widgetOnHomeScreen"] = false
+        out["configError"] = "\(error)"
       }
+
+      let onDisk = (out["extensionOnDisk"] as? Bool) ?? false
+      if !onDisk {
+        out["verdict"] =
+          "扩展不在包内：flutter run 的调试包永远没有扩展。用 build-ipa.sh 出包，"
+          + "侧载时（SideStore 会问怎么处理 App Extension）选「保留扩展 / Keep App Extensions」"
+      } else if count > 0 {
+        out["verdict"] = "扩展在包内，桌面已有 \(count) 个小组件实例"
+      } else {
+        out["verdict"] = "扩展在包内，桌面上还没有添加小组件"
+      }
+      DispatchQueue.main.async { result(out) }
     }
   }
 
-  /// ★ 锁屏 / 控制中心播放卡片的诊断。
+  /// ★ 锁屏 / 控制中心 / 灵动岛「正在播放」面板的诊断。
   ///
-  ///   这条链路与灵动岛**完全无关** —— 它由 `audio_service` → `MPNowPlayingInfoCenter`
-  ///   驱动，系统自己画卡片，不需要 ActivityKit，也不需要 Widget 扩展。
-  ///   （趣听音乐的锁屏卡片就是这一套，它根本没做灵动岛。）
+  ///   这条链路**完全由系统原生机制**驱动：`audio_service` 写
+  ///   `MPNowPlayingInfoCenter` 并在 `MPRemoteCommandCenter` 注册远程命令，
+  ///   系统自己画面板与按钮，不依赖 ActivityKit，也不需要 Widget 扩展。
   ///
   ///   卡片出不来的常见原因按「最可能 → 最不可能」排：
   ///     1. 后台音频没被允许（`UIBackgroundModes` 缺 `audio`）
@@ -999,6 +942,8 @@ final class CyShineAppTaskChannel {
       commands.playCommand, commands.pauseCommand, commands.togglePlayPauseCommand,
       commands.nextTrackCommand, commands.previousTrackCommand,
       commands.changePlaybackPositionCommand,
+      commands.skipForwardCommand, commands.skipBackwardCommand,
+      commands.changeRepeatModeCommand, commands.changeShuffleModeCommand,
     ].filter(\.isEnabled).count
     parts.append("远程命令=\(enabledCommands)项" + (enabledCommands == 0 ? "⚠" : ""))
 

@@ -16,7 +16,7 @@ import 'core/storage/settings_store.dart';
 import 'features/offline/offline_lifecycle.dart';
 import 'features/offline/offline_store.dart';
 import 'features/player/player_audio_handler.dart';
-import 'features/player/live_activity_service.dart';
+import 'features/player/now_playing_service.dart';
 import 'features/player/music_home_widget_service.dart';
 
 Future<void> main() async {
@@ -64,9 +64,9 @@ Future<void> main() async {
   // The media-service engine can start without an Activity or a rendered
   // frame. Install widget controls before runApp, using the same providers.
   await container.read(musicHomeWidgetProvider).initialize();
-  // iOS 的灵动岛 / 锁屏实时活动：与桌面小组件同理，尽早建立通道监听，
-  // 免得从锁屏直接点播放时错过第一次状态变化。
-  await container.read(liveActivityProvider).initialize();
+  // iOS 的系统「正在播放」维护（资格兜底 + 队列位置）与桌面小组件数据：
+  // 与桌面小组件同理，尽早建立通道监听，免得从锁屏 / 耳机直接点播放时错过第一次状态变化。
+  await container.read(nowPlayingProvider).initialize();
   // 离线索引与磁盘对账：系统清理/用户手动删除后，不要把「已离线」留在界面上。
   unawaited(container.read(offlineStoreProvider.notifier).reconcile());
   // 下载队列跟随前后台：iOS 切后台会挂起网络，继续跑只会把剩下的任务排成失败。
