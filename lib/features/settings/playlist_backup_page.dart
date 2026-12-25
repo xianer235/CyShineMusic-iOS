@@ -6,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../core/gateway/gateway_client.dart';
+import '../../core/gateway/gateway_identity.dart';
 import '../../core/gateway/gateway_models.dart';
+import '../../core/sync/favorites_backup_controller.dart';
 import '../../core/sync/playlist_backup_controller.dart';
 import '../../core/sync/playlist_mirror_controller.dart';
 import '../../core/ui/app_toast.dart';
@@ -133,10 +135,18 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
     final scheme = Theme.of(context).colorScheme;
     final value = ref.watch(playlistBackupControllerProvider);
     final backup = value.valueOrNull;
+    final favoritesBackup = ref
+        .watch(favoritesBackupControllerProvider)
+        .valueOrNull;
     final mirror = ref.watch(playlistMirrorControllerProvider).valueOrNull;
     final gatewayReady = ref.watch(gatewayClientProvider) != null;
+    final identity = ref.watch(gatewayIdentityProvider).valueOrNull;
+    // 身份未知（老网关 / 读取中）按有权限处理；游客没有对应能力时收掉入口。
+    final canBackup = identity == null || identity.canBackup;
+    final canWriteLibrary = identity == null || identity.canLibraryWrite;
     final busy = _manualBusy || (backup?.busy ?? false);
     final backupError = _friendlyError(backup?.errorMessage);
+    final favoritesError = _friendlyError(favoritesBackup?.errorMessage);
 
     return Scaffold(
       body: CustomScrollView(
@@ -164,122 +174,178 @@ class _PlaylistBackupPageState extends ConsumerState<PlaylistBackupPage> {
                     children: [
                       const _DifferenceCard(),
                       const SizedBox(height: 16),
-                      SettingsCard(
-                        title: '备份（换手机用）',
-                        children: [
-                          SettingsSwitchAction(
-                            key: const ValueKey('playlist-backup-toggle'),
-                            icon: Icons.backup_outlined,
-                            title: '自动备份',
-                            subtitle: gatewayReady
-                                ? _backupSubtitle(backup)
-                                : '先在上面的「音乐网关」里填地址和令牌',
-                            value: backup?.enabled ?? false,
-                            onChanged: (next) {
-                              if (next && !gatewayReady) {
-                                showAppToast(
-                                  context,
-                                  '先在上面的「音乐网关」里填地址和令牌',
-                                  type: AppToastType.error,
-                                );
-                                return;
-                              }
-                              ref
-                                  .read(
-                                    playlistBackupControllerProvider.notifier,
-                                  )
-                                  .setEnabled(next);
-                            },
-                          ),
-                          SettingsAction(
-                            key: const ValueKey('playlist-backup-sync-now'),
-                            icon: Icons.upload_rounded,
-                            title: busy ? '正在备份…' : '现在备份一次',
-                            subtitle: '手机和服务器上各留一份，都有的歌单取新的那版',
-                            trailing: Symbols.upload,
-                            onTap: () {
-                              if (busy) return;
-                              if (!gatewayReady) {
-                                showAppToast(
-                                  context,
-                                  '先在上面的「音乐网关」里填地址和令牌',
-                                  type: AppToastType.error,
-                                );
-                                return;
-                              }
-                              _syncNow();
-                            },
-                          ),
-                          if (backupError.isNotEmpty)
-                            _ProblemAction(
-                              key: const ValueKey('playlist-backup-error'),
-                              title: '上次备份没成功',
-                              detail: backupError,
+                      if (!canBackup)
+                        _NoticeCard(
+                          text:
+                              '当前身份是「${identity.displayLabel}」，'
+                              '没有云备份权限。让主人在网关管理页 /admin 打开'
+                              '「个人云备份」，或改用主人令牌。',
+                        ),
+                      if (!canBackup) const SizedBox(height: 16),
+                      if (canBackup)
+                        SettingsCard(
+                          title: '备份（换手机用）',
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                              child: Text(
+                                _spaceLabel(identity),
+                                style: TextStyle(
+                                  color: scheme.onSurfaceVariant,
+                                  fontSize: 12,
+                                  height: 1.45,
+                                ),
+                              ),
                             ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      SettingsCard(
-                        title: '同步到电脑端（music-dl）',
-                        children: [
-                          SettingsSwitchAction(
-                            key: const ValueKey('playlist-mirror-toggle'),
-                            icon: Icons.desktop_windows_outlined,
-                            title: '把歌单也放到电脑上',
-                            subtitle: !gatewayReady
-                                ? '先在上面的「音乐网关」里填地址和令牌'
-                                : mirror?.needsGatewayUpgrade == true
-                                ? '网关版本偏旧，升级到 v0.6.0 以上才能写歌单'
-                                : _mirrorSubtitle(mirror),
-                            value: mirror?.enabled ?? false,
-                            onChanged: (next) {
-                              if (next && !gatewayReady) {
-                                showAppToast(
-                                  context,
-                                  '先在上面的「音乐网关」里填地址和令牌',
-                                  type: AppToastType.error,
-                                );
-                                return;
-                              }
-                              ref
-                                  .read(
-                                    playlistMirrorControllerProvider.notifier,
-                                  )
-                                  .setEnabled(next);
-                            },
-                          ),
-                          SettingsAction(
-                            key: const ValueKey('playlist-mirror-sync-now'),
-                            icon: Icons.sync_rounded,
-                            title: _mirrorBusy || (mirror?.busy ?? false)
-                                ? '正在同步…'
-                                : '现在同步一次',
-                            subtitle: '只放能在线播放的歌；手机里的本地文件不跟着走',
-                            trailing: Symbols.sync,
-                            onTap: () {
-                              if (_mirrorBusy || mirror?.busy == true) return;
-                              if (!gatewayReady || mirror?.enabled != true) {
-                                showAppToast(
-                                  context,
-                                  !gatewayReady
-                                      ? '先在上面的「音乐网关」里填地址和令牌'
-                                      : '先打开「把歌单也放到电脑上」',
-                                  type: AppToastType.error,
-                                );
-                                return;
-                              }
-                              _mirrorNow();
-                            },
-                          ),
-                          if (mirror?.errorMessage != null)
-                            _ProblemAction(
-                              key: const ValueKey('playlist-mirror-error'),
-                              title: '上次同步没成功',
-                              detail: _friendlyError(mirror?.errorMessage),
+                            SettingsSwitchAction(
+                              key: const ValueKey('playlist-backup-toggle'),
+                              icon: Icons.backup_outlined,
+                              title: '自动备份',
+                              subtitle: gatewayReady
+                                  ? _backupSubtitle(backup)
+                                  : '先在上面的「音乐网关」里填地址和令牌',
+                              value: backup?.enabled ?? false,
+                              onChanged: (next) {
+                                if (next && !gatewayReady) {
+                                  showAppToast(
+                                    context,
+                                    '先在上面的「音乐网关」里填地址和令牌',
+                                    type: AppToastType.error,
+                                  );
+                                  return;
+                                }
+                                ref
+                                    .read(
+                                      playlistBackupControllerProvider.notifier,
+                                    )
+                                    .setEnabled(next);
+                              },
                             ),
-                        ],
-                      ),
+                            SettingsAction(
+                              key: const ValueKey('playlist-backup-sync-now'),
+                              icon: Icons.upload_rounded,
+                              title: busy ? '正在备份…' : '现在备份一次',
+                              subtitle: '手机和服务器上各留一份，都有的歌单取新的那版',
+                              trailing: Symbols.upload,
+                              onTap: () {
+                                if (busy) return;
+                                if (!gatewayReady) {
+                                  showAppToast(
+                                    context,
+                                    '先在上面的「音乐网关」里填地址和令牌',
+                                    type: AppToastType.error,
+                                  );
+                                  return;
+                                }
+                                _syncNow();
+                              },
+                            ),
+                            if (backupError.isNotEmpty)
+                              _ProblemAction(
+                                key: const ValueKey('playlist-backup-error'),
+                                title: '上次备份没成功',
+                                detail: backupError,
+                              ),
+                            SettingsSwitchAction(
+                              key: const ValueKey(
+                                'favorites-backup-toggle',
+                              ),
+                              icon: Icons.favorite_border_rounded,
+                              title: '收藏歌曲自动备份',
+                              subtitle: gatewayReady
+                                  ? _favoritesBackupSubtitle(favoritesBackup)
+                                  : '先在上面的「音乐网关」里填地址和令牌',
+                              value: favoritesBackup?.enabled ?? true,
+                              onChanged: (next) {
+                                if (!gatewayReady) {
+                                  showAppToast(
+                                    context,
+                                    '先在上面的「音乐网关」里填地址和令牌',
+                                    type: AppToastType.error,
+                                  );
+                                  return;
+                                }
+                                ref
+                                    .read(
+                                      favoritesBackupControllerProvider
+                                          .notifier,
+                                    )
+                                    .setEnabled(next);
+                              },
+                            ),
+                            if (favoritesError.isNotEmpty)
+                              _ProblemAction(
+                                key: const ValueKey(
+                                  'favorites-backup-error',
+                                ),
+                                title: '收藏备份没成功',
+                                detail: favoritesError,
+                              ),
+                          ],
+                        ),
                       const SizedBox(height: 16),
+                      if (canWriteLibrary)
+                        SettingsCard(
+                          title: '同步到电脑端（music-dl）',
+                          children: [
+                            SettingsSwitchAction(
+                              key: const ValueKey('playlist-mirror-toggle'),
+                              icon: Icons.desktop_windows_outlined,
+                              title: '把歌单也放到电脑上',
+                              subtitle: !gatewayReady
+                                  ? '先在上面的「音乐网关」里填地址和令牌'
+                                  : mirror?.needsGatewayUpgrade == true
+                                  ? '网关版本偏旧，升级到 v0.6.0 以上才能写歌单'
+                                  : _mirrorSubtitle(mirror),
+                              value: mirror?.enabled ?? false,
+                              onChanged: (next) {
+                                if (next && !gatewayReady) {
+                                  showAppToast(
+                                    context,
+                                    '先在上面的「音乐网关」里填地址和令牌',
+                                    type: AppToastType.error,
+                                  );
+                                  return;
+                                }
+                                ref
+                                    .read(
+                                      playlistMirrorControllerProvider.notifier,
+                                    )
+                                    .setEnabled(next);
+                              },
+                            ),
+                            SettingsAction(
+                              key: const ValueKey('playlist-mirror-sync-now'),
+                              icon: Icons.sync_rounded,
+                              title: _mirrorBusy || (mirror?.busy ?? false)
+                                  ? '正在同步…'
+                                  : '现在同步一次',
+                              subtitle: '只放能在线播放的歌；手机里的本地文件不跟着走',
+                              trailing: Symbols.sync,
+                              onTap: () {
+                                if (_mirrorBusy || mirror?.busy == true) return;
+                                if (!gatewayReady || mirror?.enabled != true) {
+                                  showAppToast(
+                                    context,
+                                    !gatewayReady
+                                        ? '先在上面的「音乐网关」里填地址和令牌'
+                                        : '先打开「把歌单也放到电脑上」',
+                                    type: AppToastType.error,
+                                  );
+                                  return;
+                                }
+                                _mirrorNow();
+                              },
+                            ),
+                            if (mirror?.errorMessage != null)
+                              _ProblemAction(
+                                key: const ValueKey('playlist-mirror-error'),
+                                title: '上次同步没成功',
+                                detail: _friendlyError(mirror?.errorMessage),
+                              ),
+                          ],
+                        ),
+                      if (canWriteLibrary) const SizedBox(height: 16),
                       SettingsCard(
                         title: '备份存在哪',
                         children: [
@@ -490,6 +556,20 @@ volumes:
     return text;
   }
 
+  String _spaceLabel(GatewayIdentity? identity) {
+    if (identity == null) return '云备份到服务器上你自己的空间，互相看不到。';
+    if (identity.isOwner) return '云备份到主人的空间，其他游客看不到。';
+    return '云备份到你的空间（${identity.name}），别人看不到。';
+  }
+
+  String _favoritesBackupSubtitle(FavoritesBackupState? backup) {
+    if (backup == null) return '准备中…';
+    if (!backup.enabled) return '关闭中：收藏只在这台手机上';
+    final last = backup.lastSyncedAt?.toLocal();
+    if (last == null) return '已开启，还没有传过';
+    return '已开启 · 上次备份 ${_stamp(last)}';
+  }
+
   String _backupSubtitle(PlaylistBackupState? backup) {
     if (backup == null) return '准备中…';
     if (!backup.enabled) return '关闭中：歌单只在这台手机上';
@@ -510,6 +590,42 @@ volumes:
     String two(int number) => number.toString().padLeft(2, '0');
     return '${value.month}-${two(value.day)} '
         '${two(value.hour)}:${two(value.minute)}';
+  }
+}
+
+/// 身份缺少云备份能力时的提示卡。
+class _NoticeCard extends StatelessWidget {
+  const _NoticeCard({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      decoration: BoxDecoration(
+        color: scheme.tertiaryContainer.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.info_outline_rounded, size: 18, color: scheme.tertiary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                color: scheme.onSurface,
+                fontSize: 12.5,
+                height: 1.45,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 

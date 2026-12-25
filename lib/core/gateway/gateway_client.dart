@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/dio_factory.dart';
 import '../storage/settings_store.dart';
 import 'gateway_config.dart';
+import 'gateway_identity.dart';
 import 'gateway_models.dart';
 import 'track_probe.dart';
 
@@ -19,6 +20,12 @@ enum GatewayErrorKind {
 
   /// 401：令牌不对。
   unauthorized,
+
+  /// 403：已登录，但这个接口只限主人（例如用户管理）。
+  forbidden,
+
+  /// 403：当前身份缺少某项能力，`requiredCapability` 说明缺的是哪项。
+  forbiddenCapability,
 
   /// 404：网关版本过旧（接口不存在），或地址指到了别的服务。
   notFound,
@@ -42,6 +49,8 @@ class GatewayException implements Exception {
     this.message, {
     this.statusCode,
     this.requestId,
+    this.code,
+    this.requiredCapability,
   });
 
   final GatewayErrorKind kind;
@@ -50,6 +59,12 @@ class GatewayException implements Exception {
 
   /// 网关为每个请求生成的 id，排查时拿它去 NAS 日志里搜最快。
   final String? requestId;
+
+  /// 网关错误体里的 `code`（如 `forbidden_capability`），老网关可能没有。
+  final String? code;
+
+  /// `forbidden_capability` 时缺的那项能力名（如 `library-write`）。
+  final String? requiredCapability;
 
   /// 直接展示给用户的一句话，必要时带排查提示。
   String get displayMessage {
@@ -65,10 +80,19 @@ class GatewayClient {
   GatewayClient(
     this.config, {
     NetworkAdapterMode adapterMode = NetworkAdapterMode.system,
+    this.onUnauthorized,
+    this.onCapabilityDenied,
   }) : _dio = _buildDio(config, adapterMode);
 
   final GatewayConfig config;
   final Dio _dio;
+
+  /// 401 时的回调：用来清掉身份缓存，界面下次按未认出处理。
+  final void Function()? onUnauthorized;
+
+  /// 403 `forbidden_capability` 时的回调：用来刷新 `/api/me` 缓存，
+  /// 让界面把已失效的入口收掉。
+  final void Function()? onCapabilityDenied;
 
   String get baseUrl => config.baseUrl;
 
@@ -88,6 +112,15 @@ class GatewayClient {
   Future<GatewayHealth> health() async {
     final json = await _getJson('/healthz');
     return GatewayHealth.fromJson(json);
+  }
+
+  /// 当前令牌的身份与可用能力（`/api/me`）。
+  ///
+  /// 老网关没有这个接口会抛 [GatewayErrorKind.notFound]，调用方按主人
+  /// 全部能力处理。不返回令牌本身。
+  Future<GatewayIdentity> me() async {
+    final json = await _getJson('/api/me');
+    return GatewayIdentity.fromJson(json);
   }
 
   Future<NasTrackPage> libraryTracks({
@@ -670,11 +703,7 @@ class GatewayClient {
     final status = response.statusCode ?? 0;
     final body = response.data;
     if (status == 401) {
-      throw const GatewayException(
-        GatewayErrorKind.unauthorized,
-        '令牌不正确，请到设置里重新填写网关令牌',
-        statusCode: 401,
-      );
+      throw _unauthorized('令牌不正确，请到设置里重新填写网关令牌');
     }
     if (status == 409) {
       final current = _mapOrNull(body)?['current'];
@@ -767,11 +796,7 @@ class GatewayClient {
     final status = response.statusCode ?? 0;
     final data = response.data;
     if (status == 401) {
-      throw const GatewayException(
-        GatewayErrorKind.unauthorized,
-        '令牌不正确',
-        statusCode: 401,
-      );
+      throw _unauthorized('令牌不正确');
     }
     if (status == 404) {
       throw const GatewayException(
@@ -808,11 +833,7 @@ class GatewayClient {
     final status = response.statusCode ?? 0;
     final data = response.data;
     if (status == 401) {
-      throw const GatewayException(
-        GatewayErrorKind.unauthorized,
-        '令牌不正确',
-        statusCode: 401,
-      );
+      throw _unauthorized('令牌不正确');
     }
     if (status == 404) {
       throw const GatewayException(
@@ -852,11 +873,7 @@ class GatewayClient {
     }
     final status = response.statusCode ?? 0;
     if (status == 401) {
-      throw const GatewayException(
-        GatewayErrorKind.unauthorized,
-        '令牌不正确，请到设置里重新填写网关令牌',
-        statusCode: 401,
-      );
+      throw _unauthorized('令牌不正确，请到设置里重新填写网关令牌');
     }
     if (status == 404) {
       throw GatewayException(
@@ -902,11 +919,7 @@ class GatewayClient {
     final data = response.data;
 
     if (status == 401) {
-      throw const GatewayException(
-        GatewayErrorKind.unauthorized,
-        '令牌不正确，请到设置里重新填写网关令牌',
-        statusCode: 401,
-      );
+      throw _unauthorized('令牌不正确，请到设置里重新填写网关令牌');
     }
     if (status == 404) {
       throw const GatewayException(
@@ -956,11 +969,7 @@ class GatewayClient {
     final data = response.data;
 
     if (status == 401) {
-      throw const GatewayException(
-        GatewayErrorKind.unauthorized,
-        '令牌不正确，请到设置里重新填写网关令牌',
-        statusCode: 401,
-      );
+      throw _unauthorized('令牌不正确，请到设置里重新填写网关令牌');
     }
     if (status == 404) {
       throw const GatewayException(
@@ -981,15 +990,75 @@ class GatewayClient {
     );
   }
 
+  /// 令牌失效（401）：先通知外部清掉身份缓存，再抛出。
+  GatewayException _unauthorized(String message) {
+    onUnauthorized?.call();
+    return GatewayException(
+      GatewayErrorKind.unauthorized,
+      message,
+      statusCode: 401,
+    );
+  }
+
   GatewayException _mapErrorBody(int status, Object? data) {
+    return mapGatewayErrorBody(
+      status,
+      data,
+      onCapabilityDenied: onCapabilityDenied,
+    );
+  }
+
+  /// 把网关的 JSON 错误体翻译成 [GatewayException]。
+  ///
+  /// 公开成静态方法是为了测试能直接喂错误体，不用起 HTTP 服务。
+  static GatewayException mapGatewayErrorBody(
+    int status,
+    Object? data, {
+    void Function()? onCapabilityDenied,
+  }) {
     String? message;
+    String? hint;
     String? requestId;
+    String? code;
+    String? requiredCapability;
     if (data is Map) {
       final error = data['error'];
       if (error is Map) {
         message = (error['message'] as String?)?.trim();
+        hint = (error['hint'] as String?)?.trim();
         requestId = (error['requestId'] as String?)?.trim();
+        code = (error['code'] as String?)?.trim();
+        requiredCapability =
+            (error['requiredCapability'] as String?)?.trim();
       }
+    }
+    if (code == 'forbidden_capability') {
+      // 主人刚在管理页收掉了这项能力：通知外部重新拉一次 /api/me，
+      // 界面据此把对应入口收掉，免得用户反复点一个永远失败的按钮。
+      onCapabilityDenied?.call();
+      final text = message == null || message.isEmpty
+          ? '当前身份没有这项权限'
+          : message;
+      return GatewayException(
+        GatewayErrorKind.forbiddenCapability,
+        hint == null || hint.isEmpty ? text : '$text（$hint）',
+        statusCode: status,
+        requestId: requestId,
+        code: code,
+        requiredCapability: requiredCapability,
+      );
+    }
+    if (code == 'forbidden') {
+      final text = message == null || message.isEmpty
+          ? '只有主人令牌可以执行这个操作'
+          : message;
+      return GatewayException(
+        GatewayErrorKind.forbidden,
+        hint == null || hint.isEmpty ? text : '$text（$hint）',
+        statusCode: status,
+        requestId: requestId,
+        code: code,
+      );
     }
     if (message == null || message.isEmpty) {
       message = '网关返回 $status';
@@ -999,6 +1068,8 @@ class GatewayClient {
       message,
       statusCode: status,
       requestId: requestId,
+      code: code,
+      requiredCapability: requiredCapability,
     );
   }
 
@@ -1096,7 +1167,22 @@ final gatewayClientProvider = Provider<GatewayClient?>((ref) {
   final adapterMode = ref.watch(
     settingsProvider.select((settings) => settings.networkAdapterMode),
   );
-  final client = GatewayClient(config, adapterMode: adapterMode);
+  // 权限被收回（403 forbidden_capability）或令牌被重置（401）时，
+  // 身份缓存必须作废，否则界面会一直显示已经失效的入口。
+  void invalidateIdentity() {
+    try {
+      ref.invalidate(gatewayIdentityProvider);
+    } on StateError {
+      // provider 已销毁（配置刚被清空）：没有缓存可清。
+    }
+  }
+
+  final client = GatewayClient(
+    config,
+    adapterMode: adapterMode,
+    onUnauthorized: invalidateIdentity,
+    onCapabilityDenied: invalidateIdentity,
+  );
   ref.onDispose(client.close);
   return client;
 });

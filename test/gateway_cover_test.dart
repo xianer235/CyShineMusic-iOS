@@ -26,7 +26,7 @@ void main() {
 
       expect(
         signedCoverUrl(_client(), path),
-        '$_baseUrl$path&tk=3Xdp_PYUDAzl8VUGrkbU1a0Xw8xDOpS2ae635YutB0I',
+        '$_baseUrl$path&tk=3Xdp_PYUDAzl8VUGrkbU1a0Xw8xDOpS2ae635YutB0I&tk=9eueHDAXpg2ZY7iA3WPialmA9y-7zx37ha-TeKse2e8',
       );
     });
 
@@ -35,7 +35,7 @@ void main() {
 
       expect(
         signedCoverUrl(_client(), path),
-        '$_baseUrl$path&tk=q-s-9T2pLGAd3HdYcWM5pxT3ILwzb2Fw0E_94v1ZuRY',
+        '$_baseUrl$path&tk=q-s-9T2pLGAd3HdYcWM5pxT3ILwzb2Fw0E_94v1ZuRY&tk=HUu8Kf0TWUtdB3Eskxi2j2PJL3yLBQ0RpzYXLc9RNSg',
       );
     });
 
@@ -46,9 +46,12 @@ void main() {
       const encodedAsPlus =
           '/api/cover?url=https%3A%2F%2Fimg.example.com%2Fa+b.jpg';
 
-      final expectedTk = 'M9sVloKs_dbxBFxvJNYU_xfnH102wXj2czR1dSwWTfs';
-      expect(signedCoverUrl(_client(), encodedAsPercent), endsWith(expectedTk));
-      expect(signedCoverUrl(_client(), encodedAsPlus), endsWith(expectedTk));
+      // 旧签名在前（兼容老网关 q.Get 取值），新指纹签名在后。
+      final expectedTks =
+          'tk=M9sVloKs_dbxBFxvJNYU_xfnH102wXj2czR1dSwWTfs'
+          '&tk=M2_cl-MT3rdRDHkZSlrEQBTyUDk3OJwrzxH5NALut6I';
+      expect(signedCoverUrl(_client(), encodedAsPercent), endsWith(expectedTks));
+      expect(signedCoverUrl(_client(), encodedAsPlus), endsWith(expectedTks));
     });
 
     test('没配置网关时返回 null', () {

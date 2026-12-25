@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/music_info.dart';
 import '../services/app_logger.dart';
 import 'gateway_client.dart';
+import 'gateway_identity.dart';
 import 'gateway_models.dart';
 import 'nas_library_index.dart';
 
@@ -23,6 +24,11 @@ class NasLibraryController extends AsyncNotifier<NasLibraryIndex?> {
     // 配置变化（换地址/换令牌）时重建，索引跟着作废。
     final client = ref.watch(gatewayClientProvider);
     if (client == null) return null;
+    // 没有「看服务器库」能力时不去拉整库，避免 403 反复刷日志。
+    final identity = await ref.watch(gatewayIdentityProvider.future);
+    if (identity != null && !identity.has(GatewayCapability.libraryRead)) {
+      return null;
+    }
     return _fetch(client);
   }
 

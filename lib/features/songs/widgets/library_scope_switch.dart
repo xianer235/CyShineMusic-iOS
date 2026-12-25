@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/gateway/gateway_identity.dart';
+import '../../../core/gateway/gateway_models.dart';
 import '../../../theme/app_motion.dart';
 
 /// 歌曲页顶部的库范围切换：本机 / NAS 库 / 离线。
@@ -10,7 +13,7 @@ import '../../../theme/app_motion.dart';
 /// 切换走路由，各自页面的滚动位置与状态都保留。
 enum LibraryScope { local, nas, offline }
 
-class LibraryScopeSwitch extends StatelessWidget {
+class LibraryScopeSwitch extends ConsumerWidget {
   const LibraryScopeSwitch({super.key, required this.active});
 
   final LibraryScope active;
@@ -22,8 +25,15 @@ class LibraryScopeSwitch extends StatelessWidget {
   ];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
+    // 没有「看服务器库」能力的身份不显示服务器库这一格（游客默认有，
+    // 主人可以单独收掉；老网关/读取中按有权限处理）。
+    final showNas = ref.gatewayCan(GatewayCapability.libraryRead);
+    final segments = [
+      for (final segment in _segments)
+        if (showNas || segment.$1 != LibraryScope.nas) segment,
+    ];
     return Container(
       key: const ValueKey('library-scope-switch'),
       height: 38,
@@ -34,7 +44,7 @@ class LibraryScopeSwitch extends StatelessWidget {
       ),
       child: Row(
         children: [
-          for (final (scope, label, icon) in _segments)
+          for (final (scope, label, icon) in segments)
             Expanded(
               child: _ScopeTab(
                 scope: scope,

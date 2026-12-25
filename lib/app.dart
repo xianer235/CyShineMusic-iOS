@@ -15,6 +15,7 @@ import 'package:material_color_utilities/material_color_utilities.dart';
 import 'core/services/app_logger.dart';
 import 'core/services/permission_service.dart';
 import 'core/storage/settings_store.dart';
+import 'core/sync/favorites_backup_controller.dart';
 import 'core/sync/playlist_backup_controller.dart';
 import 'core/sync/webdav_sync_controller.dart';
 import 'core/ui/app_toast.dart';
@@ -105,6 +106,9 @@ class _CyShineMusicAppState extends ConsumerState<CyShineMusicApp>
         ref.read(musicSourceControllerProvider.notifier).checkAllForUpdates(),
       );
       ref.read(webDavSyncControllerProvider);
+      // 歌单与收藏云备份：进 App 就开始（不只等用户打开设置页才同步）。
+      ref.read(playlistBackupControllerProvider);
+      ref.read(favoritesBackupControllerProvider);
       ref.read(playerControllerProvider.notifier);
       if (Platform.isAndroid) ref.read(musicHomeWidgetSyncProvider);
       if (Platform.isIOS) ref.read(liveActivitySyncProvider);
@@ -134,6 +138,9 @@ class _CyShineMusicAppState extends ConsumerState<CyShineMusicApp>
     unawaited(ref.read(webDavSyncControllerProvider.notifier).onAppResumed());
     unawaited(
       ref.read(playlistBackupControllerProvider.notifier).onAppResumed(),
+    );
+    unawaited(
+      ref.read(favoritesBackupControllerProvider.notifier).onAppResumed(),
     );
   }
 

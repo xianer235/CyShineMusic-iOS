@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../features/playlists/playlist_models.dart';
 import '../../features/playlists/playlist_store.dart';
 import '../gateway/gateway_client.dart';
+import '../gateway/gateway_identity.dart';
 import '../gateway/gateway_models.dart';
 import '../gateway/gateway_track_mapper.dart';
 import '../models/music_info.dart';
@@ -79,17 +80,27 @@ class PlaylistMirrorController extends AsyncNotifier<PlaylistMirrorState> {
   bool _ready = false;
   bool _busy = false;
 
+  /// 当前身份能不能写 music-dl 集合（`library-write`）。镜像属于写服务器，
+  /// 没有这项能力的人在控制器里强制停用 —— 该功能默认开启且改歌单自动同步，
+  /// 只藏设置开关挡不住自动请求。
+  bool _canWrite = true;
+
   @override
   Future<PlaylistMirrorState> build() async {
     _preferences = ref.read(sharedPreferencesProvider);
     ref.onDispose(() => _timer?.cancel());
     ref.listen<List<LocalPlaylist>>(localPlaylistsProvider, (_, _) {
       if (!_ready) return;
+      if (!_canWrite) return;
       _timer?.cancel();
       _timer = Timer(_debounce, () => unawaited(syncNow()));
     });
 
-    final enabled = _preferences.getBool(_prefsEnabled) ?? true;
+    // 身份解析出来（或权限被改）时重建：没有 library-write 就强制停用。
+    final identity = ref.watch(gatewayIdentityProvider).valueOrNull;
+    _canWrite = identity == null || identity.has(GatewayCapability.libraryWrite);
+    final prefEnabled = _preferences.getBool(_prefsEnabled) ?? true;
+    final enabled = prefEnabled && _canWrite;
     Timer.run(() => unawaited(_initialize()));
     return PlaylistMirrorState(
       enabled: enabled,
@@ -110,20 +121,32 @@ class PlaylistMirrorController extends AsyncNotifier<PlaylistMirrorState> {
   Future<void> setEnabled(bool value) async {
     await _preferences.setBool(_prefsEnabled, value);
     final current = state.valueOrNull ?? await future;
+    final effective = value && _canWrite;
     state = AsyncData(
       current.copyWith(
-        enabled: value,
-        phase: value ? PlaylistMirrorPhase.idle : PlaylistMirrorPhase.disabled,
+        enabled: effective,
+        phase: effective
+            ? PlaylistMirrorPhase.idle
+            : PlaylistMirrorPhase.disabled,
         clearError: true,
         needsGatewayUpgrade: false,
       ),
     );
-    if (value) await syncNow();
+    if (effective) await syncNow();
   }
 
   /// `silent=true` 时不把错误抛给调用方（自动同步不该弹提示）。
   Future<void> syncNow({bool silent = true}) async {
     if (_busy) return;
+    if (!_canWrite) {
+      if (!silent) {
+        throw const GatewayException(
+          GatewayErrorKind.forbiddenCapability,
+          '当前身份不能写服务器库，无法把歌单同步到 music-dl',
+        );
+      }
+      return;
+    }
     final current = state.valueOrNull;
     if (current == null || !current.enabled) {
       if (!silent) {

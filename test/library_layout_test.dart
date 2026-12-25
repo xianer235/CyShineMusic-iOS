@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:cy_shine_music/features/songs/songs_toolbar_state.dart';
@@ -164,7 +165,11 @@ void main() {
 
   testWidgets('三个页签等宽渲染，选中态跟着 active 走', (tester) async {
     for (final active in LibraryScope.values) {
-      await tester.pumpWidget(wrap(LibraryScopeSwitch(active: active)));
+      // 页签里的「服务器库」按网关身份能力决定是否显示，需要 ProviderScope；
+      // 没配网关时身份为 null，按「有权限」处理，三段都显示。
+      await tester.pumpWidget(
+        ProviderScope(child: wrap(LibraryScopeSwitch(active: active))),
+      );
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);

@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/gateway/gateway_client.dart';
 import '../../core/gateway/gateway_cover.dart';
 import '../../core/gateway/gateway_config.dart';
+import '../../core/gateway/gateway_identity.dart';
 import '../../core/gateway/gateway_models.dart';
 import '../../core/gateway/gateway_track_mapper.dart';
 import '../../core/models/enums.dart';
@@ -219,6 +220,11 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
   Future<void> _bootstrap() async {
     final config = await ref.read(gatewayConfigProvider.future);
     if (!mounted || !config.isConfigured) return;
+    // 身份还没回来时先等一等：缺少「看服务器库」能力时不必发注定 403 的请求，
+    // 页面直接由 build 里的提示卡接管。
+    final identity = await ref.read(gatewayIdentityProvider.future);
+    if (!mounted) return;
+    if (identity != null && !identity.canLibraryRead) return;
     await _load();
   }
 
@@ -443,6 +449,16 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
   Future<void> _triggerReindex() async {
     final client = ref.read(gatewayClientProvider);
     if (client == null || _reindexing) return;
+    final canWrite =
+        ref.read(gatewayIdentityProvider).valueOrNull?.canLibraryWrite ?? true;
+    if (!canWrite) {
+      showAppToast(
+        context,
+        '当前身份没有重新扫描服务器库的权限',
+        type: AppToastType.warning,
+      );
+      return;
+    }
     setState(() => _reindexing = true);
     try {
       await client.refreshLibrary();
@@ -463,6 +479,8 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
   Future<void> _load() async {
     final client = ref.read(gatewayClientProvider);
     if (client == null) return;
+    final identity = ref.read(gatewayIdentityProvider).valueOrNull;
+    if (identity != null && !identity.canLibraryRead) return;
     final request = ++_loadRequest;
     final query = _effectiveQuery;
     final previousTotal = _total;
@@ -735,6 +753,11 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
       playerControllerProvider.select((state) => state.track?.id),
     );
     final nasPlaying = _isNasPlayerTrackId(currentId);
+    final identity = ref.watch(gatewayIdentityProvider).valueOrNull;
+    // 没有「写服务器库」能力（游客 / 全站只读）时不显示删除与重新扫描，
+    // 并在视图切换旁标出「只读」。
+    final canWriteLibrary = identity == null || identity.canLibraryWrite;
+    final readOnly = identity != null && !identity.canLibraryWrite;
 
     if (config == null) {
       if (configAsync.hasError) {
@@ -753,6 +776,18 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
         icon: Icons.lan_outlined,
         title: '还没有连接网关',
         message: '服务器库通过网关读取。填好网关地址和令牌，这里就会列出你存进服务器库的歌。',
+        actionLabel: '去设置网关',
+        onAction: () => context.go('/settings/gateway'),
+      );
+    }
+
+    if (identity != null && !identity.canLibraryRead) {
+      return GatewayNoticeCard(
+        icon: Icons.lock_outline_rounded,
+        title: '当前身份看不到服务器库',
+        message:
+            '当前身份是「${identity.displayLabel}」，没有「看服务器库」的权限。'
+            '让主人在网关管理页 /admin 打开，或改用主人令牌。',
         actionLabel: '去设置网关',
         onAction: () => context.go('/settings/gateway'),
       );
@@ -777,12 +812,13 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
               icon: Icons.my_location_rounded,
               onSelected: () => unawaited(_locateFromMenu()),
             ),
-          LibraryMenuEntry(
-            label: _reindexing ? '正在重新扫描' : '重新扫描曲库',
-            icon: Icons.refresh_rounded,
-            busy: _reindexing,
-            onSelected: () => unawaited(_triggerReindex()),
-          ),
+          if (canWriteLibrary)
+            LibraryMenuEntry(
+              label: _reindexing ? '正在重新扫描' : '重新扫描曲库',
+              icon: Icons.refresh_rounded,
+              busy: _reindexing,
+              onSelected: () => unawaited(_triggerReindex()),
+            ),
           LibraryMenuEntry(
             label: '同步到手机',
             icon: Icons.sync_rounded,
@@ -813,7 +849,11 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
               onClear: _clearSearch,
             ),
           ),
-        _ViewChips(view: _view, onChanged: _switchView),
+        _ViewChips(
+          view: _view,
+          onChanged: _switchView,
+          readOnly: readOnly,
+        ),
         // 「开始听」放在筛选之下、列表之上，三个视图位置一致。
         if (showTracks)
           Padding(
@@ -1027,10 +1067,17 @@ class _NasLibraryPageState extends ConsumerState<NasLibraryPage> {
 /// 页面级切换（等宽分段），这里只是「换一种看法」——两级必须视觉分层，
 /// 以前两枚分段控件上下紧挨着，是最刺眼的一处不统一。
 class _ViewChips extends StatelessWidget {
-  const _ViewChips({required this.view, required this.onChanged});
+  const _ViewChips({
+    required this.view,
+    required this.onChanged,
+    this.readOnly = false,
+  });
 
   final _NasView view;
   final ValueChanged<_NasView> onChanged;
+
+  /// 当前身份只能看不能改（游客 / 全站只读）时在右侧标出「只读」。
+  final bool readOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -1082,7 +1129,38 @@ class _ViewChips extends StatelessWidget {
           chip(_NasView.all, '全部'),
           chip(_NasView.artist, '按歌手'),
           chip(_NasView.album, '按专辑'),
+          if (readOnly) ...[
+            const Spacer(),
+            const _ReadOnlyBadge(),
+          ],
         ],
+      ),
+    );
+  }
+}
+
+/// 「只读」标签：服务器库当前身份不能写（存歌、删除、重新扫描）。
+class _ReadOnlyBadge extends StatelessWidget {
+  const _ReadOnlyBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: const ValueKey('nas-read-only-badge'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: scheme.tertiaryContainer.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        '只读',
+        style: TextStyle(
+          fontSize: 11,
+          height: 1.1,
+          fontWeight: FontWeight.w600,
+          color: scheme.onTertiaryContainer,
+        ),
       ),
     );
   }
@@ -1222,6 +1300,9 @@ class _NasTrackRow extends ConsumerWidget {
     final favorited =
         favorite != null && ref.read(favoriteIdsProvider).contains(favorite.id);
     final player = ref.read(playerControllerProvider.notifier);
+    // 删除服务器上的文件属于写服务器库；游客看不到这一项。
+    final canWrite =
+        ref.read(gatewayIdentityProvider).valueOrNull?.canLibraryWrite ?? true;
 
     await showSongActionsSheet(
       context,
@@ -1253,7 +1334,9 @@ class _NasTrackRow extends ConsumerWidget {
       onSelectMultiple: onEnterSelection,
       removeLabel: '从服务器库删除',
       removeHint: '删除磁盘上的文件，不可恢复',
-      onRemove: () => unawaited(_deleteFromNas(context, ref)),
+      onRemove: canWrite
+          ? () => unawaited(_deleteFromNas(context, ref))
+          : null,
     );
   }
 

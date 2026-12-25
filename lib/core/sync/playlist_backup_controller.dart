@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../features/playlists/playlist_models.dart';
 import '../../features/playlists/playlist_store.dart';
 import '../gateway/gateway_client.dart';
+import '../gateway/gateway_identity.dart';
 import '../gateway/gateway_models.dart';
 import '../storage/settings_store.dart';
 import 'playlist_backup_merge.dart';
@@ -96,11 +97,18 @@ class PlaylistBackupController extends AsyncNotifier<PlaylistBackupState> {
     );
   }
 
+  /// 当前身份有没有云备份能力；身份未知（老网关 / 读取中）按有权限处理。
+  bool get _canBackup {
+    final identity = ref.read(gatewayIdentityProvider).valueOrNull;
+    return identity == null || identity.has(GatewayCapability.backup);
+  }
+
   Future<void> _initialize() async {
     _ready = true;
     final current = state.valueOrNull;
     if (current == null || !current.enabled) return;
     if (ref.read(gatewayClientProvider) == null) return;
+    if (!_canBackup) return;
     await _sync(silent: true);
   }
 
@@ -128,6 +136,7 @@ class PlaylistBackupController extends AsyncNotifier<PlaylistBackupState> {
   Future<void> onAppResumed() async {
     final current = state.valueOrNull;
     if (current?.enabled != true || current!.busy) return;
+    if (!_canBackup) return;
     await _sync(silent: true);
   }
 
@@ -145,6 +154,7 @@ class PlaylistBackupController extends AsyncNotifier<PlaylistBackupState> {
     }
     // 合并写回本地也会触发这里，别再弹一次上传。
     if (_applying || !_ready) return;
+    if (!_canBackup) return;
     _scheduleUpload();
   }
 
@@ -166,6 +176,15 @@ class PlaylistBackupController extends AsyncNotifier<PlaylistBackupState> {
     if (_busy) return;
     final current = state.valueOrNull;
     if (current == null || !current.enabled) return;
+    if (!_canBackup) {
+      if (!silent) {
+        throw const GatewayException(
+          GatewayErrorKind.forbiddenCapability,
+          '当前身份没有云备份权限，请让主人在管理页打开',
+        );
+      }
+      return;
+    }
     final client = ref.read(gatewayClientProvider);
     if (client == null) {
       if (!silent) {

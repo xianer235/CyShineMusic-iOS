@@ -827,3 +827,126 @@ class GatewayCollectionPage {
     return (total + pageSize - 1) ~/ pageSize;
   }
 }
+
+/// 网关能力名。必须与网关 `internal/auth/caps.go` 保持一致。
+///
+/// 能力比「角色」更准确：同样是游客，主人可以只给他听歌，也可以允许他
+/// 往服务器库存歌。界面按能力决定入口显隐，`role` 只用来称呼身份。
+abstract final class GatewayCapability {
+  static const String read = 'read';
+  static const String libraryRead = 'library-read';
+  static const String backup = 'backup';
+  static const String libraryWrite = 'library-write';
+  static const String account = 'account';
+  static const String ops = 'ops';
+
+  static const List<String> all = <String>[
+    read,
+    libraryRead,
+    backup,
+    libraryWrite,
+    account,
+    ops,
+  ];
+
+  static String label(String capability) {
+    return switch (capability) {
+      read => '听歌与浏览',
+      libraryRead => '看服务器库',
+      backup => '个人云备份',
+      libraryWrite => '写服务器库',
+      account => '平台账号歌单',
+      ops => '运维自检',
+      _ => capability,
+    };
+  }
+}
+
+/// `/api/me` 返回的当前身份与可用能力。
+///
+/// 老网关没有这个接口：调用方按 [ownerAll] 处理，现有部署不受影响。
+/// `capabilities` 是网关已经扣掉全局只读开关后的实际集合。
+class GatewayIdentity {
+  const GatewayIdentity({
+    required this.name,
+    required this.role,
+    required this.capabilities,
+    required this.serverReadOnly,
+  });
+
+  final String name;
+
+  /// `owner` 或 `guest`；只用于称呼，权限判断一律看 [capabilities]。
+  final String role;
+
+  final Set<String> capabilities;
+
+  /// 服务器开了全站只读总开关：所有人的 `library-write` 都失效，
+  /// 界面用它解释为什么不能存歌。
+  final bool serverReadOnly;
+
+  bool get isOwner => role == 'owner';
+
+  bool has(String capability) => capabilities.contains(capability);
+
+  bool get canRead => has(GatewayCapability.read);
+  bool get canLibraryRead => has(GatewayCapability.libraryRead);
+  bool get canBackup => has(GatewayCapability.backup);
+  bool get canLibraryWrite => has(GatewayCapability.libraryWrite);
+  bool get canAccount => has(GatewayCapability.account);
+  bool get canOps => has(GatewayCapability.ops);
+
+  /// 称呼，例如「主人」「游客 xiaoming」。
+  String get displayLabel => isOwner ? '主人' : '游客 $name';
+
+  /// 身份卡副标题：按实际能力用人话列出来。
+  String get summary {
+    if (isOwner && GatewayCapability.all.every(has)) return '全部权限';
+    final parts = <String>[
+      if (canRead) '听歌、下载到手机',
+      if (canLibraryRead) '看服务器库',
+      if (canBackup) '云备份自己的歌单和收藏',
+      if (canLibraryWrite) '把歌曲存到服务器库',
+      if (canAccount) '看平台账号歌单',
+      if (canOps) '运行解析自检',
+    ];
+    final text = parts.isEmpty ? '没有可用权限' : parts.join('；');
+    if (!canLibraryWrite) return '$text；不能把歌曲存到服务器库';
+    return text;
+  }
+
+  /// 老网关（没有 `/api/me`）当作主人全部能力。
+  static const GatewayIdentity ownerAll = GatewayIdentity(
+    name: 'owner',
+    role: 'owner',
+    capabilities: {
+      GatewayCapability.read,
+      GatewayCapability.libraryRead,
+      GatewayCapability.backup,
+      GatewayCapability.libraryWrite,
+      GatewayCapability.account,
+      GatewayCapability.ops,
+    },
+    serverReadOnly: false,
+  );
+
+  factory GatewayIdentity.fromJson(Map<String, dynamic> json) {
+    final raw = json['capabilities'];
+    final caps = <String>{};
+    if (raw is List) {
+      for (final item in raw) {
+        if (item is String && item.trim().isNotEmpty) {
+          caps.add(item.trim());
+        }
+      }
+    }
+    return GatewayIdentity(
+      name: ((json['name'] as String?) ?? '').trim().isEmpty
+          ? 'owner'
+          : (json['name'] as String).trim(),
+      role: ((json['role'] as String?) ?? 'guest').trim(),
+      capabilities: Set<String>.unmodifiable(caps),
+      serverReadOnly: json['serverReadOnly'] == true,
+    );
+  }
+}

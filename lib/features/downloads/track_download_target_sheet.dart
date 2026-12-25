@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/gateway/gateway_client.dart';
+import '../../core/gateway/gateway_identity.dart';
+import '../../core/gateway/gateway_models.dart';
 import '../../core/gateway/gateway_track_mapper.dart';
 import '../../core/gateway/nas_library_controller.dart';
 import '../../core/models/music_info.dart';
@@ -25,7 +27,11 @@ Future<void> showTrackDownloadTargetSheet(
 }) async {
   final client = ref.read(gatewayClientProvider);
   // NAS 曲目和本地文件没有平台身份，没有可提交给上游的 id。
-  final canSaveToNas = client != null && music.source.isPlatform;
+  // 当前身份没有「写服务器库」能力（游客或全站只读）时，不弹二选一，
+  // 直接进手机音质选择 —— 下载到手机只要求「听歌与浏览」能力。
+  final canWriteLibrary = ref.gatewayCan(GatewayCapability.libraryWrite);
+  final canSaveToNas =
+      client != null && canWriteLibrary && music.source.isPlatform;
   final inNasLibrary =
       canSaveToNas &&
       (ref.read(nasLibraryProvider).valueOrNull?.containsMusic(music) ?? false);

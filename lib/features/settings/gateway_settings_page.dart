@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/gateway/gateway_client.dart';
 import '../../core/gateway/gateway_config.dart';
+import '../../core/gateway/gateway_identity.dart';
 import '../../core/gateway/gateway_models.dart';
 import '../../core/ui/app_toast.dart';
 
@@ -29,6 +30,7 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
   bool _testing = false;
   bool _saving = false;
   GatewayHealth? _health;
+  GatewayIdentity? _probeIdentity;
   String? _probeError;
 
   /// 探测结果对应的明确指引，避免用户只看到一句英文。
@@ -157,15 +159,18 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
     setState(() {
       _testing = true;
       _health = null;
+      _probeIdentity = null;
       _probeError = null;
       _probeHint = null;
     });
 
     try {
       final health = await probeGateway(draft);
+      final identity = await probeGatewayIdentity(draft);
       if (!mounted) return;
       setState(() {
         _health = health;
+        _probeIdentity = identity;
         _testing = false;
         _probeHint = _hintFor(health);
       });
@@ -175,7 +180,7 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
         _probeError = error.displayMessage;
         _probeHint = switch (error.kind) {
           GatewayErrorKind.unauthorized =>
-            '令牌不对。到服务器的 compose 里核对 GATEWAY_TOKEN，注意别带空格。',
+            '令牌不对。核对是否填错，或请主人在网关管理页 /admin 重置；主人令牌就是 compose 里的 GATEWAY_TOKEN，注意别带空格。',
           GatewayErrorKind.notFound =>
             '网址指到了别的服务，或者网关镜像太旧。先确认地址填的是网关（不是 music-dl）。',
           GatewayErrorKind.network => '连不上。检查域名是否解析、隧道是否在线，以及手机当前网络。',
@@ -217,6 +222,14 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
       await ref
           .read(gatewayConfigProvider.notifier)
           .save(GatewayConfig(baseUrl: normalized, token: token));
+      // 换了地址/令牌，重新认一次身份（游客 / 主人 / 各项能力）。
+      ref.invalidate(gatewayIdentityProvider);
+      GatewayIdentity? identity;
+      try {
+        identity = await ref.read(gatewayIdentityProvider.future);
+      } catch (_) {
+        identity = null;
+      }
       if (!mounted) return;
       _urlController.text = normalized;
       setState(() {
@@ -227,7 +240,11 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
         _selfCheck = null;
         _selfCheckError = null;
       });
-      showAppToast(context, '已保存', type: AppToastType.success);
+      showAppToast(
+        context,
+        identity == null ? '已保存' : '已连接，身份：${identity.displayLabel}',
+        type: AppToastType.success,
+      );
     } on Object catch (error) {
       if (!mounted) return;
       setState(() => _saving = false);
@@ -242,6 +259,7 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
       _urlController.clear();
       _tokenController.clear();
       _health = null;
+      _probeIdentity = null;
       _probeError = null;
       _probeHint = null;
       _about = null;
@@ -272,12 +290,15 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
     final scheme = theme.colorScheme;
     final saved = ref.watch(gatewayConfigProvider).valueOrNull;
     final configured = saved?.isConfigured ?? false;
+    final identity = ref.watch(gatewayIdentityProvider).valueOrNull;
+    // 老网关没有 /api/me（identity 为 null）时保留解析自检入口。
+    final canSelfCheck = identity == null || identity.canOps;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [
         Text(
-          '服务器库和播放都经由这个网关。地址填网关本身，不是 music-dl；令牌就是 compose 里的 GATEWAY_TOKEN。',
+          '服务器库和播放都经由这个网关。地址填网关本身，不是 music-dl；令牌由服务器主人提供（主人自己的令牌就是 compose 里的 GATEWAY_TOKEN）。',
           style: theme.textTheme.bodyMedium?.copyWith(
             color: scheme.onSurfaceVariant,
             height: 1.55,
@@ -302,7 +323,7 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
           enableSuggestions: false,
           decoration: InputDecoration(
             labelText: '访问令牌',
-            hintText: 'GATEWAY_TOKEN',
+            hintText: '主人令牌或主人分给你的游客令牌',
             suffixIcon: IconButton(
               tooltip: _obscureToken ? '显示' : '隐藏',
               onPressed: () => setState(() => _obscureToken = !_obscureToken),
@@ -342,7 +363,12 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
         ),
         if (_health != null || _probeError != null) ...[
           const SizedBox(height: 18),
-          _ResultCard(health: _health, error: _probeError, hint: _probeHint),
+          _ResultCard(
+            health: _health,
+            identity: _probeIdentity,
+            error: _probeError,
+            hint: _probeHint,
+          ),
         ],
         if (configured) ...[
           const SizedBox(height: 20),
@@ -366,15 +392,21 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
               TextButton(onPressed: _clear, child: const Text('清除')),
             ],
           ),
-          const SizedBox(height: 26),
-          _SectionHeader(title: '解析自检', theme: theme),
-          const SizedBox(height: 8),
-          _SelfCheckCard(
-            running: _selfCheckRunning,
-            result: _selfCheck,
-            error: _selfCheckError,
-            onRun: _runSelfCheck,
-          ),
+          if (identity != null) ...[
+            const SizedBox(height: 18),
+            _IdentityCard(identity: identity, baseUrl: saved.baseUrl, theme: theme),
+          ],
+          if (canSelfCheck) ...[
+            const SizedBox(height: 26),
+            _SectionHeader(title: '解析自检', theme: theme),
+            const SizedBox(height: 8),
+            _SelfCheckCard(
+              running: _selfCheckRunning,
+              result: _selfCheck,
+              error: _selfCheckError,
+              onRun: _runSelfCheck,
+            ),
+          ],
           const SizedBox(height: 26),
           _SectionHeader(title: '关于', theme: theme),
           const SizedBox(height: 8),
@@ -388,6 +420,97 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// 身份卡：一眼看出当前令牌是主人还是游客、能用什么。
+///
+/// 游客默认只能听歌、下载到手机和云备份自己的歌单收藏，不能把歌曲存到
+/// 服务器库。把这些写在设置页最显眼处，比等用户点了存库才报 403 好得多。
+class _IdentityCard extends StatelessWidget {
+  const _IdentityCard({
+    required this.identity,
+    required this.baseUrl,
+    required this.theme,
+  });
+
+  final GatewayIdentity identity;
+  final String baseUrl;
+  final ThemeData theme;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = theme.colorScheme;
+    final guest = !identity.isOwner;
+    final tone = identity.serverReadOnly ? scheme.tertiary : scheme.primary;
+    return Container(
+      key: const ValueKey('gateway-identity-card'),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: tone.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: tone.withValues(alpha: 0.28)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                guest
+                    ? Icons.person_outline_rounded
+                    : Icons.verified_user_outlined,
+                size: 20,
+                color: tone,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '已连接 · ${identity.displayLabel}',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
+              if (identity.serverReadOnly)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tone.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '服务器只读模式',
+                    style: theme.textTheme.labelSmall?.copyWith(color: tone),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            identity.summary,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.5,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            guest
+                ? '令牌由主人在网关管理页生成；权限调整后这里会自动更新。'
+                : '浏览器打开 $baseUrl/admin 可添加游客、配置每人的权限。',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.45,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -699,9 +822,11 @@ class _ResultCard extends StatelessWidget {
     required this.health,
     required this.error,
     required this.hint,
+    this.identity,
   });
 
   final GatewayHealth? health;
+  final GatewayIdentity? identity;
   final String? error;
   final String? hint;
 
@@ -751,6 +876,11 @@ class _ResultCard extends StatelessWidget {
           if (error != null) ...[
             const SizedBox(height: 8),
             Text(error!, style: theme.textTheme.bodySmall),
+          ],
+          if (identity != null) ...[
+            const SizedBox(height: 10),
+            _row(theme, '身份', identity!.displayLabel),
+            _row(theme, '权限', identity!.summary),
           ],
           if (health != null) ...[
             const SizedBox(height: 10),

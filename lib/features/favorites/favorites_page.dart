@@ -10,6 +10,7 @@ import '../../core/gateway/gateway_cover.dart';
 import '../../core/storage/favorite_store.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/app_toast.dart';
+import '../downloads/track_download_target_sheet.dart';
 import '../player/player_controller.dart';
 import '../player/queue_item.dart';
 import '../playlists/playlist_browser_sheet.dart';
@@ -294,6 +295,13 @@ class _FavoritesListState extends ConsumerState<_FavoritesList> {
       onFavorite: () => unawaited(
         ref.read(favoritesProvider.notifier).toggle(track),
       ),
+      // 收藏里也要能直接下载到手机：有网关且身份能写库时弹「服务器库 /
+      // 手机」二选一，游客或只读时直接进手机音质选择。
+      onDownloadToPhone: track.music == null
+          ? null
+          : () => unawaited(
+              showTrackDownloadTargetSheet(context, ref, track.music!),
+            ),
       onSelectMultiple: () => _enterSelection(track.id),
     );
   }

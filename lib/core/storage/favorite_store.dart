@@ -133,6 +133,15 @@ class FavoriteStore {
     }
   }
 
+  /// 用合并后的结果整体替换本地收藏（云备份拉回用）。
+  ///
+  /// 与 [toggle] 不同：这里是「覆盖成合并后的那份」，顺序由调用方决定。
+  Future<bool> replaceAll(Iterable<FavoriteTrack> tracks) =>
+      _write(tracks.toList(growable: false));
+
+  /// 当前所有收藏（同步读，供备份控制器判断哪些被删了）。
+  List<FavoriteTrack> current() => _read();
+
   List<FavoriteTrack> _read() {
     final raw = _prefs.getString(_kFavoritesKey);
     if (raw == null || raw.trim().isEmpty) return const <FavoriteTrack>[];
@@ -186,6 +195,12 @@ class FavoriteNotifier extends AsyncNotifier<List<FavoriteTrack>> {
   }
 
   Future<void> refresh() async {
+    state = AsyncData(await _store.all());
+  }
+
+  /// 云备份合并后写回本地：与服务器合并的结果立刻生效。
+  Future<void> applyFromBackup(List<FavoriteTrack> tracks) async {
+    await _store.replaceAll(tracks);
     state = AsyncData(await _store.all());
   }
 

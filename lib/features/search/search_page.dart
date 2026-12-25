@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api/music_api.dart';
 import '../../core/gateway/gateway_client.dart';
 import '../../core/gateway/gateway_cover.dart';
+import '../../core/gateway/gateway_identity.dart';
 import '../../core/gateway/gateway_models.dart';
 import '../../core/gateway/gateway_track_mapper.dart';
 import '../../core/models/search_category.dart';
@@ -1095,6 +1096,8 @@ class _CollectionResultsAreaState
     }
 
     final client = ref.watch(gatewayClientProvider);
+    // 整张存到服务器库需要「写服务器库」能力；没有时卡片右上角不出按钮。
+    final canWriteLibrary = ref.gatewayCan(GatewayCapability.libraryWrite);
     return CustomScrollView(
       key: PageStorageKey<String>('search-${_state.category.code}-scroll'),
       controller: widget.scrollController,
@@ -1162,7 +1165,9 @@ class _CollectionResultsAreaState
                 coverHeaders: client?.imageHeaders,
                 subtitle: _collectionSubtitle(item),
                 onTap: () => _openCollection(context, item),
-                onDownload: () => _downloadCollection(item),
+                onDownload: canWriteLibrary
+                    ? () => _downloadCollection(item)
+                    : null,
                 downloading: _downloading.contains(itemKey),
                 downloaded: _downloaded.contains(itemKey),
               );
@@ -1178,6 +1183,12 @@ class _CollectionResultsAreaState
     final client = ref.read(gatewayClientProvider);
     if (client == null) {
       showAppToast(context, '还没配置音乐网关', type: AppToastType.warning);
+      return;
+    }
+    final canWrite =
+        ref.read(gatewayIdentityProvider).valueOrNull?.canLibraryWrite ?? true;
+    if (!canWrite) {
+      showAppToast(context, '当前身份没有把歌曲存到服务器库的权限', type: AppToastType.warning);
       return;
     }
     final itemKey = '${item.source}:${item.id}';

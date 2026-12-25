@@ -90,7 +90,7 @@ class GatewayTrackTile extends StatelessWidget {
     required this.playing,
     required this.saving,
     required this.onTap,
-    required this.onSave,
+    this.onSave,
     this.indexLabel,
     this.selectionMode = false,
     this.selected = false,
@@ -105,7 +105,10 @@ class GatewayTrackTile extends StatelessWidget {
   final bool playing;
   final bool saving;
   final VoidCallback onTap;
-  final VoidCallback onSave;
+
+  /// 点右侧「存到服务器库」。当前身份没有写库能力时由调用方传 null，
+  /// 按钮整颗不渲染。
+  final VoidCallback? onSave;
   final VoidCallback? onLongPress;
 
   /// 行尾「更多」：打开单层操作菜单（播放 / 存到 NAS / 存歌队列）。
@@ -237,20 +240,21 @@ class GatewayTrackTile extends StatelessWidget {
                     onPressed: onMore,
                     icon: const Icon(Icons.more_horiz_rounded, size: 21),
                   ),
-                IconButton(
-                  tooltip: '存到服务器库',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: saving ? null : onSave,
-                  icon: saving
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(
-                          Icons.download_for_offline_outlined,
-                          size: 21,
-                        ),
-                ),
+                if (onSave != null)
+                  IconButton(
+                    tooltip: '存到服务器库',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: saving ? null : onSave,
+                    icon: saving
+                        ? const SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(
+                            Icons.download_for_offline_outlined,
+                            size: 21,
+                          ),
+                  ),
               ],
             ],
           ),

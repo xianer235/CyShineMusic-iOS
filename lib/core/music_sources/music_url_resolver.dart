@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../gateway/gateway_client.dart';
+import '../gateway/gateway_identity.dart';
+import '../gateway/gateway_models.dart';
 import '../models/enums.dart';
 import '../models/music_info.dart';
 import '../models/music_url.dart';
@@ -274,8 +276,11 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
           duration: _durationSeconds(music.interval),
           extra: _playExtra(music),
           // 「边听边存」的开关在 App 设置里，跟着这次点播一起告诉网关；
-          // 网关不再有全局强制入库的环境变量。
-          autoSave: _ref.read(settingsProvider).autoSaveOnPlay,
+          // 网关不再有全局强制入库的环境变量。当前身份没有「写服务器库」
+          // 能力时（游客 / 全站只读）直接不传，网关即使收到也会忽略。
+          autoSave:
+              _ref.read(settingsProvider).autoSaveOnPlay &&
+              _ref.gatewayCan(GatewayCapability.libraryWrite),
         );
         // 用自己配置的地址 + 相对路径，绕开反代 X-Forwarded-Proto 漏配。
         uri = info.path.isNotEmpty ? '${client.baseUrl}${info.path}' : info.url;

@@ -8,6 +8,7 @@ import '../../core/api/music_api.dart';
 import '../../core/api/music_backend.dart';
 import '../shell/shell_bottom_area.dart';
 import '../../core/gateway/gateway_client.dart';
+import '../../core/gateway/gateway_identity.dart';
 import '../../core/gateway/gateway_models.dart';
 import '../../core/gateway/gateway_track_mapper.dart';
 import '../../core/gateway/nas_library_controller.dart';
@@ -487,6 +488,13 @@ class _OnlinePlaylistDetailPageState
     // NAS 库索引：标记「已在 NAS」，并让「存到 NAS」跳过重复曲目。
     // 没配网关时为 null，界面照旧。
     final nasIndex = ref.watch(nasLibraryProvider).valueOrNull;
+    // 没有「写服务器库」能力（游客 / 全站只读）时不显示「全部存入服务器库」。
+    final canWriteLibrary =
+        ref
+            .watch(gatewayIdentityProvider)
+            .valueOrNull
+            ?.has(GatewayCapability.libraryWrite) ??
+        true;
     _maybeProbeTracks(playlist);
 
     final artworkProvider = networkPlaylistArtworkProvider(
@@ -534,7 +542,9 @@ class _OnlinePlaylistDetailPageState
               // 始终传（哪怕曲目还没到），否则加载完成后多出一个按钮，
               // 会把「播放全部/收藏」挤走 —— 头部在加载前后必须保持稳定。
               // 空歌单时方法内部会直接返回，按钮靠 loading/saveAllBusy 置灰。
-              onSaveAll: () => _saveAllToNas(playlist),
+              onSaveAll: canWriteLibrary
+                  ? () => _saveAllToNas(playlist)
+                  : null,
               saveAllBusy: _batchBusy,
               saving: _saving,
               removingFavorite: _removingFavorite,
@@ -733,6 +743,12 @@ class _OnlinePlaylistDetailPageState
   Widget _buildSelectionBar(PlaylistInfo playlist) {
     final scheme = Theme.of(context).colorScheme;
     final hasGateway = ref.watch(gatewayClientProvider) != null;
+    final canWriteLibrary =
+        ref
+            .watch(gatewayIdentityProvider)
+            .valueOrNull
+            ?.has(GatewayCapability.libraryWrite) ??
+        true;
     final count = _selected.length;
     final allSelected = _allTracksSelected(playlist);
     final nasIndex = ref.watch(nasLibraryProvider).valueOrNull;
@@ -779,7 +795,7 @@ class _OnlinePlaylistDetailPageState
               ),
               Row(
                 children: [
-                  if (hasGateway) ...[
+                  if (hasGateway && canWriteLibrary) ...[
                     Expanded(
                       child: FilledButton.tonalIcon(
                         key: const ValueKey('online-playlist-save-nas'),
@@ -834,6 +850,12 @@ class _OnlinePlaylistDetailPageState
     final favorites = ref.read(favoritesProvider).valueOrNull ?? const [];
     final favorited = favorites.any((item) => item.id == music.id);
     final playing = ref.read(playerControllerProvider.notifier);
+    final canWriteLibrary =
+        ref
+            .read(gatewayIdentityProvider)
+            .valueOrNull
+            ?.has(GatewayCapability.libraryWrite) ??
+        true;
 
     await showSongActionsSheet(
       context,
@@ -875,7 +897,9 @@ class _OnlinePlaylistDetailPageState
         }());
       },
       onAddToPlaylist: () => unawaited(_addTrackToPlaylist(music)),
-      onSaveToServer: () => unawaited(_enqueueToNas([music])),
+      onSaveToServer: canWriteLibrary
+          ? () => unawaited(_enqueueToNas([music]))
+          : null,
       onDownloadToPhone: () => unawaited(_downloadTrackToPhone(music)),
       onSelectMultiple: () => _enterSelection(music),
     );
@@ -1118,7 +1142,7 @@ class _OnlinePlaylistTrackTileState
   }
 }
 
-class _DetailLoading extends StatelessWidget {
+class _DetailLoading extends ConsumerWidget {
   const _DetailLoading({
     required this.summary,
     required this.source,
@@ -1134,7 +1158,9 @@ class _DetailLoading extends StatelessWidget {
   final bool carPadModeEnabled;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    // 骨架要与真实头部按钮数量一致：没有写库能力时不保留存库按钮的位置。
+    final canWriteLibrary = ref.gatewayCan(GatewayCapability.libraryWrite);
     final item = summary;
     final artworkProvider = networkPlaylistArtworkProvider(
       item?.coverUrl,
@@ -1195,10 +1221,10 @@ class _DetailLoading extends StatelessWidget {
                       metadata: metadata,
                       description: item?.description,
                       descriptionLoading: descriptionLoading,
-                      actions: const PlaylistDetailActions(
+                      actions: PlaylistDetailActions(
                         loading: true,
-                        onSaveAll: _noop,
-                        padding: EdgeInsets.only(top: 4),
+                        onSaveAll: canWriteLibrary ? _noop : null,
+                        padding: const EdgeInsets.only(top: 4),
                       ),
                     ),
                     right: CustomScrollView(
@@ -1240,12 +1266,13 @@ class _DetailLoading extends StatelessWidget {
                           descriptionLoading: descriptionLoading,
                         ),
                       ),
-                      const SliverToBoxAdapter(
-                        // 加载骨架也要占满三个按钮：否则数据到位后按钮从两个
-                        // 变三个，下方曲目区整体往下跳。
+                      SliverToBoxAdapter(
+                        // 加载骨架也要和真实按钮数量一致：有存库能力时占满
+                        // 三个按钮，否则数据到位后按钮数量变化会让人以为
+                        // 页面往下跳了一截。
                         child: PlaylistDetailActions(
                           loading: true,
-                          onSaveAll: _noop,
+                          onSaveAll: canWriteLibrary ? _noop : null,
                         ),
                       ),
                       SliverToBoxAdapter(

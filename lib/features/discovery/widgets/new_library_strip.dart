@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/gateway/gateway_client.dart';
 import '../../../core/gateway/gateway_cover.dart';
+import '../../../core/gateway/gateway_identity.dart';
 import '../../../core/gateway/gateway_models.dart';
 import '../../../core/gateway/gateway_track_mapper.dart';
 import '../../../core/ui/app_toast.dart';
@@ -25,6 +26,10 @@ final newLibraryTracksProvider = FutureProvider.autoDispose<List<NasTrack>>((
 ) async {
   final client = ref.watch(gatewayClientProvider);
   if (client == null) return const <NasTrack>[];
+  // 「新入库」读的是服务器库列表，需要「看服务器库」能力。
+  if (!ref.gatewayCan(GatewayCapability.libraryRead)) {
+    return const <NasTrack>[];
+  }
   // 存歌入队/完成会改写下载历史，借它当「曲库可能变了」的信号。
   ref.watch(downloadHistoryProvider);
   final page = await client.libraryTracks(limit: 10, sort: 'recent');

@@ -12,6 +12,8 @@ import '../../core/app_info.dart';
 import '../../core/api/dio_factory.dart';
 import '../../core/gateway/gateway_client.dart';
 import '../../core/gateway/gateway_config.dart';
+import '../../core/gateway/gateway_identity.dart';
+import '../../core/gateway/gateway_models.dart';
 import '../../core/models/enums.dart';
 import '../../core/music_sources/music_source_controller.dart';
 import '../../core/services/permission_service.dart';
@@ -53,6 +55,11 @@ class SettingsPage extends ConsumerWidget {
     final sourceState = ref.watch(musicSourceControllerProvider);
     final webDavState = ref.watch(webDavSyncControllerProvider);
     final backupState = ref.watch(playlistBackupControllerProvider);
+    final identity = ref.watch(gatewayIdentityProvider).valueOrNull;
+    // 身份未知（未配置 / 老网关 / 读取中）时保持旧行为，全部显示。
+    final canWriteLibrary =
+        identity == null || identity.canLibraryWrite;
+    final canBackup = identity == null || identity.canBackup;
     final dynamicColor = ref.watch(dynamicColorStatusProvider);
     final equalizer = ref.watch(equalizerProvider);
     final downloadNotificationEnabled = ref.watch(
@@ -152,7 +159,11 @@ class SettingsPage extends ConsumerWidget {
                                   .watch(gatewayConfigProvider)
                                   .when(
                                     data: (config) => config.isConfigured
-                                        ? config.baseUrl
+                                        ? [
+                                            config.baseUrl,
+                                            if (identity != null)
+                                              identity.displayLabel,
+                                          ].join(' · ')
                                         : '未配置，服务器库不可用',
                                     loading: () => '正在读取配置',
                                     error: (_, _) => '配置读取失败',
@@ -274,18 +285,23 @@ class SettingsPage extends ConsumerWidget {
                                   .setAutoPlayOnStartup(value),
                             ),
                             const SizedBox(height: 4),
-                            SettingsSwitchAction(
-                              key: const ValueKey('auto-save-on-play-setting'),
-                              icon: Icons.cloud_download_outlined,
-                              title: '边听边存到服务器库',
-                              subtitle: settings.autoSaveOnPlay
-                                  ? '播放成功同时加入服务器库的下载队列（同一首 10 分钟内只提交一次）'
-                                  : '只播放，不自动存。需要时用曲目菜单手动存',
-                              value: settings.autoSaveOnPlay,
-                              onChanged: (value) => ref
-                                  .read(settingsProvider.notifier)
-                                  .setAutoSaveOnPlay(value),
-                            ),
+                            // 没有「写服务器库」能力的人（游客 / 全站只读）
+                            // 不显示这个开关：开了也没用，网关会忽略 autoSave。
+                            if (canWriteLibrary)
+                              SettingsSwitchAction(
+                                key: const ValueKey(
+                                  'auto-save-on-play-setting',
+                                ),
+                                icon: Icons.cloud_download_outlined,
+                                title: '边听边存到服务器库',
+                                subtitle: settings.autoSaveOnPlay
+                                    ? '播放成功同时加入服务器库的下载队列（同一首 10 分钟内只提交一次）'
+                                    : '只播放，不自动存。需要时用曲目菜单手动存',
+                                value: settings.autoSaveOnPlay,
+                                onChanged: (value) => ref
+                                    .read(settingsProvider.notifier)
+                                    .setAutoSaveOnPlay(value),
+                              ),
                             SettingsSwitchAction(
                               key: const ValueKey(
                                 'allow-mix-with-others-setting',
@@ -713,14 +729,20 @@ class SettingsPage extends ConsumerWidget {
                         SettingsCard(
                           title: '其他',
                           children: [
-                            SettingsAction(
-                              key: const ValueKey('playlist-backup-setting'),
-                              icon: Icons.backup_outlined,
-                              title: '歌单备份到服务器',
-                              subtitle: _playlistBackupSubtitle(backupState),
-                              trailing: Symbols.chevron_right,
-                              onTap: () => context.go('/settings/backup'),
-                            ),
+                            if (canBackup)
+                              SettingsAction(
+                                key: const ValueKey(
+                                  'playlist-backup-setting',
+                                ),
+                                icon: Icons.backup_outlined,
+                                title: '歌单备份到服务器',
+                                subtitle: _playlistBackupSubtitle(
+                                  backupState,
+                                  identity,
+                                ),
+                                trailing: Symbols.chevron_right,
+                                onTap: () => context.go('/settings/backup'),
+                              ),
                             SettingsAction(
                               key: const ValueKey('webdav-sync-setting'),
                               icon: Icons.cloud_sync_outlined,
@@ -1237,19 +1259,26 @@ String _webDavSubtitle(AsyncValue<WebDavSyncState> value) {
   );
 }
 
-String _playlistBackupSubtitle(AsyncValue<PlaylistBackupState> value) {
+String _playlistBackupSubtitle(
+  AsyncValue<PlaylistBackupState> value,
+  GatewayIdentity? identity,
+) {
+  final space = identity == null
+      ? null
+      : (identity.isOwner ? '主人的空间' : '你的空间（${identity.name}）');
+  final prefix = space == null ? '' : '云备份到$space · ';
   return value.when(
     loading: () => '正在读取备份状态',
     error: (_, _) => '备份状态读取失败',
     data: (backup) {
-      if (!backup.enabled) return '已关闭，歌单只存在这台手机';
-      if (backup.phase == PlaylistBackupPhase.syncing) return '正在备份';
+      if (!backup.enabled) return '${prefix}已关闭，歌单只存在这台手机';
+      if (backup.phase == PlaylistBackupPhase.syncing) return '${prefix}正在备份';
       if (backup.phase == PlaylistBackupPhase.failure) {
         return backup.errorMessage ?? '最近一次备份失败';
       }
       final lastSyncedAt = backup.lastSyncedAt?.toLocal();
-      if (lastSyncedAt == null) return '已开启，还没有传过';
-      return '上次备份 ${_shortDateTime(lastSyncedAt)}';
+      if (lastSyncedAt == null) return '${prefix}已开启，还没有传过';
+      return '${prefix}上次备份 ${_shortDateTime(lastSyncedAt)}';
     },
   );
 }
