@@ -49,6 +49,16 @@
 		<string>fetch</string>
 	</array>
 
+	<!-- 实时活动声明：App 已不再自建任何实时活动卡片（docs/04 第 61 条），
+	     但这两个键必须保留 —— iOS 26/27 上系统「正在播放」面板要在灵动岛显示，
+	     需要 App 声明支持实时活动。删掉后锁屏 / 控制中心仍有系统播放卡片，
+	     灵动岛却不再出现（2026-12-26 真机日志定位，删了 ActivityKit 顺手删了它）。
+	     别因为看到这两个键就把 App 自绘卡片加回来。 -->
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
+	<true/>
+
 	<!-- 页面导航全在 App 内部路由（go_router）；关闭 Flutter 自带的深链路由，
 	     避免系统把外部 URL 的路径当成页面地址推给 go_router 出现「no routes」。
 	     旧版本自建播放卡片的深链 scheme 已不再注册。 -->

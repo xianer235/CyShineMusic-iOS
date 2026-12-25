@@ -3,9 +3,12 @@
 // 背景：
 //   · 系统「正在播放」面板（灵动岛 / 锁屏 / 控制中心）由 audio_service 单一写入
 //     MPNowPlayingInfoCenter，并用 PlaybackState.systemActions 启用按钮；
-//     这里守住「进度拖动 / 循环 / 随机 / 15 秒快退快进 / 长按快进退」都在。
+//     这里守住「上一首 / 下一首 + 进度拖动 / 循环 / 随机 / 长按快进退」都在，
+//     且不得启用 rewind / fastForward（会顶掉上一首 / 下一首，2026-12-26 踩过）。
 //   · App 曾经自建过一套 ActivityKit 实时活动卡片，与系统面板重复，已整套
-//     删除（docs/04 第 61 条）。这里防止 ActivityKit / 实时活动配置被重新带回来。
+//     删除（docs/04 第 61 条）。这里防止 ActivityKit 代码被重新带回来；
+//     但主 App Info.plist 的 NSSupportsLiveActivities 必须保留（系统播放面板
+//     上灵动岛要用，见 2026-12-26 日志定位）。
 //   · Widget Extension 是手工 swiftc 编译的：入口点必须保留
 //     -Xlinker -e -Xlinker _NSExtensionMain 与 -Xlinker -u -Xlinker _main。
 //
@@ -20,7 +23,8 @@ const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
 const failures = [];
 
-// ① 系统播放控件的按钮必须启用
+// ① 系统播放控件的按钮：上一首 / 下一首 + 进度拖动 / 循环 / 随机 / 长按快进退；
+//    不得启用 rewind / fastForward（iOS 会用「后退 / 前进 15 秒」顶掉上一首 / 下一首）。
 const handler = read('lib/features/player/player_audio_handler.dart');
 const systemActionsMatch = handler.match(/systemActions:\s*hasItem\s*\?[\s\S]*?:\s*const\s*\{\}/);
 if (!systemActionsMatch) {
@@ -28,8 +32,6 @@ if (!systemActionsMatch) {
 } else {
   for (const action of [
     'MediaAction.seek',
-    'MediaAction.rewind',
-    'MediaAction.fastForward',
     'MediaAction.seekForward',
     'MediaAction.seekBackward',
     'MediaAction.setRepeatMode',
@@ -38,15 +40,30 @@ if (!systemActionsMatch) {
     if (!systemActionsMatch[0].includes(action)) {
       failures.push(
         `player_audio_handler.dart 的 systemActions 缺少 ${action} —— ` +
-          '系统播放面板会少按钮（进度拖动 / 15 秒快退快进 / 循环 / 随机）。'
+          '系统播放面板会少按钮（进度拖动 / 长按快进退 / 循环 / 随机）。'
+      );
+    }
+  }
+  for (const action of ['MediaAction.rewind', 'MediaAction.fastForward']) {
+    if (systemActionsMatch[0].includes(action)) {
+      failures.push(
+        `player_audio_handler.dart 的 systemActions 又加了 ${action} —— ` +
+          'iOS 锁屏 / 控制中心会用「后退 / 前进 15 秒」顶掉上一首 / 下一首，别加回来。'
       );
     }
   }
 }
-if (!/fastForwardInterval:\s*/.test(handler) || !/rewindInterval:\s*/.test(handler)) {
+for (const control of ['MediaControl.skipToPrevious', 'MediaControl.skipToNext']) {
+  if (!handler.includes(control)) {
+    failures.push(
+      `player_audio_handler.dart 的 controls 缺少 ${control} —— 锁屏 / 灵动岛要的是上一首 / 下一首。`
+    );
+  }
+}
+if (/fastForwardInterval:\s*/.test(handler) || /rewindInterval:\s*/.test(handler)) {
   failures.push(
-    'player_audio_service_config 没有设置 fastForwardInterval / rewindInterval —— ' +
-      '跳过按钮会退回 10 秒，且间隔为 0 时 audio_service 不会启用 skip 命令。'
+    'player_audio_service_config 不应再设 fastForwardInterval / rewindInterval —— ' +
+      '它们只服务已撤掉的 15 秒快进退。'
   );
 }
 
@@ -101,16 +118,21 @@ if (/MPRemoteCommandCenter/.test(bridgeCode)) {
   );
 }
 
-// ④ 实时活动相关的 Info.plist 键不应再出现
+// ④ Info.plist：主 App 必须声明支持实时活动（系统「正在播放」在灵动岛上
+//    显示要用），但自建卡片的深链与扩展侧的实时活动配置不应回来。
 const runnerPlist = read('ios/Runner/Info.plist');
 const widgetPlist = read('ios/CyShineMusicWidget/Info.plist');
-for (const key of ['NSSupportsLiveActivities', 'cyshinemusic']) {
-  if (runnerPlist.includes(key)) {
-    failures.push(`ios/Runner/Info.plist 还残留 ${key}（实时活动 / 自建卡片深链已删除）`);
-  }
-  if (widgetPlist.includes(key)) {
-    failures.push(`ios/CyShineMusicWidget/Info.plist 还残留 ${key}（实时活动配置已删除）`);
-  }
+if (!/<key>NSSupportsLiveActivities<\/key>\s*<true\s*\/>/.test(runnerPlist)) {
+  failures.push(
+    'ios/Runner/Info.plist 缺少 NSSupportsLiveActivities —— ' +
+      'iOS 26/27 上系统「正在播放」面板要在灵动岛显示需要它（App 不再自建卡片，但这个声明必须留）'
+  );
+}
+if (runnerPlist.includes('cyshinemusic')) {
+  failures.push('ios/Runner/Info.plist 还残留 cyshinemusic 深链（自建卡片已删除）');
+}
+if (widgetPlist.includes('NSSupportsLiveActivities') || widgetPlist.includes('cyshinemusic')) {
+  failures.push('ios/CyShineMusicWidget/Info.plist 还残留实时活动 / 深链配置（扩展只做桌面小组件）');
 }
 if (!/FlutterDeepLinkingEnabled<\/key>\s*<false\s*\/>/.test(runnerPlist)) {
   failures.push('ios/Runner/Info.plist 的 FlutterDeepLinkingEnabled 应保持 false，避免外部 URL 被当成页面路由');

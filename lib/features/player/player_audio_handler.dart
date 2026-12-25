@@ -35,9 +35,6 @@ const playerAudioServiceConfig = AudioServiceConfig(
   notificationColor: Color(0xFF006A60),
   artDownscaleWidth: 512,
   artDownscaleHeight: 512,
-  // 系统播放控件（锁屏 / 控制中心 / 耳机线控 / 车机）的快退、快进间隔。
-  fastForwardInterval: Duration(seconds: 15),
-  rewindInterval: Duration(seconds: 15),
 );
 
 /// Upper bound for a single [PlayerAudioHandler.load] attempt.
@@ -760,10 +757,10 @@ class PlayerAudioHandler extends BaseAudioHandler with SeekHandler {
               // 长按连续快退 / 快进（seekBackwardCommand / seekForwardCommand）。
               MediaAction.seekForward,
               MediaAction.seekBackward,
-              // 一键跳 15 秒（skipForwardCommand / skipBackwardCommand）：
-              // 耳机线控、锁屏 / 控制中心 / 车机的快退快进按钮走这条。
-              MediaAction.rewind,
-              MediaAction.fastForward,
+              // ⚠ 别加 rewind / fastForward：它们启用系统的「后退 / 前进 15 秒」
+              //   （skipBackward / skipForward），iOS 锁屏 / 控制中心会拿这对按钮
+              //   顶掉上一首 / 下一首。上下一曲由 controls 里的
+              //   skipToPrevious / skipToNext 提供，这是用户要的默认按钮。
               // 系统播放面板的循环 / 随机按钮。
               MediaAction.setRepeatMode,
               MediaAction.setShuffleMode,
