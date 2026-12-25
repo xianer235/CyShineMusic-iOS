@@ -54,6 +54,10 @@ GoRouter createAppRouter({
   return GoRouter(
     navigatorKey: navigatorKey,
     initialLocation: initialLocation,
+    // 自定义 scheme（cyshinemusic://…）由原生消费，不应该进到页面路由。
+    // 万一系统 / 引擎仍把未知地址塞进来，忽略它并停在当前页，而不是
+    // 弹出「no routes for location」整页错误（灵动岛按钮回 App 时遇到过）。
+    onException: (_, _, _) {},
     routes: [
       ShellRoute(
         builder: (context, state, child) {

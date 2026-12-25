@@ -620,9 +620,10 @@ final class CyShineIncomingAudio {
   /// 处理 `cyshinemusic://` 深链 —— 点击实时活动卡片 / 灵动岛按钮 / 桌面小组件时
   /// 由 AppDelegate 与 SceneDelegate 调用。返回 true 表示已消费掉这个 URL。
   static func handleAppURL(_ url: URL) -> Bool {
-    if #available(iOS 16.2, *),
-       CyShineLiveActivityBridge.shared?.handleIncomingURL(url) == true {
-      return true
+    if #available(iOS 16.2, *) {
+      // 桥接尚未注册（冷启动极早）时它会先把 URL 存下来，等注册后解析，
+      // 不能因为 shared 为 nil 就把这次点击丢掉。
+      return CyShineLiveActivityBridge.enqueueIncomingURL(url)
     }
     return false
   }

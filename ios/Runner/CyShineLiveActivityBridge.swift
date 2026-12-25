@@ -64,6 +64,17 @@ final class CyShineLiveActivityBridge: NSObject {
   private var channel: FlutterMethodChannel?
   private var activity: Activity<CyShineActivityAttributes>?
 
+  /// Dart 侧是否已经接好回调（App 挂载完成）。
+  ///
+  /// 点灵动岛冷启动 App 时，URL 会比 Flutter 的 `live_activity` 通道处理器更早到；
+  /// 以前直接 `invokeMethod` 会丢掉这唯一一次 `openPlayer / control`，
+  /// 于是「点灵动岛没进播放页」。现在先攒着，Dart 调 `activityReady` 时按序补发。
+  private var dartReady = false
+  private var pendingEvents: [(method: String, arguments: Any?)] = []
+
+  /// 桥接还没注册时收到的 `cyshinemusic://…`（冷启动时序更早的一档）。
+  private static var pendingIncomingURLs: [URL] = []
+
   /// 当前活动里正在展示的曲目 id。
   ///
   /// 活动是一次播放会话共用的，换歌只更新 ContentState，所以 attributes 里的
@@ -107,10 +118,35 @@ final class CyShineLiveActivityBridge: NSObject {
     // 通知授权弹窗被回答后主动叫 Dart 重试 —— 否则 Dart 可能已经拿着
     // areActivitiesEnabled=false 放弃了推送，要等下一次播放才恢复。
     Self.onAuthorizationResolved = { [weak instance] in
-      instance?.channel?.invokeMethod("authorizationResolved", arguments: nil)
+      instance?.dispatchEvent("authorizationResolved", arguments: nil)
     }
     // 保持存活：通道回调是 weak 的，所以这里让 AppDelegate 侧持有
     shared = instance
+    // 桥接注册之前就到了的深链（极冷启动）现在补解析，Dart ready 后一起补发。
+    let queuedURLs = Self.pendingIncomingURLs
+    Self.pendingIncomingURLs.removeAll()
+    for url in queuedURLs {
+      _ = instance.handleIncomingURL(url)
+    }
+  }
+
+  /// 由 AppDelegate / SceneDelegate 调用；桥接尚未注册时先存下来。
+  static func enqueueIncomingURL(_ url: URL) -> Bool {
+    guard url.scheme?.lowercased() == urlScheme else { return false }
+    if let shared {
+      return shared.handleIncomingURL(url)
+    }
+    pendingIncomingURLs.append(url)
+    return true
+  }
+
+  /// 原生 → Dart 事件统一出口：Dart 未就绪时排队，就绪后按顺序补发。
+  private func dispatchEvent(_ method: String, arguments: Any?) {
+    guard dartReady else {
+      pendingEvents.append((method: method, arguments: arguments))
+      return
+    }
+    channel?.invokeMethod(method, arguments: arguments)
   }
 
   /// 由 AppDelegate 持有，保证回调期间实例不被释放。
@@ -230,6 +266,19 @@ final class CyShineLiveActivityBridge: NSObject {
       endAllActivities(policy: .immediate)
       // 锁屏 / 控制中心的卡片不在这里清：它归 audio_service 的 stop() 管。
       // 两个写入方都去动 nowPlayingInfo，会出现「停了又回来」的幽灵卡片。
+      // 暂停时也只结束灵动岛活动、保留系统「正在播放」卡片与音频会话，
+      // 系统因此仍把这个 App 记为上次使用的播放 App，按播放键会回到这里继续。
+      result(nil)
+
+    // Dart 的 LiveActivityService 已挂好回调、App 也已挂载。
+    // 冷启动时攒下的 openPlayer / control 在这里补发。
+    case "activityReady":
+      dartReady = true
+      let events = pendingEvents
+      pendingEvents.removeAll()
+      for event in events {
+        channel?.invokeMethod(event.method, arguments: event.arguments)
+      }
       result(nil)
 
     // ★ 锁屏 / 控制中心的「正在播放」资格自检 + 主信息兜底。
@@ -451,9 +500,9 @@ final class CyShineLiveActivityBridge: NSObject {
     }
     if let action {
       // 只在真的带动作时才派发；单纯打开播放器交给路由处理。
-      channel?.invokeMethod("control", arguments: action)
+      dispatchEvent("control", arguments: action)
     } else {
-      channel?.invokeMethod("openPlayer", arguments: nil)
+      dispatchEvent("openPlayer", arguments: nil)
     }
     return true
   }
@@ -577,7 +626,7 @@ final class CyShineLiveActivityBridge: NSObject {
           self.activity = nil
           self.presentedTrackId = nil
           self.observedActivityId = nil
-          self.channel?.invokeMethod("activityLost", arguments: nil)
+          self.dispatchEvent("activityLost", arguments: nil)
           return
         default:
           continue

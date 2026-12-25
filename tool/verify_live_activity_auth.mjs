@@ -85,6 +85,16 @@ for (const key of ['NSSupportsLiveActivities', 'NSSupportsLiveActivitiesFrequent
     failures.push(`ios/Runner/Info.plist 缺少 ${key}`);
   }
 }
+// ⑤b Flutter 自带深链路由必须关掉：`cyshinemusic://player/toggle` 这类地址
+//     由原生消费，若再被 Flutter 引擎推给 go_router，会看到
+//     「no routes for location」错误页（灵动岛按钮回 App 时踩过）。
+if (!/<key>\s*FlutterDeepLinkingEnabled\s*<\/key>\s*<false\s*\/>/.test(plist)) {
+  failures.push([
+    'ios/Runner/Info.plist 必须设置 FlutterDeepLinkingEnabled = false ——',
+    '否则 cyshinemusic://player/toggle 会被 Flutter 当成页面路径 /toggle',
+    '推给 go_router，回 App 显示「no routes for location」。',
+  ].join('\n  '));
+}
 
 // ⑥ 扩展侧也必须声明 NSSupportsLiveActivities（只写主 App 会「request 成功但不渲染」）。
 const widgetPlistPath = join(root, 'ios/CyShineMusicWidget/Info.plist');

@@ -95,6 +95,8 @@ class _CyShineMusicAppState extends ConsumerState<CyShineMusicApp>
       final liveActivity = ref.read(liveActivityProvider);
       liveActivity.onOpenPlayer = _openLiveActivityPlayer;
       _liveActivityService = liveActivity;
+      // 放行冷启动期从灵动岛 / 锁屏卡片带进来的深链动作（要在 onOpenPlayer 接好之后）。
+      unawaited(liveActivity.markAppReady());
     }
     // Warm persisted library and player state after the first frame, even when
     // the startup screen is skipped.

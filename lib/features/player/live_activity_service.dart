@@ -52,6 +52,10 @@ class LiveActivityService with WidgetsBindingObserver {
   StreamSubscription<Duration?>? _durationSubscription;
   Future<void> _queue = Future<void>.value();
 
+  /// App 已挂载、`onOpenPlayer` 已接好。此前收到的原生事件先排队。
+  bool _appReady = false;
+  final List<MethodCall> _deferredCalls = <MethodCall>[];
+
   /// 点灵动岛 / 锁屏卡片时把播放器推到前台。
   Future<void> Function()? onOpenPlayer;
 
@@ -60,6 +64,25 @@ class LiveActivityService with WidgetsBindingObserver {
     _channel.setMethodCallHandler(_handleNativeCall);
     WidgetsBinding.instance.addObserver(this);
     await _ensureAvailable();
+  }
+
+  /// 由 App 挂载时调用：放行启动期攒下的深链事件，并通知原生可以补发。
+  Future<void> markAppReady() async {
+    if (!Platform.isIOS || _appReady) return;
+    _appReady = true;
+    final deferred = List<MethodCall>.of(_deferredCalls);
+    _deferredCalls.clear();
+    try {
+      // 原生侧冷启动时收到的 openPlayer / control 会在这里补发回 Dart。
+      await _channel.invokeMethod<void>('activityReady');
+    } on MissingPluginException {
+      // 旧包没有这个方法：不影响现有流程。
+    } catch (error) {
+      await AppLogger.write('live-activity', 'activityReady 失败: $error');
+    }
+    for (final call in deferred) {
+      await _handleNativeCall(call);
+    }
   }
 
   /// 用户可能是「去设置里打开实时活动 / 通知」再切回来。
@@ -77,6 +100,12 @@ class LiveActivityService with WidgetsBindingObserver {
     if (!_available) return;
     final state = _ref.read(playerControllerProvider);
     if (!state.hasTrack) return;
+    final playback = _ref.read(playerAudioHandlerProvider).playbackState.value;
+    if (!_shouldHoldActivity(playback)) {
+      // 暂停期间回到前台不能再把活动建回来；顺手清掉可能残留的旧活动。
+      _endActivityOnly(force: true);
+      return;
+    }
     // 每次回到前台都强制走一遍 start（原生对同一首会退化成更新）：
     // 活动可能被系统回收、被用户划掉，或后台换歌后只更新了内容还没重建。
     // 不强制推的话，签名没变就会被去重跳过，灵动岛一直空着。
@@ -117,7 +146,16 @@ class LiveActivityService with WidgetsBindingObserver {
         // 首次可用（或刚被授权）时立刻补推一次当前曲目：publish 在
         // !_available 分支里只触发了这次检查，不会自己再回来推送。
         final state = _ref.read(playerControllerProvider);
-        if (state.hasTrack) unawaited(_push(afterArtwork: true));
+        if (state.hasTrack) {
+          final playback =
+              _ref.read(playerAudioHandlerProvider).playbackState.value;
+          if (_shouldHoldActivity(playback)) {
+            unawaited(_push(afterArtwork: true));
+          } else {
+            // 启动时恢复出来的是暂停态：不能把灵动岛建起来，旧残留也清掉。
+            _endActivityOnly(force: true);
+          }
+        }
       }
     } on MissingPluginException {
       _available = false;
@@ -144,6 +182,10 @@ class LiveActivityService with WidgetsBindingObserver {
   // MARK: - 原生回调
 
   Future<dynamic> _handleNativeCall(MethodCall call) async {
+    if (!_appReady) {
+      _deferredCalls.add(call);
+      return true;
+    }
     switch (call.method) {
       case 'control':
         final action = call.arguments as String? ?? '';
@@ -177,9 +219,15 @@ class LiveActivityService with WidgetsBindingObserver {
         await _ensureAvailable(force: true);
         final state = _ref.read(playerControllerProvider);
         if (state.track != null) {
-          _activeStarted = false;
-          _lastSignature = null;
-          await _push(afterArtwork: true);
+          final playback =
+              _ref.read(playerAudioHandlerProvider).playbackState.value;
+          if (_shouldHoldActivity(playback)) {
+            _activeStarted = false;
+            _lastSignature = null;
+            await _push(afterArtwork: true);
+          } else {
+            _endActivityOnly(force: true);
+          }
         }
         return true;
     }
@@ -233,7 +281,32 @@ class LiveActivityService with WidgetsBindingObserver {
       unawaited(_ensureAvailable());
       return;
     }
+    final playback = _ref.read(playerAudioHandlerProvider).playbackState.value;
+    if (!_shouldHoldActivity(playback)) {
+      // 暂停状态下 PlayerState 的其它变化（例如持久化 checkpoint）不能把
+      // 已经结束的灵动岛又建回来。
+      _endActivityOnly();
+      return;
+    }
     unawaited(_push(afterArtwork: changed));
+  }
+
+  /// 当前播放状态是否应该保留 / 发起灵动岛活动。
+  ///
+  /// - 播放中、加载 / 缓冲 / 出错换源 / 播完待切歌：保留（活动不能闪断，
+  ///   后台一旦结束就建不回来）；
+  /// - 用户暂停（ready 且未播放）与停止（idle 且未播放）：不保留。
+  ///   暂停后灵动岛应及时收起，由系统「正在播放」卡片接管播放控制 ——
+  ///   系统卡片和音频会话都不动，所以按播放键仍回到本 App 继续。
+  bool _shouldHoldActivity(PlaybackState playback) {
+    if (playback.playing) return true;
+    return switch (playback.processingState) {
+      AudioProcessingState.loading ||
+      AudioProcessingState.buffering ||
+      AudioProcessingState.error ||
+      AudioProcessingState.completed => true,
+      _ => false,
+    };
   }
 
   void _onPlaybackState(PlaybackState state) {
@@ -256,6 +329,11 @@ class LiveActivityService with WidgetsBindingObserver {
       //   真正播不出来时 PlayerState 的 track 会被清空，由 publish 统一收尾。
       _cancelStopEnd();
       unawaited(_push(afterArtwork: false));
+      return;
+    }
+    // 用户暂停：立刻结束灵动岛，不要再等 3 秒或等下一首歌。
+    if (processing == AudioProcessingState.ready && !state.playing) {
+      _endActivityOnly();
       return;
     }
     // 注意：completed 不停活动 —— 下一首马上会接着 start，
@@ -358,6 +436,11 @@ class LiveActivityService with WidgetsBindingObserver {
     if (!_available) return;
     final track = _ref.read(playerControllerProvider).track;
     if (track == null) return;
+    final playback = _ref.read(playerAudioHandlerProvider).playbackState.value;
+    if (!_shouldHoldActivity(playback)) {
+      _endActivityOnly();
+      return;
+    }
     final payload = _payload();
     if (payload == null) return;
 
@@ -384,6 +467,8 @@ class LiveActivityService with WidgetsBindingObserver {
         ...payload,
         ...cover,
       });
+      // 请求期间被暂停 / 切歌（_pushSerial 已变）：这次结果作废，别把标志改回去。
+      if (serial != _pushSerial) return;
       _activeStarted = applied != false;
       if (!_activeStarted) _lastSignature = null;
     } on MissingPluginException {
@@ -538,18 +623,19 @@ class LiveActivityService with WidgetsBindingObserver {
     }
   }
 
-  void _end() {
+  /// 只结束灵动岛的实时活动。
+  ///
+  /// **不碰**锁屏 / 控制中心的系统播放卡片（MPNowPlayingInfoCenter 与音频会话）：
+  /// 那张卡片归 audio_service 管，暂停时继续保留，系统才会把本 App 记成
+  /// 「上次使用的播放 App」，锁屏 / 耳机按播放键仍回到这里继续，而不是拉起别的音乐 App。
+  void _endActivityOnly({bool force = false, bool forgetTrack = false}) {
+    if (!force && !_activeStarted && _lastSignature == null) return;
     final hadStarted = _activeStarted;
     _pushSerial++;
     _activeStarted = false;
-    _activeTrackId = null;
+    if (forgetTrack) _activeTrackId = null;
     _lastSignature = null;
     _cancelStopEnd();
-    // 锁屏卡片的去重签名也要清掉，否则下次播放同一首歌时会因为
-    // 「签名没变」而不再写 nowPlayingInfo，卡片就停在停止态。
-    _nowPlayingSignature = null;
-    _nowPlayingCheckedAt = null;
-    _nowPlayingReportSignature = null;
     // ★ 不管灵动岛有没有起来都要通知原生：原生会顺带结束实时活动。
     unawaited(
       _channel.invokeMethod<void>('end').catchError((Object error) async {
@@ -558,6 +644,15 @@ class LiveActivityService with WidgetsBindingObserver {
         }
       }),
     );
+  }
+
+  void _end() {
+    _endActivityOnly(force: true, forgetTrack: true);
+    // 锁屏卡片的去重签名也要清掉，否则下次播放同一首歌时会因为
+    // 「签名没变」而不再写 nowPlayingInfo，卡片就停在停止态。
+    _nowPlayingSignature = null;
+    _nowPlayingCheckedAt = null;
+    _nowPlayingReportSignature = null;
   }
 
   void dispose() {

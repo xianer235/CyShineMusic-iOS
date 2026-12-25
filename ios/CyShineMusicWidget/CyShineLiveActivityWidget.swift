@@ -27,29 +27,39 @@ struct CyShineLiveActivityWidget: Widget {
                 .activitySystemActionForegroundColor(.white)
                 .widgetURL(openPlayerURL)
         } dynamicIsland: { context in
-            // ★ 展开态布局的三条硬约束（2026-12-15 重写，别再改回去）：
-            //   ① **只用 leading + trailing + bottom**。同时声明 `.center` 会和
-            //      leading/trailing 抢宽度，iOS 会把中间区域压成 0 宽；一旦某个
-            //      区域算不出高度，整个展开区就塌成一条黑带（现象：点开变宽了、
-            //      高度不涨、纯黑没内容）。
-            //   ② **区域里不许写 `.frame(maxWidth: .infinity)`**。展开区的宽度
-            //      由系统给定，请求无限宽会让布局求解失败，同样塌成 0 高。
+            // ★ 展开态布局（2026-12-25 定版，别改回左右分列、也别改居中）：
+            //   ① 参照系统「正在播放」和 QQ音乐 / 网易云的展开卡片：封面在左，
+            //      歌名/歌手**紧挨封面右侧**（整组靠左对齐），下方是占满宽度的
+            //      进度条和居中的上一首 / 播放暂停 / 下一首。
+            //      以前封面放 leading、歌名放 trailing，两侧各占半宽、中间空一大块；
+            //      试过放 center 居中一行，整块看着像居中的小标签，也不好看。
+            //      只用 leading + bottom，**不要同时声明 leading / trailing / center**：
+            //      三块会互相抢宽度，把中间挤成 0 宽、整块塌成黑带。
+            //   ② 区域里不许写 `.frame(maxWidth: .infinity)`：展开区宽度由系统
+            //      给定，请求无限宽会让布局求解失败，同样塌成 0 高。
             //   ③ 前景色一律显式给白色系，不依赖系统继承 —— 一旦继承到黑色，
             //      黑底黑字看起来就是「没有内容」。
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    CyShineArtwork(context: context, size: 46, corner: 11)
-                        .padding(.leading, 2)
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    CyShineTrackText(context: context)
-                        .padding(.trailing, 2)
+                    // 封面 + 歌名/歌手紧挨着排成一组，靠左
+                    HStack(spacing: 10) {
+                        CyShineArtwork(context: context, size: 46, corner: 11)
+                        CyShineTrackText(context: context)
+                    }
+                    .padding(.leading, 2)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(spacing: 7) {
-                        if context.state.durationMs > 0 {
-                            CyShineProgressBar(context: context, live: false)
+                        // 时长未解析出来时也占住 4pt：否则内容从「只有按钮」
+                        // 变成「进度条+按钮」时展开区高度跳变，系统会把它压窄/错位。
+                        Group {
+                            if context.state.durationMs > 0 {
+                                CyShineProgressBar(context: context, live: false)
+                            } else {
+                                Color.clear
+                            }
                         }
+                        .frame(height: 4)
                         CyShineTransportButtons(
                             playing: context.state.playing,
                             tint: .white,
@@ -62,17 +72,19 @@ struct CyShineLiveActivityWidget: Widget {
             } compactLeading: {
                 // 紧凑态左侧：小封面（拿不到就显示音符占位）
                 CyShineArtwork(context: context, size: 20, corner: 5)
+                    .frame(width: 20, height: 20)
             } compactTrailing: {
                 // 紧凑态右侧：播放中的波形 / 暂停图标
                 Image(systemName: context.state.playing ? "waveform" : "pause.fill")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(context.state.playing ? Color.green : Color.white.opacity(0.7))
-                    .frame(width: 20)
+                    .frame(width: 20, height: 20)
             } minimal: {
                 // 最小态：只放一个音符，避免和别的活动挤在一起时太乱
                 Image(systemName: "music.note")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Color.green)
+                    .frame(width: 20, height: 20)
             }
             .keylineTint(.green)
             .widgetURL(openPlayerURL)
@@ -82,6 +94,12 @@ struct CyShineLiveActivityWidget: Widget {
 
 // MARK: - 锁屏卡片
 
+/// 锁屏 / 通知中心里的实时活动卡片。
+///
+/// 只展示封面、歌名、歌手与进度，**不放播放控制按钮**：锁屏与控制中心的
+/// 系统「正在播放」卡片已经有完整的上一首 / 播放暂停 / 下一首，
+/// 两套按钮同时出现只是重复。ActivityKit 没有「只在灵动岛显示」的开关，
+/// 这张卡片是灵动岛的必需搭档，能做的就是不重复系统已有的控制菜单。
 @available(iOS 16.2, *)
 private struct CyShineLockScreenView: View {
     let context: ActivityViewContext<CyShineActivityAttributes>
@@ -92,30 +110,25 @@ private struct CyShineLockScreenView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(context.state.title.isEmpty ? "栖弦" : context.state.title)
-                    .font(.headline)
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Text(context.state.artist)
-                    .font(.subheadline)
+                    .font(.system(size: 13))
                     .foregroundStyle(.white.opacity(0.8))
                     .lineLimit(1)
                 if context.state.durationMs > 0 {
                     HStack(spacing: 6) {
                         CyShineProgressBar(context: context, live: true)
                         Text(context.state.remainingText(at: Date()))
-                            .font(.caption2.monospacedDigit())
+                            .font(.system(size: 11).monospacedDigit())
                             .foregroundStyle(.white.opacity(0.75))
+                            .frame(minWidth: 32, alignment: .trailing)
                     }
                     .padding(.top, 2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-
-            CyShineTransportButtons(
-                playing: context.state.playing,
-                tint: .white,
-                iconSize: 22
-            )
         }
         .padding(14)
     }
@@ -137,23 +150,30 @@ private struct CyShineArtwork: View {
     }
 
     var body: some View {
-        if let image {
-            Image(uiImage: image)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-        } else {
-            CyShineDefaultArtwork(size: size, corner: corner)
+        Group {
+            if let image {
+                // 先定死 20/46pt 再裁切：以前 aspectRatio(.fill) 后不加 clipped，
+                // 封面会按自身比例画出格子外，紧凑态看起来就是内容溢出 / 错位。
+                Image(uiImage: image)
+                    .resizable()
+                    .interpolation(.medium)
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipped()
+            } else {
+                CyShineDefaultArtwork(size: size, corner: corner)
+            }
         }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
     }
 }
 
-/// 展开态右上角的歌名 / 歌手。
+/// 展开态的歌名 / 歌手（紧跟封面右侧，整组靠左，像系统「正在播放」）。
 ///
 /// 刻意**不加 `.frame(maxWidth:)`**：展开区宽度由系统给定，请求无限宽会让
 /// 整个展开区塌成 0 高（现象是「点开只变宽、高度不涨、一片黑」）。
-/// 宽度交给 trailing 区域自己分配即可。
+/// 宽度交给内容自然宽即可。
 @available(iOS 16.2, *)
 private struct CyShineTrackText: View {
     let context: ActivityViewContext<CyShineActivityAttributes>
@@ -161,12 +181,14 @@ private struct CyShineTrackText: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(context.state.title.isEmpty ? "未在播放" : context.state.title)
-                .font(.subheadline.weight(.semibold))
+                // 固定字号，不跟系统动态字体放大：文字变高会顶出展开区，
+                // 系统会把整个灵动岛压窄（偶发的高度不对 / 错位）。
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
             if !context.state.artist.isEmpty {
                 Text(context.state.artist)
-                    .font(.caption)
+                    .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.65))
                     .lineLimit(1)
             }
@@ -205,6 +227,7 @@ private struct CyShineProgressBar: View {
         }
         .progressViewStyle(.linear)
         .tint(.green)
+        .frame(height: 4)
     }
 }
 
@@ -224,14 +247,20 @@ private struct CyShineTransportButtons: View {
             Link(destination: previousURL ?? URL(string: "cyshinemusic://")!) {
                 Image(systemName: "backward.fill")
                     .font(.system(size: iconSize * 0.8, weight: .semibold))
+                    .frame(width: 32, height: 28)
+                    .contentShape(Rectangle())
             }
             Link(destination: toggleURL ?? URL(string: "cyshinemusic://")!) {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
                     .font(.system(size: iconSize, weight: .bold))
+                    .frame(width: 32, height: 28)
+                    .contentShape(Rectangle())
             }
             Link(destination: nextURL ?? URL(string: "cyshinemusic://")!) {
                 Image(systemName: "forward.fill")
                     .font(.system(size: iconSize * 0.8, weight: .semibold))
+                    .frame(width: 32, height: 28)
+                    .contentShape(Rectangle())
             }
         }
         .foregroundStyle(tint)
