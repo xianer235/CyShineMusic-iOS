@@ -1139,40 +1139,53 @@ class _CollectionResultsAreaState
               ),
             ),
           ),
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(
-            12,
-            0,
-            12,
-            ShellBottomArea.contentPadding(context, 156),
-          ),
-          sliver: SliverGrid(
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 14,
-              childAspectRatio: 0.62,
-            ),
-            delegate: SliverChildBuilderDelegate((context, index) {
-              final item = page.items[index];
-              final itemKey = '${item.source}:${item.id}';
-              return GatewayCollectionCard(
-                key: ValueKey(
-                  'search-${_state.category.code}-${item.source}-${item.id}',
+        SliverLayoutBuilder(
+          builder: (context, constraints) {
+            const horizontalPadding = 24.0;
+            const gap = 12.0;
+            final available = constraints.crossAxisExtent - horizontalPadding;
+            // 手机竖屏保持 3 列紧凑卡片；平板 / 车机宽屏按宽度加列。
+            final columns = gatewayCollectionColumns(available, compact: 3);
+            final cardWidth = (available - gap * (columns - 1)) / columns;
+            return SliverPadding(
+              padding: EdgeInsets.fromLTRB(
+                12,
+                0,
+                12,
+                ShellBottomArea.contentPadding(context, 156),
+              ),
+              sliver: SliverGrid(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  crossAxisSpacing: gap,
+                  mainAxisSpacing: 14,
+                  mainAxisExtent: gatewayCollectionTileHeight(
+                    context,
+                    cardWidth,
+                  ),
                 ),
-                name: item.name,
-                coverUrl: signedCoverUrl(client, item.coverPath),
-                coverHeaders: client?.imageHeaders,
-                subtitle: _collectionSubtitle(item),
-                onTap: () => _openCollection(context, item),
-                onDownload: canWriteLibrary
-                    ? () => _downloadCollection(item)
-                    : null,
-                downloading: _downloading.contains(itemKey),
-                downloaded: _downloaded.contains(itemKey),
-              );
-            }, childCount: page.items.length),
-          ),
+                delegate: SliverChildBuilderDelegate((context, index) {
+                  final item = page.items[index];
+                  final itemKey = '${item.source}:${item.id}';
+                  return GatewayCollectionCard(
+                    key: ValueKey(
+                      'search-${_state.category.code}-${item.source}-${item.id}',
+                    ),
+                    name: item.name,
+                    coverUrl: signedCoverUrl(client, item.coverPath),
+                    coverHeaders: client?.imageHeaders,
+                    subtitle: _collectionSubtitle(item),
+                    onTap: () => _openCollection(context, item),
+                    onDownload: canWriteLibrary
+                        ? () => _downloadCollection(item)
+                        : null,
+                    downloading: _downloading.contains(itemKey),
+                    downloaded: _downloaded.contains(itemKey),
+                  );
+                }, childCount: page.items.length),
+              ),
+            );
+          },
         ),
       ],
     );

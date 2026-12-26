@@ -9,6 +9,7 @@ import 'package:cy_shine_music/core/gateway/gateway_models.dart';
 import 'package:cy_shine_music/core/models/enums.dart';
 import 'package:cy_shine_music/core/storage/settings_store.dart';
 import 'package:cy_shine_music/features/gateway/gateway_user_playlists_view.dart';
+import 'package:cy_shine_music/features/gateway/gateway_widgets.dart';
 
 const _config = GatewayConfig(baseUrl: 'https://gateway.test', token: 'token');
 
@@ -132,6 +133,58 @@ void main() {
       ['netease'],
     ]);
     expect(find.text('后来配好的歌单'), findsOneWidget);
+  });
+
+  testWidgets('宽屏（iPad）按宽度排 4 列，长标题卡片不溢出', (tester) async {
+    tester.view.physicalSize = const Size(1024, 768);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final client = _FakeGatewayClient()
+      ..items = [
+        for (var i = 0; i < 5; i++)
+          GatewayCollection(
+            id: '$i',
+            source: 'netease',
+            name: '这是一个很长很长很长很长的歌单标题用来验证换行 $i',
+            coverPath: null,
+            creator: '小明',
+            trackCount: 18,
+          ),
+      ];
+    await _pumpPage(tester, client, source: MusicSource.wy);
+
+    final cards = find.byType(GatewayCollectionCard);
+    expect(cards, findsNWidgets(5));
+    final columns = {
+      for (var i = 0; i < 4; i++) tester.getTopLeft(cards.at(i)).dx.round(),
+    };
+    expect(columns, hasLength(4));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('手机竖屏长标题换行两行也不会撑爆卡片', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final client = _FakeGatewayClient()
+      ..items = const [
+        GatewayCollection(
+          id: '100',
+          source: 'netease',
+          name: '这是一个很长很长很长很长的歌单标题用来验证换行',
+          coverPath: null,
+          creator: '小明',
+          trackCount: 18,
+        ),
+      ];
+    await _pumpPage(tester, client, source: MusicSource.wy);
+
+    expect(find.byType(GatewayCollectionCard), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
 

@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/models/playlist_summary.dart';
 import '../../../core/storage/settings_store.dart';
 import '../../../core/ui/container_transform.dart';
-import '../../../core/ui/car_display_layout.dart';
 import '../discovery_controller.dart';
 import 'discovery_helpers.dart';
 import 'discovery_playlist_cover.dart';
@@ -23,11 +22,11 @@ class MasonryPlaylistGrid extends ConsumerWidget {
     );
     return LayoutBuilder(
       builder: (context, constraints) {
-        final columnCount = CarDisplayLayout.enabledOf(context)
-            ? (constraints.maxWidth / 240).floor().clamp(2, 6)
-            : carPadModeEnabled || constraints.maxWidth >= 700
-            ? 3
-            : 2;
+        // 按可用宽度加列：手机竖屏 2 列，平板横屏 4 列，车机宽屏 5 列起。
+        // 车机/Pad 模式额外保证至少 3 列，和原来的分栏体验一致。
+        final byWidth = (constraints.maxWidth / 235).floor();
+        final columnCount = (carPadModeEnabled && byWidth < 3 ? 3 : byWidth)
+            .clamp(2, 6);
         const gap = 10.0;
         final width =
             (constraints.maxWidth - gap * (columnCount - 1)) / columnCount;

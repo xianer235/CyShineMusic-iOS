@@ -189,17 +189,11 @@ class _UserPlaylistsViewState extends ConsumerState<UserPlaylistsView> {
         controller: _scrollController,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final columns = constraints.maxWidth >= 720 ? 3 : 2;
-            // 封面是 1:1 正方形，卡片高度随列宽变化：固定 246 在宽屏（3 列）
-            // 或多列时封面本身就超过 246，标题被挤出卡片。按列宽 + 文字区算。
             const padding = 32.0;
             const gap = 12.0;
-            final cardWidth =
-                (constraints.maxWidth - padding - gap * (columns - 1)) /
-                columns;
-            final textScale = MediaQuery.textScalerOf(
-              context,
-            ).scale(1).clamp(1.0, 1.6);
+            final available = constraints.maxWidth - padding;
+            final columns = gatewayCollectionColumns(available);
+            final cardWidth = (available - gap * (columns - 1)) / columns;
             return GridView.builder(
               controller: _scrollController,
               physics: const AlwaysScrollableScrollPhysics(
@@ -215,8 +209,7 @@ class _UserPlaylistsViewState extends ConsumerState<UserPlaylistsView> {
                 crossAxisCount: columns,
                 mainAxisSpacing: 14,
                 crossAxisSpacing: gap,
-                // 封面 + 6/2 间距 + 两行标题 + 一行副标题（默认字号下约 44）。
-                mainAxisExtent: cardWidth + 44 * textScale + 4,
+                mainAxisExtent: gatewayCollectionTileHeight(context, cardWidth),
               ),
               itemCount: items.length,
               itemBuilder: (context, index) {

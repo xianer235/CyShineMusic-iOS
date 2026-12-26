@@ -152,6 +152,54 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('进页时未配网关，后来配好会立即拉队列（不等 5 秒轮询）', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final clientState = StateProvider<GatewayClient?>((ref) => null);
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        gatewayConfigProvider.overrideWith(_FakeGatewayConfigController.new),
+        gatewayClientProvider.overrideWith((ref) => ref.watch(clientState)),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          builder: (context, child) =>
+              AppToastOverlay(child: child ?? const SizedBox.shrink()),
+          home: const Scaffold(body: SafeArea(child: ServerDownloadsView())),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('还没有连接网关'), findsOneWidget);
+
+    final client = _FakeGatewayClient()
+      ..queue = const GatewayDownloadQueue(
+        tasks: [
+          GatewayDownloadTask(
+            id: 'q1',
+            title: '晴天',
+            artist: '周杰伦',
+            status: 'downloading',
+          ),
+        ],
+        counts: {'downloading': 1},
+        total: 1,
+        hasMore: false,
+        progressMode: 'status',
+      );
+    container.read(clientState.notifier).state = client;
+    await tester.pumpAndSettle();
+
+    expect(find.text('晴天'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
 
 Future<void> _pumpView(WidgetTester tester, _FakeGatewayClient client) async {

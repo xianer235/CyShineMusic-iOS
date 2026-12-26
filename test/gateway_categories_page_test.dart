@@ -9,6 +9,7 @@ import 'package:cy_shine_music/core/gateway/gateway_models.dart';
 import 'package:cy_shine_music/core/storage/settings_store.dart';
 import 'package:cy_shine_music/core/models/enums.dart';
 import 'package:cy_shine_music/features/gateway/gateway_categories_page.dart';
+import 'package:cy_shine_music/features/gateway/gateway_widgets.dart';
 
 const _config = GatewayConfig(baseUrl: 'https://gateway.test', token: 'token');
 
@@ -87,6 +88,108 @@ void main() {
 
     expect(find.text('还没有连接网关'), findsOneWidget);
   });
+
+  testWidgets('进页时还没配网关，之后配好会自动拉分类', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final clientState = StateProvider<GatewayClient?>((ref) => null);
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        gatewayConfigProvider.overrideWith(_NoGatewayConfigController.new),
+        gatewayClientProvider.overrideWith((ref) => ref.watch(clientState)),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SafeArea(
+              child: PlaylistCategoriesView(source: MusicSource.wy),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('还没有连接网关'), findsOneWidget);
+
+    final client = _FakeGatewayClient();
+    container.read(clientState.notifier).state = client;
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(client.requests, [
+      ['netease'],
+    ]);
+    expect(find.text('摇滚'), findsOneWidget);
+  });
+
+  testWidgets('分类歌单页在平板宽屏排 4 列，长标题卡片不溢出', (tester) async {
+    tester.view.physicalSize = const Size(1024, 768);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final client = _FakeGatewayClient()
+      ..playlistItems = [
+        for (var i = 0; i < 5; i++)
+          GatewayCollection(
+            id: '$i',
+            source: 'netease',
+            name: '这是一个很长很长很长很长的分类歌单标题用来验证换行 $i',
+            coverPath: null,
+            creator: '小明',
+            trackCount: 18,
+          ),
+      ];
+    await _pumpCategoryPlaylists(tester, client);
+
+    final cards = find.byType(GatewayCollectionCard);
+    expect(cards, findsNWidgets(5));
+    final columns = {
+      for (var i = 0; i < 4; i++) tester.getTopLeft(cards.at(i)).dx.round(),
+    };
+    expect(columns, hasLength(4));
+    expect(tester.takeException(), isNull);
+  });
+}
+
+Future<void> _pumpCategoryPlaylists(
+  WidgetTester tester,
+  _FakeGatewayClient client,
+) async {
+  SharedPreferences.setMockInitialValues({});
+  final prefs = await SharedPreferences.getInstance();
+  final container = ProviderContainer(
+    overrides: [
+      sharedPreferencesProvider.overrideWithValue(prefs),
+      gatewayConfigProvider.overrideWith(_FakeGatewayConfigController.new),
+      gatewayClientProvider.overrideWithValue(client),
+    ],
+  );
+  addTearDown(container.dispose);
+
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(
+        home: Scaffold(
+          body: SafeArea(
+            child: GatewayCategoryPlaylistsPage(
+              source: 'netease',
+              categoryId: 'rock',
+              categoryName: '摇滚',
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
 }
 
 Future<void> _pumpPage(
@@ -132,6 +235,7 @@ class _NoGatewayConfigController extends GatewayConfigController {
 class _FakeGatewayClient implements GatewayClient {
   final List<List<String>> requests = <List<String>>[];
   List<GatewayCollection>? items;
+  List<GatewayCollection>? playlistItems;
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -139,6 +243,14 @@ class _FakeGatewayClient implements GatewayClient {
 
   @override
   Map<String, String> get imageHeaders => const <String, String>{};
+
+  @override
+  Future<List<GatewayCollection>> categoryPlaylists({
+    required String source,
+    required String categoryId,
+    String? categoryName,
+    int page = 1,
+  }) async => playlistItems ?? const <GatewayCollection>[];
 
   @override
   Future<List<GatewayCollection>> playlistCategories({

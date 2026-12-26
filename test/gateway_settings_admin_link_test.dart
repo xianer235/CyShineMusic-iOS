@@ -61,13 +61,26 @@ void main() {
     expect(find.byKey(const ValueKey('gateway-open-admin')), findsNothing);
     expect(find.textContaining('令牌由主人在网关管理页生成'), findsOneWidget);
   });
+
+  testWidgets('iPad / 宽屏下设置内容居中限宽 640，输入框不被拉满全屏', (tester) async {
+    await _pumpPage(
+      tester,
+      identity: GatewayIdentity.ownerAll,
+      viewport: const Size(1024, 768),
+    );
+
+    final list = find.byType(ListView);
+    expect(tester.getSize(list).width, 640);
+    expect(tester.getCenter(list).dx, 512);
+  });
 }
 
 Future<void> _pumpPage(
   WidgetTester tester, {
   required GatewayIdentity identity,
+  Size viewport = const Size(430, 1800),
 }) async {
-  tester.view.physicalSize = const Size(430, 1800);
+  tester.view.physicalSize = viewport;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);

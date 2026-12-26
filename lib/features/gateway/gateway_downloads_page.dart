@@ -229,6 +229,25 @@ class _ServerDownloadsViewState extends ConsumerState<ServerDownloadsView> {
   @override
   Widget build(BuildContext context) {
     final client = ref.watch(gatewayClientProvider);
+    // 进页时还没配网关，之后保存配置 / 换网关：立刻重拉队列并恢复轮询，
+    // 不必等下一轮 5 秒定时器（之前要空等一轮才出内容）。
+    ref.listen<GatewayClient?>(gatewayClientProvider, (previous, next) {
+      if (identical(previous, next)) return;
+      if (next == null) {
+        _stopPolling();
+        return;
+      }
+      _history = const <GatewayDownloadHistoryTask>[];
+      _historyTotal = 0;
+      _historyPage = 0;
+      _historyLoaded = false;
+      _historyError = null;
+      _historyLoading = false;
+      _historyLoadingMore = false;
+      unawaited(_load());
+      if (_tabIndex == 3) unawaited(_loadHistory(reset: true));
+      _startPolling();
+    });
     if (client == null) {
       return GatewayNoticeCard(
         icon: Icons.lan_outlined,

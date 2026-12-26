@@ -81,7 +81,8 @@ class NewLibraryStrip extends ConsumerWidget {
           ),
         ),
         SizedBox(
-          height: 168,
+          // 封面 118（1:1）+ 两行标题 + 副标题，长标题换行也不会撑爆。
+          height: gatewayCollectionTileHeight(context, 118),
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             physics: const BouncingScrollPhysics(),

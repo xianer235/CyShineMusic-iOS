@@ -9,6 +9,8 @@ import '../../core/gateway/gateway_config.dart';
 import '../../core/gateway/gateway_identity.dart';
 import '../../core/gateway/gateway_models.dart';
 import '../../core/ui/app_toast.dart';
+import '../../core/ui/car_display_layout.dart';
+import '../shell/shell_bottom_area.dart';
 
 /// 「音乐库网关」设置页：填地址与令牌，测通再保存。
 ///
@@ -300,8 +302,14 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
     // 老网关没有 /api/me（identity 为 null）时保留解析自检入口。
     final canSelfCheck = identity == null || identity.canOps;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+    // 和其他设置子页一致：iPad / 车机宽屏下居中限宽 640，输入框不被拉满全屏。
+    final content = ListView(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        12,
+        16,
+        ShellBottomArea.contentPadding(context, 32),
+      ),
       children: [
         Text(
           '服务器库和播放都经由这个网关。地址填网关本身，不是 music-dl；令牌由服务器主人提供（主人自己的令牌就是 compose 里的 GATEWAY_TOKEN）。',
@@ -431,6 +439,15 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
           ),
         ],
       ],
+    );
+    return Center(
+      child: ConstrainedBox(
+        constraints: CarDisplayLayout.contentConstraints(
+          context,
+          maxWidth: 640,
+        ),
+        child: content,
+      ),
     );
   }
 }

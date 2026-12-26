@@ -12,6 +12,7 @@ import '../../core/models/enums.dart';
 import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../shell/shell_back_target.dart';
+import '../shell/shell_bottom_area.dart';
 import '../shell/widgets/shell_header.dart';
 import 'gateway_widgets.dart';
 
@@ -114,6 +115,11 @@ class _PlaylistCategoriesViewState
   @override
   Widget build(BuildContext context) {
     final client = ref.watch(gatewayClientProvider);
+    // 进页时还没配网关，之后保存配置 / 换网关会自动重拉，不必切页或重进。
+    ref.listen<GatewayClient?>(gatewayClientProvider, (previous, next) {
+      if (identical(previous, next) || next == null) return;
+      unawaited(_load());
+    });
     if (client == null) {
       return GatewayNoticeCard(
         icon: Icons.lan_outlined,
@@ -149,24 +155,39 @@ class _PlaylistCategoriesViewState
       onRefresh: _load,
       child: AppScrollbar(
         controller: _scrollController,
-        child: GridView.builder(
-          controller: _scrollController,
-          physics: const AlwaysScrollableScrollPhysics(
-            parent: BouncingScrollPhysics(),
-          ),
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            mainAxisExtent: 62,
-          ),
-          itemCount: _categories.length,
-          itemBuilder: (context, index) {
-            final category = _categories[index];
-            return _CategoryTile(
-              name: category.name.isEmpty ? '(未命名分类)' : category.name,
-              onTap: () => _openCategory(category),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            const horizontalPadding = 32.0;
+            const gap = 10.0;
+            final available = constraints.maxWidth - horizontalPadding;
+            final columns = gatewayCollectionColumns(available);
+            // 分类名最多两行（bodyMedium 行高 20×2）+ 上下内边距 20 + 余量。
+            final tileHeight = 40 * gatewayTextScaleOf(context) + 24;
+            return GridView.builder(
+              controller: _scrollController,
+              physics: const AlwaysScrollableScrollPhysics(
+                parent: BouncingScrollPhysics(),
+              ),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                4,
+                16,
+                ShellBottomArea.contentPadding(context, 156),
+              ),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: columns,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: gap,
+                mainAxisExtent: tileHeight,
+              ),
+              itemCount: _categories.length,
+              itemBuilder: (context, index) {
+                final category = _categories[index];
+                return _CategoryTile(
+                  name: category.name.isEmpty ? '(未命名分类)' : category.name,
+                  onTap: () => _openCategory(category),
+                );
+              },
             );
           },
         ),
@@ -302,6 +323,11 @@ class _GatewayCategoryPlaylistsPageState
   @override
   Widget build(BuildContext context) {
     final client = ref.watch(gatewayClientProvider);
+    // 进页时还没配网关，之后配好或换了网关要自动重拉。
+    ref.listen<GatewayClient?>(gatewayClientProvider, (previous, next) {
+      if (identical(previous, next) || next == null) return;
+      unawaited(_load());
+    });
     return Column(
       children: [
         // 发现区的路由由 AppShell 让出顶栏空间（详情页容器变换需要导航器
@@ -354,31 +380,45 @@ class _GatewayCategoryPlaylistsPageState
       onRefresh: _load,
       child: AppScrollbar(
         controller: _scrollController,
-        child: GridView.builder(
-          controller: _scrollController,
-          physics: const AlwaysScrollableScrollPhysics(
-            parent: BouncingScrollPhysics(),
-          ),
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            mainAxisSpacing: 14,
-            crossAxisSpacing: 12,
-            mainAxisExtent: 246,
-          ),
-          itemCount: _playlists.length,
-          itemBuilder: (context, index) {
-            final item = _playlists[index];
-            return GatewayCollectionCard(
-              name: item.name,
-              // 必须用签名地址：GatewayCover 对绝对地址不发 Authorization
-              // 头（防止把令牌泄露给第三方图床），而 /api/cover 需要鉴权。
-              // 这里以前用的是未签名的 client.coverUrl，绝对地址又带不了头，
-              // 结果全部 401，分类歌单一张封面都出不来。
-              coverUrl: signedCoverUrl(client, item.coverPath),
-              coverHeaders: client.imageHeaders,
-              subtitle: _subtitle(item),
-              onTap: () => _openPlaylist(item),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            const horizontalPadding = 32.0;
+            const gap = 12.0;
+            final available = constraints.maxWidth - horizontalPadding;
+            final columns = gatewayCollectionColumns(available);
+            final cardWidth = (available - gap * (columns - 1)) / columns;
+            return GridView.builder(
+              controller: _scrollController,
+              physics: const AlwaysScrollableScrollPhysics(
+                parent: BouncingScrollPhysics(),
+              ),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                4,
+                16,
+                ShellBottomArea.contentPadding(context, 156),
+              ),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: columns,
+                mainAxisSpacing: 14,
+                crossAxisSpacing: gap,
+                mainAxisExtent: gatewayCollectionTileHeight(context, cardWidth),
+              ),
+              itemCount: _playlists.length,
+              itemBuilder: (context, index) {
+                final item = _playlists[index];
+                return GatewayCollectionCard(
+                  name: item.name,
+                  // 必须用签名地址：GatewayCover 对绝对地址不发 Authorization
+                  // 头（防止把令牌泄露给第三方图床），而 /api/cover 需要鉴权。
+                  // 这里以前用的是未签名的 client.coverUrl，绝对地址又带不了头，
+                  // 结果全部 401，分类歌单一张封面都出不来。
+                  coverUrl: signedCoverUrl(client, item.coverPath),
+                  coverHeaders: client.imageHeaders,
+                  subtitle: _subtitle(item),
+                  onTap: () => _openPlaylist(item),
+                );
+              },
             );
           },
         ),

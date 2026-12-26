@@ -520,6 +520,37 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('discovery masonry uses four columns on iPad landscape', (
+    tester,
+  ) async {
+    await _useViewport(tester, const Size(1024, 768));
+    final prefs = await _freshPreferences();
+    final fake = _FakeDiscoveryApi();
+    final container = ProviderContainer(
+      overrides: [
+        discoverySourcesProvider.overrideWithValue(_testDiscoverySources),
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        musicApiProvider.overrideWithValue(fake),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      _appWithContainer(
+        container,
+        const FeaturedPlaylistsView(source: MusicSource.kw),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final positions = _cardPositions(tester, MusicSource.kw, 9);
+    expect(
+      positions.values.map((offset) => offset.dx.round()).toSet(),
+      hasLength(4),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('discovery loads the next catalog page near the bottom', (
     tester,
   ) async {

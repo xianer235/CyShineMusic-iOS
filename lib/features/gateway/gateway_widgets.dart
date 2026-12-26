@@ -312,6 +312,31 @@ class _PreviewBadge extends StatelessWidget {
   }
 }
 
+/// 歌单 / 分类卡片网格在给定可用宽度下的列数。
+///
+/// 断点与排行榜页一致：手机竖屏默认 2 列（搜索结果传 `compact: 3`），
+/// 平板横屏、车机等宽屏按宽度加到 4～5 列，避免固定列数被拉成整屏大卡片。
+int gatewayCollectionColumns(double availableWidth, {int compact = 2}) {
+  if (availableWidth >= 1000) return 5;
+  if (availableWidth >= 720) return 4;
+  if (availableWidth >= 500) return 3;
+  return compact;
+}
+
+/// 系统字号相对默认 14 号的缩放倍数（兼容非线性缩放）。
+double gatewayTextScaleOf(BuildContext context) =>
+    MediaQuery.textScalerOf(context).scale(14) / 14;
+
+/// 单张 [GatewayCollectionCard] 在网格里需要的高度。
+///
+/// 封面是 1:1 正方形，[cardWidth] 就是封面高度；下方依次是 6 间距、两行
+/// 标题（20×2）、2 间距、一行副标题（16）。写死高度会在宽屏（封面随列宽
+/// 变大）或长标题换行时把卡片撑爆，必须按列宽 + 字号算，多留 2 像素余量。
+double gatewayCollectionTileHeight(BuildContext context, double cardWidth) {
+  final textScale = gatewayTextScaleOf(context);
+  return cardWidth + 56 * textScale + 10;
+}
+
 /// 歌单 / 榜单卡片（两列网格里的一个）。
 class GatewayCollectionCard extends StatelessWidget {
   const GatewayCollectionCard({
