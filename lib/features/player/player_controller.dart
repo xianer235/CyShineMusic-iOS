@@ -163,11 +163,20 @@ class PlayerController extends StateNotifier<PlayerState>
     if (restored == null) {
       _publishPlaybackMode();
     } else {
+      final autoPlay = _ref.read(settingsProvider).autoPlayOnStartup;
+      unawaited(
+        AppLogger.write(
+          'player',
+          'restore_session start track=${restored.track.id} '
+              'local=${restored.track.isLocal} queue=${restored.queue.length} '
+              'queueIndex=${restored.queueIndex} autoPlay=$autoPlay',
+        ),
+      );
       _pendingRestoredSession = restored;
       _hydrateRestoredSession(restored);
       _sessionRestoreFuture = _restorePersistedSession(
         restored,
-        autoPlay: _ref.read(settingsProvider).autoPlayOnStartup,
+        autoPlay: autoPlay,
       );
       unawaited(_sessionRestoreFuture);
     }
@@ -2227,6 +2236,19 @@ class PlayerController extends StateNotifier<PlayerState>
 
     if (restored && identical(_pendingRestoredSession, snapshot)) {
       _pendingRestoredSession = null;
+      unawaited(
+        AppLogger.write(
+          'player',
+          'restore_session ready track=${snapshot.track.id} autoPlay=$autoPlay',
+        ),
+      );
+    } else if (!restored && identical(_pendingRestoredSession, snapshot)) {
+      unawaited(
+        AppLogger.write(
+          'player',
+          'restore_session failed track=${snapshot.track.id} autoPlay=$autoPlay',
+        ),
+      );
     }
   }
 
