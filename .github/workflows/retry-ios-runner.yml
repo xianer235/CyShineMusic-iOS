@@ -1,0 +1,93 @@
+name: Retry iOS build when no macOS runner is allocated
+
+# GitHub 的 hosted macOS（arm64）机器在高峰期会出现「排队 15 分钟后没分到机器」：
+#   The job was not acquired by Runner of type hosted even after multiple attempts
+# 这时 Build iOS 一步都没执行（runner_name 为空、steps 为空），代码与脚本
+# 都没问题，手动重跑通常几秒钟就能拿到机器（2.0.31 / 2.0.33 / 2.0.40 都是这种）。
+#
+# 这个工作流只在确认是「没拿到 runner」时自动重跑（最多 2 次），真实编译或
+# 校验失败不碰，重试仍失败会停在 Actions 里等人看。
+#
+# 不能合并进 ios-build.yml：那个工作流的 name 不能改（CFBundleVersion 取
+# 自 run number，换工作流标识会从 1 重新数）。
+
+on:
+  workflow_run:
+    workflows:
+      - 'iOS Build (unsigned IPA)'
+    types:
+      - completed
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    name: Rerun if no runner was allocated
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # 只处理 tag 发版（push ios-v*）；当前是第 1、2 次尝试时最多再自动重跑 2 次。
+    if: |
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      startsWith(github.event.workflow_run.head_branch, 'ios-v') &&
+      github.event.workflow_run.run_attempt < 3
+    steps:
+      - name: Check failure reason and rerun
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          JOBS_JSON="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=50")"
+          # 取出 Build iOS 这个 job，判断它是不是「一步都没跑」。
+          TARGET="$(printf '%s' "$JOBS_JSON" | python3 -c '
+          import json, sys
+          jobs = json.load(sys.stdin).get("jobs", [])
+          for job in jobs:
+              if job.get("name") == "Build iOS":
+                  print(json.dumps(job))
+                  break
+          ')"
+
+          if [ -z "$TARGET" ]; then
+            echo "这次运行里没有 Build iOS job（可能是手动触发或其它失败），不自动重跑。"
+            exit 0
+          fi
+
+          info="$(printf '%s' "$TARGET" | python3 -c '
+          import json, sys
+          job = json.load(sys.stdin)
+          print((job.get("runner_name") or "").strip())
+          print(len(job.get("steps") or []))
+          print(job.get("check_run_url") or "")
+          ')"
+
+          RUNNER_NAME="$(printf '%s\n' "$info" | sed -n '1p')"
+          STEP_COUNT="$(printf '%s\n' "$info" | sed -n '2p')"
+          CHECK_URL="$(printf '%s\n' "$info" | sed -n '3p')"
+
+          if [ -n "$RUNNER_NAME" ] || [ "$STEP_COUNT" != "0" ]; then
+            echo "Build iOS 实际跑过步骤（runner=${RUNNER_NAME:-无}，steps=$STEP_COUNT），属于真实构建失败，不自动重跑。"
+            exit 0
+          fi
+
+          # 再核对 GitHub 给出的注解，避免把「手动取消」之类也当作排队失败。
+          if [ -z "$CHECK_URL" ]; then
+            echo "拿不到 check_run 地址，不自动重跑。"
+            exit 0
+          fi
+          ANNOTATIONS="$(gh api "${CHECK_URL}/annotations" --jq '.[].message' || true)"
+          if ! printf '%s' "$ANNOTATIONS" | grep -q 'not acquired by Runner'; then
+            echo "注解里没有 not acquired by Runner，不自动重跑："
+            printf '%s\n' "$ANNOTATIONS" | head -5
+            exit 0
+          fi
+
+          echo "确认 Build iOS 没拿到 macOS runner（第 $ATTEMPT 次尝试），30 秒后重跑失败的 job。"
+          sleep 30
+          gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs"
+          echo "已提交重跑。"
