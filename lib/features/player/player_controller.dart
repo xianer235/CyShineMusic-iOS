@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/music_api.dart';
 import '../../core/gateway/gateway_client.dart';
+import '../../core/gateway/gateway_config.dart';
 import '../../core/gateway/gateway_cover.dart';
 import '../../core/gateway/track_probe.dart';
 import '../../core/gateway/track_probe_controller.dart';
@@ -2173,6 +2174,8 @@ class PlayerController extends StateNotifier<PlayerState>
           recordHistory: false,
         );
       } else if (snapshot.music != null) {
+        // 本地文件没了，回退远程播放：同样要先等网关配置读完。
+        if (!await _awaitGatewayConfig(snapshot)) return;
         restored = await _playRemoteMusic(
           snapshot.music!,
           quality: quality,
@@ -2209,6 +2212,8 @@ class PlayerController extends StateNotifier<PlayerState>
         _discardInvalidRestoredSession();
         return;
       }
+      // 在线 / 服务器库曲目要靠网关解析播放地址，先等配置读盘完成。
+      if (!await _awaitGatewayConfig(snapshot)) return;
       restored = await _playRemoteMusic(
         music,
         quality: quality,
@@ -2223,6 +2228,22 @@ class PlayerController extends StateNotifier<PlayerState>
     if (restored && identical(_pendingRestoredSession, snapshot)) {
       _pendingRestoredSession = null;
     }
+  }
+
+  /// 远程曲目恢复前等网关配置读完，返回 false 表示等待期间会话已作废。
+  ///
+  /// 网关地址在 SharedPreferences、令牌在钥匙串，配置是异步读出来的；冷启动
+  /// 恢复流程往往比它更早跑到「解析播放地址」这一步，此时 `gatewayClientProvider`
+  /// 还是 null，在线曲目会被当成「没配网关」掉进 JS 音源分支（没导过音源就
+  /// 直接报错，而恢复路径 `showErrors=false`，失败是静默的），表现就是
+  /// 「连着服务器时上次播放列表恢复不了」。
+  Future<bool> _awaitGatewayConfig(PlayerSessionSnapshot snapshot) async {
+    try {
+      await _ref.read(gatewayConfigProvider.future);
+    } catch (_) {
+      // 配置读盘失败按「未配置网关」处理，后续走原有解析与提示。
+    }
+    return mounted && identical(_pendingRestoredSession, snapshot);
   }
 
   void _discardInvalidRestoredSession() {

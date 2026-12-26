@@ -50,6 +50,17 @@ class _ServerDownloadsViewState extends ConsumerState<ServerDownloadsView> {
   final Set<String> _acting = <String>{};
   int _tabIndex = 0;
 
+  // C6 服务器下载记录（与当前队列分开：上游持久化的历史，分页返回）。
+  static const int _historyPageSize = 30;
+  List<GatewayDownloadHistoryTask> _history =
+      const <GatewayDownloadHistoryTask>[];
+  int _historyTotal = 0;
+  int _historyPage = 0;
+  bool _historyLoading = false;
+  bool _historyLoadingMore = false;
+  bool _historyLoaded = false;
+  String? _historyError;
+
   @override
   void initState() {
     super.initState();
@@ -87,7 +98,8 @@ class _ServerDownloadsViewState extends ConsumerState<ServerDownloadsView> {
     _pollTimer = null;
   }
 
-  /// 切换筛选：只有「进行中」需要持续轮询，另外两个只拉一次。
+  /// 切换筛选：只有「进行中」需要持续轮询，其余只拉一次。
+  /// 第 4 个「下载记录」是另一个接口（C6），首次切过去才拉。
   void _switchTab(int index) {
     if (index == _tabIndex) return;
     setState(() => _tabIndex = index);
@@ -96,7 +108,58 @@ class _ServerDownloadsViewState extends ConsumerState<ServerDownloadsView> {
     } else {
       _stopPolling();
     }
+    if (index == 3) {
+      if (!_historyLoaded && !_historyLoading) {
+        unawaited(_loadHistory(reset: true));
+      }
+      return;
+    }
     unawaited(_load(silent: true));
+  }
+
+  /// 拉服务器下载记录。首次/重试传 [reset]；翻页追加，失败保留现有列表。
+  Future<void> _loadHistory({required bool reset}) async {
+    final client = ref.read(gatewayClientProvider);
+    if (client == null) return;
+    if (_historyLoading || _historyLoadingMore) return;
+    final page = reset ? 1 : _historyPage + 1;
+    setState(() {
+      if (reset) {
+        _historyLoading = true;
+        _historyError = null;
+      } else {
+        _historyLoadingMore = true;
+      }
+    });
+    try {
+      final result = await client.downloadHistory(
+        page: page,
+        pageSize: _historyPageSize,
+      );
+      if (!mounted) return;
+      setState(() {
+        _history = reset
+            ? result.tasks
+            : <GatewayDownloadHistoryTask>[..._history, ...result.tasks];
+        _historyTotal = result.total;
+        _historyPage = result.page > 0 ? result.page : page;
+        _historyLoaded = true;
+        _historyLoading = false;
+        _historyLoadingMore = false;
+        _historyError = null;
+      });
+    } on GatewayException catch (error) {
+      if (!mounted) return;
+      final hadData = _history.isNotEmpty;
+      setState(() {
+        _historyLoading = false;
+        _historyLoadingMore = false;
+        if (!hadData) _historyError = error.displayMessage;
+      });
+      if (hadData) {
+        showAppToast(context, error.displayMessage, type: AppToastType.error);
+      }
+    }
   }
 
   Future<void> _load({bool silent = false, bool manual = false}) async {
@@ -142,7 +205,11 @@ class _ServerDownloadsViewState extends ConsumerState<ServerDownloadsView> {
     if (_acting.contains(task.id)) return;
     setState(() => _acting.add(task.id));
     try {
-      await client.downloadAction(task.id, action);
+      if (action == 'delete') {
+        await client.deleteDownloadTask(task.id);
+      } else {
+        await client.downloadAction(task.id, action);
+      }
       if (!mounted) return;
       showAppToast(context, switch (action) {
         'retry' => '已重新提交',
@@ -187,13 +254,16 @@ class _ServerDownloadsViewState extends ConsumerState<ServerDownloadsView> {
 
     final queue = _queue;
     final allTasks = queue?.tasks ?? const <GatewayDownloadTask>[];
-    final tasks = allTasks
-        .where((task) => downloadBucketOf(task.status) == _currentBucket)
-        .toList();
+    final isHistory = _tabIndex == 3;
+    final tasks = isHistory
+        ? const <GatewayDownloadTask>[]
+        : allTasks
+              .where((task) => downloadBucketOf(task.status) == _currentBucket)
+              .toList();
 
     return Column(
       children: [
-        if (queue != null)
+        if (!isHistory && queue != null)
           _CountsBar(
             counts: queue.counts,
             total: queue.total,
@@ -207,7 +277,9 @@ class _ServerDownloadsViewState extends ConsumerState<ServerDownloadsView> {
           onChanged: _switchTab,
         ),
         Expanded(
-          child: tasks.isEmpty
+          child: isHistory
+              ? _buildHistory()
+              : tasks.isEmpty
               ? GatewayNoticeCard(
                   icon: Icons.download_done_rounded,
                   title: _emptyTitle,
@@ -234,6 +306,98 @@ class _ServerDownloadsViewState extends ConsumerState<ServerDownloadsView> {
                     ),
                   ),
                 ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildHistory() {
+    if (_historyLoading && _history.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_historyError != null && _history.isEmpty) {
+      return GatewayNoticeCard(
+        icon: Icons.cloud_off_rounded,
+        title: '没读到下载记录',
+        message: _historyError!,
+        actionLabel: '重试',
+        onAction: () => _loadHistory(reset: true),
+      );
+    }
+    if (_history.isEmpty) {
+      return const GatewayNoticeCard(
+        icon: Icons.history_rounded,
+        title: '还没有服务器下载记录',
+        message: '在歌曲或歌单页点「存到服务器库」，完成的任务会记在这里。',
+      );
+    }
+    final hasMore = _history.length < _historyTotal;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 4, 6, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _historyTotal > 0
+                      ? '共 $_historyTotal 条服务器下载记录'
+                      : '服务器下载记录',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: '刷新下载记录',
+                visualDensity: VisualDensity.compact,
+                onPressed: _historyLoading
+                    ? null
+                    : () => _loadHistory(reset: true),
+                icon: const Icon(Icons.refresh_rounded, size: 20),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: AppRefreshIndicator(
+            onRefresh: () => _loadHistory(reset: true),
+            child: AppScrollbar(
+              controller: _scrollController,
+              child: ListView.separated(
+                controller: _scrollController,
+                physics: const AlwaysScrollableScrollPhysics(
+                  parent: BouncingScrollPhysics(),
+                ),
+                padding: const EdgeInsets.only(bottom: 24),
+                itemCount: _history.length + (hasMore ? 1 : 0),
+                separatorBuilder: (_, _) =>
+                    const Divider(height: 1, indent: 18, endIndent: 18),
+                itemBuilder: (context, index) {
+                  if (index >= _history.length) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      child: Center(
+                        child: _historyLoadingMore
+                            ? const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : TextButton(
+                                onPressed: () =>
+                                    _loadHistory(reset: false),
+                                child: const Text('加载更多'),
+                              ),
+                      ),
+                    );
+                  }
+                  return _HistoryRow(task: _history[index]);
+                },
+              ),
+            ),
+          ),
         ),
       ],
     );
@@ -313,12 +477,17 @@ class _FilterTabs extends StatelessWidget {
             ButtonSegment(value: 0, label: Text('进行中 $running')),
             ButtonSegment(value: 1, label: Text('已完成 $completed')),
             ButtonSegment(value: 2, label: Text('失败 $failed')),
+            const ButtonSegment(value: 3, label: Text('下载记录')),
           ],
           selected: {index},
           showSelectedIcon: false,
           style: const ButtonStyle(
             visualDensity: VisualDensity.compact,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            padding: WidgetStatePropertyAll(
+              EdgeInsets.symmetric(horizontal: 6),
+            ),
+            textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 13)),
           ),
           onSelectionChanged: (value) => onChanged(value.first),
         ),
@@ -388,6 +557,77 @@ class _CountsBar extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 一条服务器下载记录：标题 + 歌手 / 完成时间 + 状态。没有重试或取消，
+/// 这些是已经跑完的任务（清理队列任务在「已完成 / 失败」里，不在历史里）。
+class _HistoryRow extends StatelessWidget {
+  const _HistoryRow({required this.task});
+
+  final GatewayDownloadHistoryTask task;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bucket = downloadBucketOf(task.status);
+    final failed = bucket == DownloadBucket.failed;
+    final meta = [
+      if (task.artist.isNotEmpty) task.artist,
+      if (task.finishedAt.isNotEmpty) formatDownloadFinishedAt(task.finishedAt),
+    ].join(' · ');
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  task.title.isEmpty ? '(无标题)' : task.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w500),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  meta.isEmpty ? '完成时间未知' : meta,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            downloadStatusLabel(task.status),
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: failed ? scheme.error : scheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 把网关返回的秒级 RFC3339 转成本地时间 `yyyy-MM-dd HH:mm`；
+/// 解析不了就原样显示，不把时间藏掉。
+String formatDownloadFinishedAt(String raw) {
+  final value = raw.trim();
+  if (value.isEmpty) return '';
+  final parsed = DateTime.tryParse(value);
+  if (parsed == null) return value;
+  final local = parsed.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${local.year}-${two(local.month)}-${two(local.day)} '
+      '${two(local.hour)}:${two(local.minute)}';
 }
 
 class _TaskRow extends StatelessWidget {

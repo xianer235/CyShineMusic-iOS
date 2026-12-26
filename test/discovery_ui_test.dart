@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:cy_shine_music/core/api/music_api.dart';
+import 'package:cy_shine_music/core/gateway/gateway_identity.dart';
 import 'package:cy_shine_music/core/gateway/gateway_models.dart';
 import 'package:cy_shine_music/core/gateway/gateway_track_mapper.dart';
 import 'package:cy_shine_music/core/models/download_capabilities.dart';
@@ -841,6 +842,54 @@ void main() {
       expect(find.byKey(const ValueKey('discovery-browse-entry')), findsNothing);
     },
   );
+
+  testWidgets('身份没有平台账号歌单能力时不出现「我的歌单」页签', (tester) async {
+    await _useViewport(tester, const Size(390, 844));
+    final prefs = await _freshPreferences();
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        musicApiProvider.overrideWithValue(_FakeDiscoveryApi()),
+        gatewayIdentityProvider.overrideWith(
+          () => _StubIdentityController(
+            const GatewayIdentity(
+              name: 'xiaoming',
+              role: 'guest',
+              capabilities: {GatewayCapability.read},
+              serverReadOnly: false,
+            ),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(_appWithContainer(container, const SearchPage()));
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(Tab, '精选歌单'), findsOneWidget);
+    expect(find.widgetWithText(Tab, '我的歌单'), findsNothing);
+  });
+
+  testWidgets('主人身份在发现页末尾多出「我的歌单」页签', (tester) async {
+    await _useViewport(tester, const Size(390, 844));
+    final prefs = await _freshPreferences();
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        musicApiProvider.overrideWithValue(_FakeDiscoveryApi()),
+        gatewayIdentityProvider.overrideWith(
+          () => _StubIdentityController(GatewayIdentity.ownerAll),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(_appWithContainer(container, const SearchPage()));
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(Tab, '我的歌单'), findsOneWidget);
+  });
 
   testWidgets(
     'album search loads the next page instead of showing only the first',
@@ -1706,4 +1755,13 @@ Widget _appWithContainer(ProviderContainer container, Widget home) {
       home: Scaffold(body: home),
     ),
   );
+}
+
+class _StubIdentityController extends GatewayIdentityController {
+  _StubIdentityController(this.identity);
+
+  final GatewayIdentity identity;
+
+  @override
+  Future<GatewayIdentity?> build() async => identity;
 }

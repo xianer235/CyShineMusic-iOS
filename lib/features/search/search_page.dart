@@ -43,7 +43,7 @@ import '../shell/shell_navigation.dart';
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key, this.initialTab = 0});
 
-  /// 发现页默认打开哪个页签：0 最近 / 1 排行榜 / 2 精选歌单 / 3 分类。
+  /// 发现页默认打开哪个页签：0 最近 / 1 排行榜 / 2 精选歌单 / 3 分类 / 4 我的歌单。
   /// 旧链接 `/discover/browse?tab=` 会换算成这里的值再重定向到 `/`。
   final int initialTab;
 

@@ -346,8 +346,21 @@ class GatewayClient {
 
   Future<List<GatewayCollection>> recommend() async =>
       _collections('/api/recommend');
-  Future<List<GatewayCollection>> userPlaylists() async =>
-      _collections('/api/user-playlists');
+
+  /// 平台账号里的个人歌单（A5）。
+  ///
+  /// `sources` 是 music-dl 平台代码（netease/qq/kugou/soda/spotify）；上游只支持
+  /// 这几个平台，传不支持的值会被当成「全部支持平台」返回，调用方要按需要的平台过滤。
+  Future<List<GatewayCollection>> userPlaylists({
+    List<String> sources = const [],
+  }) async {
+    final params = <String, dynamic>{};
+    for (final s in sources) {
+      params.update('sources', (v) => '$v,$s', ifAbsent: () => s);
+    }
+    final json = await _getJson('/api/user-playlists', query: params);
+    return _collectionsFromJson(json['collections']);
+  }
 
   Future<List<GatewayCollection>> _collections(String path) async {
     final json = await _getJson(path);
@@ -550,6 +563,26 @@ class GatewayClient {
 
   Future<void> downloadAction(String id, String action) async {
     await _postJson('/api/downloads/${Uri.encodeComponent(id)}/$action');
+  }
+
+  /// 删除存歌队列里的一个任务（C5 的 DELETE 形态）。
+  Future<void> deleteDownloadTask(String id) async {
+    await _deleteJson(
+      '/api/downloads/${Uri.encodeComponent(id)}',
+      notFoundMessage: '服务器上找不到这个下载任务，可能已经被删掉了',
+    );
+  }
+
+  /// 服务器下载记录（C6）：上游是持久化的下载历史，不是当前队列。
+  Future<GatewayDownloadHistoryPage> downloadHistory({
+    int page = 1,
+    int pageSize = 30,
+  }) async {
+    final json = await _getJson(
+      '/api/downloads/history',
+      query: <String, dynamic>{'page': page, 'page_size': pageSize},
+    );
+    return GatewayDownloadHistoryPage.fromJson(json);
   }
 
   Future<void> refreshLibrary() async {

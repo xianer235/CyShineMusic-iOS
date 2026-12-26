@@ -585,6 +585,75 @@ class GatewayDownloadTask {
   }
 }
 
+/// `/api/downloads/history` 里的一条服务器下载记录。
+///
+/// 与队列任务不同，记录不带错误信息，也没有可操作的队列状态机；
+/// 只用于回看「哪些歌已经存到服务器过」。
+class GatewayDownloadHistoryTask {
+  const GatewayDownloadHistoryTask({
+    required this.id,
+    required this.title,
+    required this.artist,
+    required this.status,
+    required this.finishedAt,
+  });
+
+  final String id;
+  final String title;
+  final String artist;
+  final String status;
+
+  /// 上游归一成的秒级 RFC3339（或空串）。
+  final String finishedAt;
+
+  factory GatewayDownloadHistoryTask.fromJson(Map<String, dynamic> json) {
+    return GatewayDownloadHistoryTask(
+      id: (json['id'] as String?) ?? '',
+      title: ((json['title'] as String?) ?? '').trim(),
+      artist: ((json['artist'] as String?) ?? '').trim(),
+      status: ((json['status'] as String?) ?? '').trim(),
+      finishedAt: ((json['finishedAt'] as String?) ?? '').trim(),
+    );
+  }
+}
+
+/// `/api/downloads/history` 的分页结果。
+class GatewayDownloadHistoryPage {
+  const GatewayDownloadHistoryPage({
+    required this.tasks,
+    required this.total,
+    required this.page,
+  });
+
+  final List<GatewayDownloadHistoryTask> tasks;
+  final int total;
+  final int page;
+
+  factory GatewayDownloadHistoryPage.fromJson(Map<String, dynamic> json) {
+    final rawTasks = json['tasks'];
+    final tasks = <GatewayDownloadHistoryTask>[];
+    if (rawTasks is List) {
+      for (final item in rawTasks) {
+        if (item is Map<String, dynamic>) {
+          tasks.add(GatewayDownloadHistoryTask.fromJson(item));
+        } else if (item is Map) {
+          tasks.add(
+            GatewayDownloadHistoryTask.fromJson(
+              Map<String, dynamic>.from(item),
+            ),
+          );
+        }
+      }
+    }
+    final rawTotal = (json['total'] as num?)?.toInt() ?? 0;
+    return GatewayDownloadHistoryPage(
+      tasks: tasks,
+      total: rawTotal < tasks.length ? tasks.length : rawTotal,
+      page: (json['page'] as num?)?.toInt() ?? 1,
+    );
+  }
+}
+
 /// `/api/downloads/container` 的返回（整单入队）。
 ///
 /// `total` 是上游认下的整单曲目数，比 `accepted + skipped` 更能说明

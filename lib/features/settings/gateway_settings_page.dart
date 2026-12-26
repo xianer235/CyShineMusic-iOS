@@ -116,14 +116,14 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
     }
   }
 
-  /// 打开网关自带的诊断页（`{baseUrl}/player`）。
-  Future<void> _openGatewayPage() async {
+  /// 用系统浏览器打开网关自带页面（`/player` 自检页、`/admin` 管理页）。
+  Future<void> _openGatewayUrl(String path) async {
     final base = ref.read(gatewayConfigProvider).valueOrNull?.baseUrl ?? '';
     if (base.isEmpty) {
       showAppToast(context, '还没有保存网关地址', type: AppToastType.warning);
       return;
     }
-    final uri = Uri.parse('$base/player');
+    final uri = Uri.parse('$base$path');
     try {
       final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!opened && mounted) {
@@ -134,6 +134,12 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
       showAppToast(context, '打开失败：$error', type: AppToastType.error);
     }
   }
+
+  /// 网关自带的诊断页（`{baseUrl}/player`）。
+  Future<void> _openGatewayPage() => _openGatewayUrl('/player');
+
+  /// 网关管理页（`{baseUrl}/admin`）：添加游客、配置能力、重置令牌。
+  Future<void> _openAdminPage() => _openGatewayUrl('/admin');
 
   GatewayConfig? _draftConfig() {
     final rawUrl = _urlController.text.trim();
@@ -394,7 +400,12 @@ class _GatewaySettingsPageState extends ConsumerState<GatewaySettingsPage> {
           ),
           if (identity != null) ...[
             const SizedBox(height: 18),
-            _IdentityCard(identity: identity, baseUrl: saved.baseUrl, theme: theme),
+            _IdentityCard(
+              identity: identity,
+              baseUrl: saved.baseUrl,
+              theme: theme,
+              onOpenAdmin: identity.isOwner ? _openAdminPage : null,
+            ),
           ],
           if (canSelfCheck) ...[
             const SizedBox(height: 26),
@@ -433,11 +444,15 @@ class _IdentityCard extends StatelessWidget {
     required this.identity,
     required this.baseUrl,
     required this.theme,
+    this.onOpenAdmin,
   });
 
   final GatewayIdentity identity;
   final String baseUrl;
   final ThemeData theme;
+
+  /// 只有主人有管理页入口；游客拿游客令牌打开 `/admin` 也做不了操作。
+  final VoidCallback? onOpenAdmin;
 
   @override
   Widget build(BuildContext context) {
@@ -509,6 +524,24 @@ class _IdentityCard extends StatelessWidget {
               height: 1.45,
             ),
           ),
+          if (onOpenAdmin != null) ...[
+            const SizedBox(height: 2),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const ValueKey('gateway-open-admin'),
+                onPressed: onOpenAdmin,
+                icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                label: const Text('打开管理页'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

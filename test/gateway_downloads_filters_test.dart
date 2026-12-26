@@ -82,4 +82,23 @@ void main() {
       expect(downloadStatusLabel(''), '未知');
     });
   });
+
+  group('formatDownloadFinishedAt', () {
+    test('空串与非法时间原样返回', () {
+      expect(formatDownloadFinishedAt(''), '');
+      expect(formatDownloadFinishedAt('  '), '');
+      expect(formatDownloadFinishedAt('not-a-time'), 'not-a-time');
+    });
+
+    test('RFC3339 转成本地 yyyy-MM-dd HH:mm', () {
+      const raw = '2026-12-26T02:03:04Z';
+      final local = DateTime.parse(raw).toLocal();
+      String two(int n) => n.toString().padLeft(2, '0');
+      expect(
+        formatDownloadFinishedAt(raw),
+        '${local.year}-${two(local.month)}-${two(local.day)} '
+        '${two(local.hour)}:${two(local.minute)}',
+      );
+    });
+  });
 }

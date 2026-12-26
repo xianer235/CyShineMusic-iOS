@@ -12,6 +12,7 @@ import 'core/services/app_logger.dart';
 import 'core/services/native_log_bridge.dart';
 import 'core/services/ui_health.dart';
 import 'core/debug/debug_paint_guard.dart';
+import 'core/gateway/gateway_config.dart';
 import 'core/storage/default_dirs.dart';
 import 'core/storage/settings_store.dart';
 import 'features/offline/offline_lifecycle.dart';
@@ -65,6 +66,15 @@ Future<void> main() async {
       playerAudioHandlerProvider.overrideWithValue(audioHandler),
     ],
   );
+  // 网关配置（地址在 SharedPreferences、令牌在钥匙串）是异步读出来的。
+  // 播放器恢复上次会话、歌单/收藏云备份补传都会在首帧后立刻读
+  // gatewayClientProvider；配置没读完时它是 null，会被静默当成「没配网关」
+  // 跳过（在线曲目恢复失败、云备份不补拉）。在 runApp 前等一次。
+  try {
+    await container.read(gatewayConfigProvider.future);
+  } catch (_) {
+    // 读盘失败不阻断启动，后面按「未配置网关」处理。
+  }
   // The media-service engine can start without an Activity or a rendered
   // frame. Install widget controls before runApp, using the same providers.
   await container.read(musicHomeWidgetProvider).initialize();

@@ -9,6 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:cy_shine_music/core/api/music_api.dart';
+import 'package:cy_shine_music/core/gateway/gateway_client.dart';
+import 'package:cy_shine_music/core/gateway/gateway_config.dart';
+import 'package:cy_shine_music/core/gateway/gateway_models.dart';
 import 'package:cy_shine_music/core/models/enums.dart';
 import 'package:cy_shine_music/core/models/lyric_info.dart';
 import 'package:cy_shine_music/core/models/music_info.dart';
@@ -170,6 +173,73 @@ void main() {
       await _waitUntil(() => harness.audio.playCount == 1);
       expect(harness.audio.playing, isTrue);
       expect(harness.container.read(playerControllerProvider).track, isNotNull);
+    },
+  );
+
+  test(
+    'restored online session waits for the gateway config before resolving',
+    () async {
+      // 网关配置（令牌在钥匙串）是异步读出来的。冷启动恢复在线曲目时配置
+      // 往往还没读完，不能因为 gatewayClientProvider 暂时是 null 就当成
+      // 「没配网关」掉进 JS 音源分支，把恢复静默判失败。
+      final snapshot = PlayerSessionSnapshot(
+        track: PersistedPlayerTrack(
+          id: 'kw:song-1:remote',
+          kindCode: PersistedPlayerTrack.remoteKindCode,
+          title: 'Test Song',
+          artist: 'Test Singer',
+          album: 'Test Album',
+          sourceLabel: MusicSource.kw.label,
+          qualityLabel: Quality.k128.code,
+        ),
+        music: _music(),
+        qualityCode: Quality.k128.code,
+      );
+      SharedPreferences.setMockInitialValues({
+        'auto_play_on_startup': true,
+        playerSessionSnapshotStorageKey: jsonEncode(snapshot.toJson()),
+      });
+      final preferences = await SharedPreferences.getInstance();
+      final audio = _FakeAudioHandler(loadFailures: 0);
+      addTearDown(audio.disposeHandler);
+      final configGate = Completer<GatewayConfig>();
+      const config = GatewayConfig(
+        baseUrl: 'http://gateway.test',
+        token: 'test-token-1234',
+      );
+      final gateway = _GatewaySessionClient(config);
+      final container = ProviderContainer(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(preferences),
+          playerAudioHandlerProvider.overrideWithValue(audio),
+          musicApiProvider.overrideWithValue(_FakeMusicApi()),
+          gatewayConfigProvider.overrideWith(
+            () => _DelayedGatewayConfigController(configGate.future),
+          ),
+          gatewayClientProvider.overrideWith((ref) {
+            final loaded = ref.watch(gatewayConfigProvider).valueOrNull;
+            return loaded == null || !loaded.isConfigured ? null : gateway;
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      container.read(playerControllerProvider);
+      await pumpEventQueue(times: 20);
+      expect(gateway.playAnyCalls, 0);
+      expect(audio.loadedUris, isEmpty);
+
+      configGate.complete(config);
+      await _waitUntil(() => audio.playCount == 1);
+
+      final state = container.read(playerControllerProvider);
+      expect(gateway.playAnyCalls, 1);
+      expect(state.track?.id, 'kw:song-1:remote');
+      expect(state.loading, isFalse);
+      expect(state.error, isNull);
+      expect(audio.loadedUris, [
+        Uri.parse('http://gateway.test/api/stream/test-token'),
+      ]);
     },
   );
 
@@ -957,6 +1027,68 @@ class _FakeMusicApi extends MusicApi {
     required MusicInfo musicInfo,
     bool preferCached = true,
   }) async => null;
+}
+
+/// 配置读盘还没完成的网关配置 provider（模拟钥匙串异步读取）。
+class _DelayedGatewayConfigController extends GatewayConfigController {
+  _DelayedGatewayConfigController(this._configFuture);
+
+  final Future<GatewayConfig> _configFuture;
+
+  @override
+  Future<GatewayConfig> build() => _configFuture;
+}
+
+/// 只实现恢复在线曲目要用到的两个接口的假网关。
+class _GatewaySessionClient implements GatewayClient {
+  _GatewaySessionClient(this.config);
+
+  @override
+  final GatewayConfig config;
+
+  int playAnyCalls = 0;
+
+  @override
+  String get baseUrl => config.baseUrl;
+
+  @override
+  Map<String, String> get imageHeaders => const <String, String>{};
+
+  @override
+  Future<GatewayPlayInfo> playAny({
+    required String source,
+    required String id,
+    String? name,
+    String? artist,
+    String? album,
+    int? duration,
+    Map<String, dynamic>? extra,
+    bool autoSave = false,
+  }) async {
+    playAnyCalls++;
+    return GatewayPlayInfo(
+      path: '/api/stream/test-token',
+      url: '${config.baseUrl}/api/stream/test-token',
+      bitrate: '',
+      previewOnly: false,
+      switchedFrom: '',
+    );
+  }
+
+  @override
+  Future<String?> lyric({
+    required String source,
+    required String id,
+    String? name,
+    String? artist,
+    String? album,
+    int? duration,
+    Map<String, dynamic>? extra,
+  }) async => null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('测试里没有实现 ${invocation.memberName}');
 }
 
 Future<void> _waitUntil(bool Function() predicate) async {

@@ -105,4 +105,44 @@ void main() {
       expect(collection.createdAt, '2026-01-02T03:04:05Z');
     });
   });
+
+  group('GatewayDownloadHistoryPage.fromJson', () {
+    test('解析下载记录与分页', () {
+      final page = GatewayDownloadHistoryPage.fromJson({
+        'tasks': [
+          {
+            'id': 'r1',
+            'title': ' 晚安 ',
+            'artist': ' 张三 ',
+            'status': 'success',
+            'finishedAt': '2026-12-26T02:03:04Z',
+          },
+        ],
+        'total': 42,
+        'page': 2,
+      });
+      expect(page.tasks, hasLength(1));
+      expect(page.tasks.single.id, 'r1');
+      expect(page.tasks.single.title, '晚安');
+      expect(page.tasks.single.artist, '张三');
+      expect(page.tasks.single.status, 'success');
+      expect(page.tasks.single.finishedAt, '2026-12-26T02:03:04Z');
+      expect(page.total, 42);
+      expect(page.page, 2);
+    });
+
+    test('缺 total 时按当前页条数兜底，缺字段不抛异常', () {
+      final page = GatewayDownloadHistoryPage.fromJson({
+        'tasks': [
+          {'title': 'A'},
+          {'title': 'B'},
+        ],
+      });
+      expect(page.total, 2);
+      expect(page.page, 1);
+      expect(page.tasks[0].id, '');
+      expect(page.tasks[0].artist, '');
+      expect(page.tasks[0].finishedAt, '');
+    });
+  });
 }
