@@ -7,7 +7,6 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
-import android.os.SystemClock
 import android.util.Log
 import com.un4seen.bass.BASS
 import com.un4seen.bass.BASS_FX
@@ -427,33 +426,13 @@ class BassPlayerPlugin :
             requestedMs.coerceIn(0, end)
         }
         val bytePosition = BASS.BASS_ChannelSeconds2Bytes(stream, targetMs / 1000.0)
-        var success = bytePosition >= 0 && BASS.BASS_ChannelSetPosition(stream, bytePosition, BASS.BASS_POS_BYTE)
-        if (!success && remoteSource && BASS.BASS_ErrorGetCode() == BASS.BASS_ERROR_POSITION) {
-            val startWait = SystemClock.uptimeMillis()
-            val maxWaitMs = 1500L
-            while (!success && (SystemClock.uptimeMillis() - startWait) < maxWaitMs) {
-                try {
-                    Thread.sleep(50)
-                } catch (_: InterruptedException) {
-                    break
-                }
-                if (stream == 0) break
-                success = BASS.BASS_ChannelSetPosition(stream, bytePosition, BASS.BASS_POS_BYTE)
-            }
-        }
+        val success = bytePosition >= 0 &&
+            BASS.BASS_ChannelSetPosition(stream, bytePosition, BASS.BASS_POS_BYTE)
         if (!success) {
-            if (remoteSource) {
-                Log.w(
-                    TAG,
-                    "Remote stream seek to ${targetMs}ms failed (bassCode=${BASS.BASS_ErrorGetCode()}), falling back to 0ms",
-                )
-                val zeroPos = BASS.BASS_ChannelSeconds2Bytes(stream, 0.0)
-                if (zeroPos >= 0) {
-                    BASS.BASS_ChannelSetPosition(stream, zeroPos, BASS.BASS_POS_BYTE)
-                }
-            } else {
-                fail("seek")
-            }
+            // 远端流还没缓冲到目标位置时 BASS 返回 BASS_ERROR_POSITION(7)。
+            // 原样抛给 Dart 层（PlayerController 会等缓冲追上再重试）；
+            // 不在这里阻塞引擎线程重试，也不要悄悄退回 0ms——那等于把跳转吞了。
+            fail("seek")
         }
         completed = false
         processingState = if (playing) STATE_READY else STATE_READY

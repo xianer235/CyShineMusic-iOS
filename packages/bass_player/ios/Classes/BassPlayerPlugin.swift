@@ -11,7 +11,6 @@
 //
 // 因为契约一致，lib/ 与 packages/bass_player/lib/bass_player.dart 都不需要改动。
 
-import AVFAudio
 import Flutter
 import Foundation
 import UIKit
@@ -257,7 +256,14 @@ public final class BassPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
   private func initializeEngine() throws -> [String: Any?] {
     if initialized { return engineInfo() }
 
-    try configureAudioSession()
+    // 音频会话的类别、是否混音统一由 Dart 的 audio_session 管理，这里必须让 BASS 别碰它：
+    // BASS 默认 BASS_CONFIG_IOS_SESSION = MIX + BTHFP，BASS_Init 会把会话改回
+    // Playback + mixWithOthers，导致设置里关掉「允许与其他 APP 共同播放」也照样混音。
+    // 置为 DISABLE 后 BASS 仍会自行激活会话、处理打断，只是不再改 category / options。
+    _ = BASS_SetConfig(
+      UInt32(BASS_CONFIG_IOS_SESSION),
+      UInt32(BASS_IOS_SESSION_DISABLE)
+    )
 
     let rawVersion = BASS_GetVersion()
     bassVersion = BassPlayerPlugin.versionString(rawVersion)
@@ -331,19 +337,6 @@ public final class BassPlayerPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
     info["srcQuality"] = Int(BASS_GetConfig(UInt32(BASS_CONFIG_SRC)))
     info["srcQualitySample"] = Int(BASS_GetConfig(UInt32(BASS_CONFIG_SRC_SAMPLE)))
     return info
-  }
-
-  private func configureAudioSession() throws {
-    // 后台播放 + 锁屏控制依赖 .playback；audio_service 会在 Dart 侧接管
-    // NowPlayingInfo，这里只负责把 session 建起来。
-    do {
-      let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.playback, mode: .default, options: [])
-      try session.setActive(true)
-    } catch {
-      // 不起音频会话不该阻断播放（例如单元测试环境），只记录。
-      try? AppLog.write("bass", "AVAudioSession 配置失败: \(error)")
-    }
   }
 
   // MARK: - 播放控制

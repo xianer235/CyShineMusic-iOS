@@ -5,7 +5,7 @@ import 'dart:math' as math;
 import 'package:audio_service/audio_service.dart'
     show AudioServiceRepeatMode, AudioServiceShuffleMode, MediaItem;
 import 'package:bass_player/bass_player.dart'
-    show BassPlaybackSnapshot, BassProcessingState;
+    show BassPlaybackSnapshot, BassProcessingState, BassPlayerException;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -76,12 +76,27 @@ final playbackStallRecoveryDelayProvider = Provider<Duration>(
   (_) => _stalledPlaybackRecoveryDelay,
 );
 
+/// 远端流还没下载到目标位置时，BASS 用 [BASS_ERROR_POSITION] 拒掉定位。
+/// 不把这次跳转丢掉：界面先停在目标位置，按这个间隔重试，缓冲追上就落位。
+const _bufferedSeekRetryInterval = Duration(milliseconds: 150);
+const _bufferedSeekTimeout = Duration(seconds: 15);
+const _bassErrorPosition = 7;
+
+final bufferedSeekRetryIntervalProvider = Provider<Duration>(
+  (_) => _bufferedSeekRetryInterval,
+);
+final bufferedSeekTimeoutProvider = Provider<Duration>(
+  (_) => _bufferedSeekTimeout,
+);
+
 class PlayerController extends StateNotifier<PlayerState>
     with WidgetsBindingObserver {
   PlayerController(this._ref)
     : _audioHandler = _ref.read(playerAudioHandlerProvider),
       _sessionStore = PlayerSessionStore(_ref.read(sharedPreferencesProvider)),
       _stallRecoveryDelay = _ref.read(playbackStallRecoveryDelayProvider),
+      _bufferedSeekRetryInterval = _ref.read(bufferedSeekRetryIntervalProvider),
+      _bufferedSeekTimeout = _ref.read(bufferedSeekTimeoutProvider),
       super(const PlayerState()) {
     _audioHandler.bindTransportCallbacks(
       owner: this,
@@ -94,7 +109,11 @@ class PlayerController extends StateNotifier<PlayerState>
     _subscriptions = [
       _audioHandler.positionStream.listen((position) {
         if (!mounted || _transportSuppressionToken != null) return;
-        state = state.copyWith(position: position);
+        // 远端流的定位还在等缓冲时，进度条/歌词要停在用户点的目标位置，
+        // 否则会被仍在播放的旧位置每 200ms 拉回去，看起来就像跳转被吞了。
+        if (_bufferedSeekTarget == null) {
+          state = state.copyWith(position: position);
+        }
         // 3 秒规则下"上一首"在播过 3 秒后就变成可点（回本曲开头），
         // 但可用性原本只在切歌 / 暂停 / 换模式时才算，第一首会一直显示灰色。
         // 这里只在布尔值真的翻转时才补一次状态，避免每 200ms 都通知 UI。
@@ -295,6 +314,8 @@ class PlayerController extends StateNotifier<PlayerState>
   final PlayerAudioHandler _audioHandler;
   final PlayerSessionStore _sessionStore;
   final Duration _stallRecoveryDelay;
+  final Duration _bufferedSeekRetryInterval;
+  final Duration _bufferedSeekTimeout;
   late final List<StreamSubscription<Object?>> _subscriptions;
   Timer? _positionCheckpointTimer;
   Timer? _stallRecoveryTimer;
@@ -311,6 +332,14 @@ class PlayerController extends StateNotifier<PlayerState>
 
   /// 用户在加载/切源期间拖过的进度条目标，流就绪后补执行。
   Duration? _pendingSeekPosition;
+
+  /// 远端流暂时没缓冲到目标位置时的待跳转目标（见 [_armBufferedSeek]）。
+  Timer? _bufferedSeekRetryTimer;
+  Duration? _bufferedSeekTarget;
+  Stopwatch? _bufferedSeekStopwatch;
+  int _bufferedSeekAttempts = 0;
+  int _bufferedSeekGeneration = 0;
+  bool _bufferedSeekInFlight = false;
   PlayerSessionSnapshot? _pendingRestoredSession;
   Future<void>? _sessionRestoreFuture;
   MusicInfo? _currentMusic;
@@ -455,6 +484,7 @@ class PlayerController extends StateNotifier<PlayerState>
     _transportSuppressionToken = token;
     // 换曲时清掉上一首残留的"待跳转目标"，否则会把位置带到新曲目上。
     _pendingSeekPosition = null;
+    _cancelBufferedSeek();
     final selectedQuality =
         quality ??
         music.playbackQualityFor(
@@ -600,17 +630,23 @@ class PlayerController extends StateNotifier<PlayerState>
       );
       if (!identical(_requestToken, token)) return false;
       _endTransportSuppression(token);
-      await _seekAfterRestore(initialPosition, token);
+      final bufferedSeekTarget = await _seekAfterRestore(
+        initialPosition,
+        token,
+      );
       if (!identical(_requestToken, token)) return false;
       state = state.copyWith(
         track: track,
         loading: false,
         playing: _audioHandler.playing,
-        position: _audioHandler.position,
+        position: bufferedSeekTarget ?? _audioHandler.position,
         duration: _audioHandler.duration ?? Duration.zero,
         processingState: _mapProcessingState(_audioHandler.processingState),
         error: null,
       );
+      if (bufferedSeekTarget != null) {
+        _armBufferedSeek(bufferedSeekTarget, token: token);
+      }
       _logPlayback(
         'load_ready kind=remote music=${music.source.code}:${music.id} '
         'resolverSource=${fallback.source.id} quality=${resolvedQuality.code} '
@@ -641,6 +677,7 @@ class PlayerController extends StateNotifier<PlayerState>
       _audioHandler.failTrackTransition(e);
       _endTransportSuppression(token);
       _pendingSeekPosition = null;
+      _cancelBufferedSeek();
       state = state.copyWith(
         // 没播起来就不该留着加载期用来占位的曲目（切品质失败保留原曲目）。
         track: preservePresentation ? state.track : null,
@@ -1277,6 +1314,7 @@ class PlayerController extends StateNotifier<PlayerState>
     _requestToken = token;
     _transportSuppressionToken = token;
     _pendingSeekPosition = null;
+    _cancelBufferedSeek();
     _pausedBySleepTimer = false;
     final pauseGeneration = _sleepTimerPauseGeneration;
     _currentMusic = fallbackMusic;
@@ -1318,17 +1356,23 @@ class PlayerController extends StateNotifier<PlayerState>
         queueIndex: _hasCurrentQueueTrack ? _queueIndex : null,
       );
       if (!identical(_requestToken, token)) return false;
-      await _seekAfterRestore(initialPosition, token);
+      final bufferedSeekTarget = await _seekAfterRestore(
+        initialPosition,
+        token,
+      );
       if (!identical(_requestToken, token)) return false;
       _endTransportSuppression(token);
       state = state.copyWith(
         loading: false,
         playing: _audioHandler.playing,
-        position: _audioHandler.position,
+        position: bufferedSeekTarget ?? _audioHandler.position,
         duration: _audioHandler.duration ?? Duration.zero,
         processingState: _mapProcessingState(_audioHandler.processingState),
         error: null,
       );
+      if (bufferedSeekTarget != null) {
+        _armBufferedSeek(bufferedSeekTarget, token: token);
+      }
       _logPlayback(
         'load_ready kind=local positionMs=${state.position.inMilliseconds} '
         'durationMs=${state.duration.inMilliseconds} '
@@ -1399,6 +1443,7 @@ class PlayerController extends StateNotifier<PlayerState>
       _audioHandler.failTrackTransition(e);
       _endTransportSuppression(token);
       _pendingSeekPosition = null;
+      _cancelBufferedSeek();
       state = state.copyWith(
         loading: false,
         lyricLoading: false,
@@ -1460,6 +1505,7 @@ class PlayerController extends StateNotifier<PlayerState>
     // 目标位置并让 UI 停在松手处，流就绪后由 _seekAfterRestore 补上。
     // 注意这时 state.track 可能仍是 null，不能因为没曲目就把请求丢了。
     if (state.loading || _transportSuppressionToken != null) {
+      _cancelBufferedSeek();
       _pendingSeekPosition = clamped;
       state = state.copyWith(position: clamped);
       unawaited(
@@ -1472,11 +1518,20 @@ class PlayerController extends StateNotifier<PlayerState>
       return;
     }
     if (state.track == null) return;
+    // 新的一次定位（拖进度条 / 点歌词）以最后一次为准，旧目标作废。
+    _cancelBufferedSeek();
     final trackId = state.track!.id;
     try {
       await _audioHandler.seek(clamped);
     } catch (error) {
-      // 远端流没缓冲到那里时 BASS 会拒绝定位。不要静默弹回，记一笔，
+      if (!mounted || state.track?.id != trackId) return;
+      if (_isSeekWaitingForBuffer(error)) {
+        // 远端流还没下到目标位置，BASS 会报「位置无效」。流还在后台下载，
+        // 先记住目标、界面停在目标处，等缓冲追上自动补跳（别把跳转吞掉）。
+        _armBufferedSeek(clamped);
+        return;
+      }
+      // 其它失败（本地文件、流已失效）不要静默弹回，记一笔，
       // 并把进度对齐到真实播放位置，免得界面停在一个到不了的进度上。
       await AppLogger.write(
         'player-control',
@@ -1492,6 +1547,124 @@ class PlayerController extends StateNotifier<PlayerState>
     state = state.copyWith(position: clamped);
     _resetStallRecovery(position: state.position);
     _persistPositionCheckpoint();
+  }
+
+  /// 只有远端流「目标还没下载到」这一种失败值得等缓冲；本地文件和其它
+  /// BASS 错误（流已释放、格式不支持等）必须按失败处理，不然会白等超时。
+  bool _isSeekWaitingForBuffer(Object error) {
+    final track = state.track;
+    if (track == null || track.isLocal) return false;
+    return error is BassPlayerException && error.code == _bassErrorPosition;
+  }
+
+  void _cancelBufferedSeek() {
+    _bufferedSeekGeneration++;
+    _bufferedSeekRetryTimer?.cancel();
+    _bufferedSeekRetryTimer = null;
+    _bufferedSeekTarget = null;
+    _bufferedSeekStopwatch?.stop();
+    _bufferedSeekStopwatch = null;
+    _bufferedSeekAttempts = 0;
+    _bufferedSeekInFlight = false;
+  }
+
+  void _armBufferedSeek(Duration target, {Object? token, Duration? timeout}) {
+    _cancelBufferedSeek();
+    final effectiveToken = token ?? _requestToken;
+    final effectiveTimeout = timeout ?? _bufferedSeekTimeout;
+    final generation = _bufferedSeekGeneration;
+    _bufferedSeekTarget = target;
+    _bufferedSeekStopwatch = Stopwatch()..start();
+    state = state.copyWith(position: target);
+    _bufferedSeekRetryTimer = Timer.periodic(_bufferedSeekRetryInterval, (_) {
+      unawaited(
+        _retryBufferedSeek(
+          generation: generation,
+          target: target,
+          token: effectiveToken,
+          timeout: effectiveTimeout,
+        ),
+      );
+    });
+    unawaited(
+      AppLogger.write(
+        'player-control',
+        'seek_buffered_wait positionMs=${target.inMilliseconds} '
+            'timeoutMs=${effectiveTimeout.inMilliseconds}',
+      ),
+    );
+  }
+
+  Future<void> _retryBufferedSeek({
+    required int generation,
+    required Duration target,
+    required Object? token,
+    required Duration timeout,
+  }) async {
+    if (!mounted || generation != _bufferedSeekGeneration) return;
+    if (!identical(_requestToken, token) || state.track == null) {
+      _cancelBufferedSeek();
+      return;
+    }
+    final stopwatch = _bufferedSeekStopwatch;
+    if (stopwatch != null && stopwatch.elapsed >= timeout) {
+      final elapsedMs = stopwatch.elapsedMilliseconds;
+      final attempts = _bufferedSeekAttempts;
+      _cancelBufferedSeek();
+      if (!mounted) return;
+      state = state.copyWith(position: _audioHandler.position);
+      unawaited(
+        AppLogger.write(
+          'player-control',
+          'seek_buffered_timeout positionMs=${target.inMilliseconds} '
+              'waitedMs=$elapsedMs attempts=$attempts',
+        ),
+      );
+      return;
+    }
+    if (_bufferedSeekInFlight) return;
+    _bufferedSeekInFlight = true;
+    _bufferedSeekAttempts++;
+    try {
+      await _audioHandler.seek(target);
+      if (!mounted || generation != _bufferedSeekGeneration) return;
+      final elapsedMs = _bufferedSeekStopwatch?.elapsedMilliseconds ?? -1;
+      final attempts = _bufferedSeekAttempts;
+      _cancelBufferedSeek();
+      if (!mounted || state.track == null) return;
+      state = state.copyWith(position: target);
+      _resetStallRecovery(position: state.position);
+      _persistPositionCheckpoint();
+      unawaited(
+        AppLogger.write(
+          'player-control',
+          'seek_buffered_ok positionMs=${target.inMilliseconds} '
+              'waitedMs=$elapsedMs attempts=$attempts',
+        ),
+      );
+    } catch (error) {
+      if (generation != _bufferedSeekGeneration) return;
+      if (_isSeekWaitingForBuffer(error)) {
+        // 还没下载到目标位置，等下一拍再试。
+        return;
+      }
+      final elapsedMs = _bufferedSeekStopwatch?.elapsedMilliseconds ?? -1;
+      final attempts = _bufferedSeekAttempts;
+      _cancelBufferedSeek();
+      if (!mounted || !identical(_requestToken, token)) return;
+      state = state.copyWith(position: _audioHandler.position);
+      unawaited(
+        AppLogger.write(
+          'player-control',
+          'seek_buffered_failed positionMs=${target.inMilliseconds} '
+              'waitedMs=$elapsedMs attempts=$attempts: $error',
+        ),
+      );
+    } finally {
+      if (generation == _bufferedSeekGeneration) {
+        _bufferedSeekInFlight = false;
+      }
+    }
   }
 
   /// 进度条目标位置对齐到 [0, duration]，duration 未知时不截断。
@@ -1529,6 +1702,7 @@ class PlayerController extends StateNotifier<PlayerState>
     // 立刻作废上一首仍在解析 / 加载的请求：后面的离线查找本身也是 await，
     // 旧请求可能在这段间隙里加载完成并抢走播放。
     _requestToken = Object();
+    _cancelBufferedSeek();
     _queueIndex = index;
     if (resetPlayOrder) {
       _rebuildPlayOrder(anchorIndex: index);
@@ -1666,6 +1840,7 @@ class PlayerController extends StateNotifier<PlayerState>
     if (state.loading || _transportSuppressionToken != null) return false;
     final pauseGeneration = _sleepTimerPauseGeneration;
     _completionHandledForTrackId = null;
+    _cancelBufferedSeek();
     await _audioHandler.seek(Duration.zero);
     if (!mounted || pauseGeneration != _sleepTimerPauseGeneration) return false;
     // 显式把位置归零。暂停状态下引擎不再推送位置流，只靠流的话进度条会停在旧位置，
@@ -2272,6 +2447,7 @@ class PlayerController extends StateNotifier<PlayerState>
     _pendingRestoredSession = null;
     _requestToken = Object();
     _transportSuppressionToken = null;
+    _cancelBufferedSeek();
     _currentMusic = null;
     _currentQuality = null;
     _clearQueue(syncState: false);
@@ -2281,12 +2457,16 @@ class PlayerController extends StateNotifier<PlayerState>
     _queueStoreOperation(_sessionStore.clear);
   }
 
-  Future<void> _seekAfterRestore(Duration requested, Object token) async {
+  /// 返回 null 表示已完成（或没有要恢复的位置）；返回目标位置表示远端流
+  /// 还没缓冲到那里，调用方要在加载收尾后交给 [_armBufferedSeek] 继续重试。
+  Future<Duration?> _seekAfterRestore(Duration requested, Object token) async {
     // 加载途中用户拖过进度条：以那个目标为准，而不是「上次听到哪」。
     final pending = _pendingSeekPosition;
     _pendingSeekPosition = null;
     final wanted = pending ?? requested;
-    if (wanted <= Duration.zero || !identical(_requestToken, token)) return;
+    if (wanted <= Duration.zero || !identical(_requestToken, token)) {
+      return null;
+    }
     final duration = _audioHandler.duration;
     final target =
         duration != null && duration > Duration.zero && wanted > duration
@@ -2300,12 +2480,17 @@ class PlayerController extends StateNotifier<PlayerState>
           'seek_flushed positionMs=${target.inMilliseconds}',
         );
       }
+      return null;
     } catch (error, stackTrace) {
       await AppLogger.write(
         'player',
         'seek after restore non-fatal error target=${target.inMilliseconds}ms: $error\n'
             '$stackTrace',
       );
+      if (identical(_requestToken, token) && _isSeekWaitingForBuffer(error)) {
+        return target;
+      }
+      return null;
     }
   }
 
@@ -2620,6 +2805,7 @@ class PlayerController extends StateNotifier<PlayerState>
     _persistPositionCheckpoint();
     _positionCheckpointTimer?.cancel();
     _stallRecoveryTimer?.cancel();
+    _cancelBufferedSeek();
     _audioHandler.unbindTransportCallbacks(this);
     for (final subscription in _subscriptions) {
       subscription.cancel();

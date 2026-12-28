@@ -476,6 +476,84 @@ void main() {
     expect(harness.audio.seekPositions.last, const Duration(seconds: 77));
   });
 
+  test('远端流还没缓冲到目标位置时，点歌词/拖进度条不丢跳转', () async {
+    final harness = await _Harness.create(
+      loadFailures: 0,
+      bufferedSeekRetryInterval: const Duration(milliseconds: 10),
+    );
+    addTearDown(harness.dispose);
+    await harness.controller.playFromMusic(_music());
+    harness.audio.failSeekWithPositionError = true;
+
+    await harness.controller.seek(const Duration(seconds: 90));
+
+    expect(
+      harness.container.read(playerControllerProvider).position,
+      const Duration(seconds: 90),
+      reason: '等缓冲期间界面要停在目标位置，不能先弹回旧进度',
+    );
+    expect(harness.audio.seekPositions, isEmpty);
+
+    harness.audio.failSeekWithPositionError = false;
+    await _waitUntil(
+      () => harness.audio.seekPositions.contains(const Duration(seconds: 90)),
+    );
+    expect(
+      harness.container.read(playerControllerProvider).position,
+      const Duration(seconds: 90),
+    );
+  });
+
+  test('等缓冲期间再次定位以最后一次目标为准', () async {
+    final harness = await _Harness.create(
+      loadFailures: 0,
+      bufferedSeekRetryInterval: const Duration(milliseconds: 10),
+    );
+    addTearDown(harness.dispose);
+    await harness.controller.playFromMusic(_music());
+    harness.audio.failSeekWithPositionError = true;
+
+    await harness.controller.seek(const Duration(seconds: 60));
+    await harness.controller.seek(const Duration(seconds: 95));
+    expect(
+      harness.container.read(playerControllerProvider).position,
+      const Duration(seconds: 95),
+    );
+
+    harness.audio.failSeekWithPositionError = false;
+    await _waitUntil(() => harness.audio.seekPositions.isNotEmpty);
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(harness.audio.seekPositions, [const Duration(seconds: 95)]);
+    expect(
+      harness.container.read(playerControllerProvider).position,
+      const Duration(seconds: 95),
+    );
+  });
+
+  test('缓冲一直追不上目标时，超时后回到真实播放位置', () async {
+    final harness = await _Harness.create(
+      loadFailures: 0,
+      bufferedSeekRetryInterval: const Duration(milliseconds: 10),
+      bufferedSeekTimeout: const Duration(milliseconds: 40),
+    );
+    addTearDown(harness.dispose);
+    await harness.controller.playFromMusic(_music());
+    harness.audio.failSeekWithPositionError = true;
+
+    await harness.controller.seek(const Duration(seconds: 90));
+    expect(
+      harness.container.read(playerControllerProvider).position,
+      const Duration(seconds: 90),
+    );
+
+    await _waitUntil(
+      () =>
+          harness.container.read(playerControllerProvider).position ==
+          Duration.zero,
+    );
+    expect(harness.audio.seekPositions, isEmpty);
+  });
+
   test(
     'quality switch succeeds even if restore seek fails with error 7',
     () async {
@@ -777,6 +855,8 @@ class _Harness {
     required int loadFailures,
     Duration stallRecoveryDelay = const Duration(seconds: 12),
     Duration resolveDelay = Duration.zero,
+    Duration bufferedSeekRetryInterval = const Duration(milliseconds: 150),
+    Duration bufferedSeekTimeout = const Duration(seconds: 15),
   }) async {
     final preferences = await SharedPreferences.getInstance();
     final audio = _FakeAudioHandler(loadFailures: loadFailures);
@@ -794,6 +874,10 @@ class _Harness {
         playbackStallRecoveryDelayProvider.overrideWithValue(
           stallRecoveryDelay,
         ),
+        bufferedSeekRetryIntervalProvider.overrideWithValue(
+          bufferedSeekRetryInterval,
+        ),
+        bufferedSeekTimeoutProvider.overrideWithValue(bufferedSeekTimeout),
       ],
     );
     container.read(playerControllerProvider);
@@ -902,6 +986,7 @@ class _FakeAudioHandler extends PlayerAudioHandler {
   Completer<void>? loadGate;
   Completer<void>? pauseGate;
   bool failNextSeek = false;
+  bool failSeekWithPositionError = false;
   final List<Duration> seekPositions = [];
   Duration? _duration;
   Duration _position = Duration.zero;
@@ -979,6 +1064,12 @@ class _FakeAudioHandler extends PlayerAudioHandler {
       throw const bass.BassPlayerException(
         code: 7,
         message: 'position is not seekable',
+      );
+    }
+    if (failSeekWithPositionError) {
+      throw const bass.BassPlayerException(
+        code: 7,
+        message: 'invalid position',
       );
     }
     _position = position;

@@ -158,6 +158,25 @@ if (!/<key>UIDeviceFamily<\/key>/.test(widgetPlist)) {
   failures.push('ios/CyShineMusicWidget/Info.plist 缺少 UIDeviceFamily —— 扩展可能不被系统加载');
 }
 
+// ⑥ 混音开关归 Dart 的 audio_session 单一管理：
+//    BASS 默认 BASS_CONFIG_IOS_SESSION = MIX，BASS_Init 会把 AVAudioSession 改回
+//    Playback + mixWithOthers，冲掉设置里关掉的「允许与其他 APP 共同播放」。
+//    插件必须在 BASS_Init 之前置 DISABLE，且不得自己 setCategory。
+const bassPlugin = read('packages/bass_player/ios/Classes/BassPlayerPlugin.swift');
+const disableIndex = bassPlugin.indexOf('BASS_IOS_SESSION_DISABLE');
+const initIndex = bassPlugin.indexOf('BASS_Init(');
+if (disableIndex < 0 || (initIndex >= 0 && disableIndex > initIndex)) {
+  failures.push(
+    'BassPlayerPlugin.swift 必须在 BASS_Init 之前置 BASS_IOS_SESSION_DISABLE —— ' +
+      'BASS_Init 默认会把会话改成 mixWithOthers，导致「允许与其他 APP 共同播放」关掉也照样混音'
+  );
+}
+if (/\.setCategory\s*\(/.test(bassPlugin)) {
+  failures.push(
+    'BassPlayerPlugin.swift 不得自己 setCategory —— 音频会话类别 / 混音选项归 Dart audio_session 管理'
+  );
+}
+
 // ---- 输出 ----
 if (failures.length) {
   console.error(`✗ ${failures.length} 项不通过：\n`);
